@@ -4,7 +4,7 @@ import {
   updateSports,
   updateSkill,
   updateLocation,
-  updateBio
+  updateBio,
 } from "../controllers/profile.controller.js";
 
 const router = express.Router();

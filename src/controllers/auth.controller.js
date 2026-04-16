@@ -22,12 +22,12 @@ export const registerUser = async (req, res) => {
 
     res.json(result[0]);
   } catch (err) {
-    console.error("FULL ERROR:", err); 
-  console.error("ERROR MESSAGE:", err.message);
-  console.error("ERROR STACK:", err.stack);
+    console.error("FULL ERROR:", err);
+    console.error("ERROR MESSAGE:", err.message);
+    console.error("ERROR STACK:", err.stack);
 
-  res.status(500).json({
-    error: err.message || "Unknown error",
-  });
+    res.status(500).json({
+      error: err.message || "Unknown error",
+    });
   }
 };

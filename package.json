@@ -17,5 +17,8 @@
     "express": "^5.2.1",
     "node-fetch": "^3.3.2",
     "pg": "^8.20.0"
+  },
+  "devDependencies": {
+    "prettier": "^3.8.3"
   }
 }
