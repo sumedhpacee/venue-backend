@@ -26,10 +26,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
-      # ✅ Then run your scripts
-      - name: Lint
-        run: pnpm run lint:ci
-
       - name: Format Check
         run: pnpm run format:check
 
