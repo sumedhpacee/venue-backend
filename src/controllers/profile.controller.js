@@ -1,12 +1,12 @@
 import { sql } from "../config/db.js";
 
 export const updateBasicInfo = async (req, res) => {
-  const { userId, firstName, lastName, age, gender } = req.body;
+  const { firebaseUid, firstName, lastName, age, gender } = req.body;
 
   try {
     await sql`
       INSERT INTO profiles (user_id, first_name, last_name, age, gender)
-      VALUES (${userId}, ${firstName}, ${lastName}, ${age}, ${gender})
+      VALUES (${firebaseUid}, ${firstName}, ${lastName}, ${age}, ${gender})
       ON CONFLICT (user_id)
       DO UPDATE SET
         first_name = ${firstName},
@@ -28,13 +28,13 @@ export const updateBasicInfo = async (req, res) => {
 };
 
 export const updateSkill = async (req, res) => {
-  const { userId, skillLevel } = req.body;
+  const { firebaseUid, skillLevel } = req.body;
 
   try {
     await sql`
       UPDATE profiles
       SET skill_level = ${skillLevel}
-      WHERE user_id = ${userId};
+      WHERE user_id = ${firebaseUid};
     `;
 
     res.json({ message: "Skill updated" });
@@ -45,10 +45,10 @@ export const updateSkill = async (req, res) => {
 };
 
 export const updateSports = async (req, res) => {
-  const { userId, sports } = req.body;
+  const { firebaseUid, sports } = req.body;
 
   try {
-    await sql`DELETE FROM user_sports WHERE user_id = ${userId}`;
+    await sql`DELETE FROM user_sports WHERE user_id = ${firebaseUid}`;
 
     for (let sportName of sports) {
       const result = await sql`
@@ -58,7 +58,7 @@ export const updateSports = async (req, res) => {
       if (result.length > 0) {
         await sql`
           INSERT INTO user_sports (user_id, sport_id)
-          VALUES (${userId}, ${result[0].id});
+          VALUES (${firebaseUid}, ${result[0].id});
         `;
       }
     }
@@ -71,13 +71,13 @@ export const updateSports = async (req, res) => {
 };
 
 export const updateLocation = async (req, res) => {
-  const { userId, city } = req.body;
+  const { firebaseUid, city } = req.body;
 
   try {
     await sql`
       UPDATE profiles
       SET city = ${city}
-      WHERE user_id = ${userId};
+      WHERE user_id = ${firebaseUid};
     `;
 
     res.json({ message: "Location updated" });
@@ -88,13 +88,13 @@ export const updateLocation = async (req, res) => {
 };
 
 export const updateBio = async (req, res) => {
-  const { userId, bio } = req.body;
+  const { firebaseUid, bio } = req.body;
 
   try {
     await sql`
       UPDATE profiles
       SET bio = ${bio}
-      WHERE user_id = ${userId};
+      WHERE user_id = ${firebaseUid};
     `;
 
     res.json({ message: "Bio updated" });

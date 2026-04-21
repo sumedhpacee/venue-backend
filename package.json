@@ -1,7 +1,7 @@
 {
   "name": "backend",
   "version": "1.0.0",
-  "description": "",
+  "description": "\"# PACEE-backend\"",
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
@@ -24,5 +24,13 @@
   "devDependencies": {
     "nodemon": "^3.1.14",
     "prettier": "^3.8.3"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Bravus-technologies/PACEE-backend.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Bravus-technologies/PACEE-backend/issues"
+  },
+  "homepage": "https://github.com/Bravus-technologies/PACEE-backend#readme"
 }
