@@ -29,6 +29,10 @@ export const initAuthTables = async () => {
 
 /**
  * Upserts a Firebase user into the database.
+ * Returns the user row along with an `isNewUser` flag.
+ *
+ * PostgreSQL's `xmax` system column is 0 for a fresh INSERT
+ * and non-zero when the row was UPDATEd by the ON CONFLICT clause.
  */
 export const upsertFirebaseUser = async (userPayload) => {
   const { uid, email, displayName, photoURL, firstName, lastName, provider = "google" } = userPayload;
@@ -61,8 +65,12 @@ export const upsertFirebaseUser = async (userPayload) => {
       last_name = EXCLUDED.last_name,
       provider = EXCLUDED.provider,
       updated_at = NOW()
-    RETURNING id, firebase_uid, email, display_name, photo_url, first_name, last_name, provider;
+    RETURNING id, firebase_uid, email, display_name, photo_url, first_name, last_name, provider, (xmax = 0) AS is_new_user;
   `;
 
-  return result[0];
+  const row = result[0];
+  return {
+    ...row,
+    isNewUser: row.is_new_user,
+  };
 };
