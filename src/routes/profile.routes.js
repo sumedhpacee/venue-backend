@@ -6,13 +6,15 @@ import {
   updateLocation,
   updateBio,
 } from "../controllers/profile.controller.js";
+import { requireAuth } from "../middleware/auth.middleware.js";
 
 const router = express.Router();
 
-router.post("/basic", updateBasicInfo);
-router.post("/sports", updateSports);
-router.post("/skill", updateSkill);
-router.post("/location", updateLocation);
-router.post("/bio", updateBio);
+// All profile routes are protected with Firebase auth
+router.post("/basic", requireAuth, updateBasicInfo);
+router.post("/sports", requireAuth, updateSports);
+router.post("/skill", requireAuth, updateSkill);
+router.post("/location", requireAuth, updateLocation);
+router.post("/bio", requireAuth, updateBio);
 
 export default router;
