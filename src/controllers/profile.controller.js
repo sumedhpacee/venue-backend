@@ -1,4 +1,64 @@
 import { sql } from "../config/db.js";
+import { getFullProfile, updateProfileFields } from "../services/profile.services.js";
+
+/**
+ * GET /profile/me
+ * Returns the full profile for the authenticated user.
+ * Joins users + profiles + user_sports + sports.
+ */
+export const getMyProfile = async (req, res) => {
+  const userId = req.userId;
+
+  if (!userId) {
+    return res.status(400).json({ error: "User not found. Complete registration first." });
+  }
+
+  try {
+    const profile = await getFullProfile(userId);
+
+    if (!profile) {
+      return res.status(404).json({ error: "Profile not found." });
+    }
+
+    return res.json({ profile });
+  } catch (err) {
+    console.error("Get profile error:", err);
+    return res.status(500).json({ error: err.message || "Failed to fetch profile" });
+  }
+};
+
+/**
+ * PUT /profile/me
+ * Updates profile fields for the authenticated user.
+ * Accepts partial updates — only provided fields are updated.
+ */
+export const updateMyProfile = async (req, res) => {
+  const userId = req.userId;
+
+  if (!userId) {
+    return res.status(400).json({ error: "User not found. Complete registration first." });
+  }
+
+  const { firstName, lastName, age, gender, city, bio, skillLevel, sports } = req.body;
+
+  try {
+    const updatedProfile = await updateProfileFields(userId, {
+      firstName,
+      lastName,
+      age,
+      gender,
+      city,
+      bio,
+      skillLevel,
+      sports,
+    });
+
+    return res.json({ profile: updatedProfile });
+  } catch (err) {
+    console.error("Update profile error:", err);
+    return res.status(500).json({ error: err.message || "Failed to update profile" });
+  }
+};
 
 export const updateBasicInfo = async (req, res) => {
   const userId = req.userId;

@@ -1,0 +1,124 @@
+import { sql } from "../config/db.js";
+
+/**
+ * Get full profile for a user by their users.id (UUID).
+ * Joins users + profiles + user_sports + sports tables.
+ * Returns a unified profile object.
+ */
+export const getFullProfile = async (userId) => {
+  // Get user + profile data in one query
+  const userRows = await sql`
+    SELECT
+      u.id AS user_id,
+      u.firebase_uid,
+      u.email,
+      u.phone,
+      u.display_name,
+      u.photo_url,
+      u.provider,
+      u.onboarding_step,
+      u.email_verified,
+      u.phone_verified,
+      p.first_name,
+      p.last_name,
+      p.age,
+      p.gender,
+      p.city,
+      p.bio,
+      p.skill_level
+    FROM users u
+    LEFT JOIN profiles p ON p.user_id = u.id
+    WHERE u.id = ${userId}
+    LIMIT 1;
+  `;
+
+  if (userRows.length === 0) return null;
+
+  const row = userRows[0];
+
+  // Get sports for this user
+  const sportsRows = await sql`
+    SELECT s.name
+    FROM user_sports us
+    JOIN sports s ON s.id = us.sport_id
+    WHERE us.user_id = ${userId}
+    ORDER BY s.name;
+  `;
+
+  const sports = sportsRows.map((r) => r.name);
+
+  return {
+    id: row.user_id,
+    firebaseUid: row.firebase_uid,
+    email: row.email,
+    phone: row.phone,
+    displayName: row.display_name,
+    photoURL: row.photo_url,
+    provider: row.provider,
+    onboardingStep: row.onboarding_step,
+    emailVerified: row.email_verified,
+    phoneVerified: row.phone_verified,
+    firstName: row.first_name || "",
+    lastName: row.last_name || "",
+    age: row.age || null,
+    gender: row.gender || "",
+    city: row.city || "",
+    bio: row.bio || "",
+    skillLevel: row.skill_level || "",
+    sports,
+  };
+};
+
+/**
+ * Update profile fields for a user.
+ * Accepts a partial object and updates only provided fields.
+ */
+export const updateProfileFields = async (userId, fields) => {
+  const { firstName, lastName, age, gender, city, bio, skillLevel, sports } = fields;
+
+  // Update profiles table
+  if (firstName !== undefined || lastName !== undefined || age !== undefined || gender !== undefined || city !== undefined || bio !== undefined || skillLevel !== undefined) {
+    await sql`
+      INSERT INTO profiles (user_id, first_name, last_name, age, gender, city, bio, skill_level)
+      VALUES (
+        ${userId},
+        ${firstName ?? null},
+        ${lastName ?? null},
+        ${age ?? null},
+        ${gender ?? null},
+        ${city ?? null},
+        ${bio ?? null},
+        ${skillLevel ?? null}
+      )
+      ON CONFLICT (user_id)
+      DO UPDATE SET
+        first_name = COALESCE(${firstName ?? null}, profiles.first_name),
+        last_name = COALESCE(${lastName ?? null}, profiles.last_name),
+        age = COALESCE(${age ?? null}, profiles.age),
+        gender = COALESCE(${gender ?? null}, profiles.gender),
+        city = COALESCE(${city ?? null}, profiles.city),
+        bio = COALESCE(${bio ?? null}, profiles.bio),
+        skill_level = COALESCE(${skillLevel ?? null}, profiles.skill_level),
+        updated_at = NOW();
+    `;
+  }
+
+  // Update sports if provided
+  if (Array.isArray(sports)) {
+    await sql`DELETE FROM user_sports WHERE user_id = ${userId}`;
+
+    for (const sportName of sports) {
+      const result = await sql`SELECT id FROM sports WHERE name = ${sportName}`;
+      if (result.length > 0) {
+        await sql`
+          INSERT INTO user_sports (user_id, sport_id)
+          VALUES (${userId}, ${result[0].id})
+          ON CONFLICT DO NOTHING;
+        `;
+      }
+    }
+  }
+
+  // Return updated full profile
+  return getFullProfile(userId);
+};

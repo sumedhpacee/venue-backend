@@ -1,5 +1,7 @@
 import express from "express";
 import {
+  getMyProfile,
+  updateMyProfile,
   updateBasicInfo,
   updateSports,
   updateSkill,
@@ -10,7 +12,11 @@ import { requireAuth } from "../middleware/auth.middleware.js";
 
 const router = express.Router();
 
-// All profile routes are protected with Firebase auth
+// Full profile — fetch and update
+router.get("/me", requireAuth, getMyProfile);
+router.put("/me", requireAuth, updateMyProfile);
+
+// Onboarding step-by-step routes (still used by onboarding flow)
 router.post("/basic", requireAuth, updateBasicInfo);
 router.post("/sports", requireAuth, updateSports);
 router.post("/skill", requireAuth, updateSkill);
