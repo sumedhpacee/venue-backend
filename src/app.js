@@ -12,6 +12,8 @@ app.use(cors({
     "http://localhost:3000",         // local dev
     "https://pacee.in",             // production
     "https://www.pacee.in",         // production www
+    "https://pacee-backend.onrender.com",
+    "https://pacee-backend.onrender.com/",
   ],
   credentials: true,
 }));
