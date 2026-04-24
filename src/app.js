@@ -3,6 +3,7 @@ import cors from "cors";
 
 import authRoutes from "./routes/auth.routes.js";
 import profileRoutes from "./routes/profile.routes.js";
+import { sql } from "./config/db.js";
 
 const app = express();
 
@@ -15,9 +16,30 @@ app.use(cors({
   credentials: true,
 }));
 
-
-
 app.use(express.json());
+
+// Root route — liveness, readiness & database connectivity
+app.get("/", async (req, res) => {
+  const health = {
+    message: "Welcome to PACEE API!",
+    liveness: { status: "alive", uptime: `${Math.floor(process.uptime())}s` },
+    readiness: { status: "ready" },
+    database: { status: "unknown" },
+    timestamp: new Date().toISOString(),
+  };
+
+  try {
+    const start = Date.now();
+    await sql`SELECT 1`;
+    health.database = { status: "connected", latencyMs: Date.now() - start };
+  } catch (err) {
+    health.readiness.status = "not_ready";
+    health.database = { status: "disconnected", error: err.message };
+  }
+
+  const statusCode = health.readiness.status === "ready" ? 200 : 503;
+  res.status(statusCode).json(health);
+});
 
 app.use("/auth", authRoutes);
 app.use("/profile", profileRoutes);
