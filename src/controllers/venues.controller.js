@@ -1,12 +1,12 @@
 import { listVenues } from "../services/venues.service.js";
 
 /**
- * GET /venues?city=Pune
+ * GET /venues?city=Pune&sport=Badminton&priceRange=budget&minRating=4.0
  */
 export const getVenues = async (req, res) => {
   try {
-    const city = req.query.city;
-    const venues = await listVenues(city);
+    const { city, sport, priceRange, minRating } = req.query;
+    const venues = await listVenues(city, sport, priceRange, minRating);
     return res.json({ venues });
   } catch (err) {
     console.error("Get venues error:", err);
