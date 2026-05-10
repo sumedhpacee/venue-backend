@@ -66,3 +66,51 @@ export const listVenues = async (city, sport, priceRange, minRating) => {
     price: Number(r.price),
   }));
 };
+
+/**
+ * @param {number} id - venue primary key
+ * @returns {Promise<object | null>}
+ */
+export const getVenueById = async (id) => {
+  const rows = await sql`
+    SELECT
+      v.name,
+      v.address,
+      v.location,
+      v.description,
+      v.open_time,
+      v.close_time,
+      (SELECT COUNT(*)::int FROM venue_feedback vf WHERE vf.venue_id = v.id) AS total_feedback,
+      COALESCE(
+        (SELECT ROUND(AVG(vf.rating), 1)::double precision
+         FROM venue_feedback vf
+         WHERE vf.venue_id = v.id),
+        0
+      ) AS average_feedback,
+      (
+        SELECT vp.price
+        FROM venue_pricing vp
+        WHERE vp.venue_id = v.id
+          AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time >= vp.start_time
+          AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time < vp.end_time
+        LIMIT 1
+      ) AS price
+    FROM venues v
+    WHERE v.id = ${id}
+  `;
+
+  const r = rows[0];
+  if (!r) return null;
+
+  return {
+    name: r.name,
+    address: r.address,
+    location: r.location,
+    description: r.description,
+    openTime: r.open_time,
+    closeTime: r.close_time,
+    totalFeedback: Number(r.total_feedback),
+    averageFeedback: Number(r.average_feedback),
+    price: r.price != null ? Number(r.price) : null,
+  };
+};
