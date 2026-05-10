@@ -1,8 +1,9 @@
 import express from "express";
-import { getVenues } from "../controllers/venues.controller.js";
+import { getVenue, getVenues } from "../controllers/venues.controller.js";
 
 const router = express.Router();
 
-router.get("/venues", getVenues);
+router.get("/", getVenues);
+router.get("/:id", getVenue);
 
 export default router;

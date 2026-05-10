@@ -44,8 +44,8 @@ app.get("/", async (req, res) => {
   res.status(statusCode).json(health);
 });
 
-app.use("/auth", authRoutes);
-app.use("/profile", profileRoutes);
-app.use("/venues", venuesRoutes);
+app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/profile", profileRoutes);
+app.use("/api/v1/venues", venuesRoutes);
 
 export default app;
