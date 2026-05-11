@@ -3,6 +3,7 @@ import cors from "cors";
 
 import authRoutes from "./routes/auth.routes.js";
 import profileRoutes from "./routes/profile.routes.js";
+import venuesRoutes from "./routes/venues.routes.js";
 import { sql } from "./config/db.js";
 
 const app = express();
@@ -43,7 +44,8 @@ app.get("/", async (req, res) => {
   res.status(statusCode).json(health);
 });
 
-app.use("/auth", authRoutes);
-app.use("/profile", profileRoutes);
+app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/profile", profileRoutes);
+app.use("/api/v1/venues", venuesRoutes);
 
 export default app;
