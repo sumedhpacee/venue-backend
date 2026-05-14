@@ -4,6 +4,7 @@ import cors from "cors";
 import authRoutes from "./routes/auth.routes.js";
 import profileRoutes from "./routes/profile.routes.js";
 import venuesRoutes from "./routes/venues.routes.js";
+import bookingsRoutes from "./routes/bookings.routes.js";
 import { sql } from "./config/db.js";
 
 const app = express();
@@ -47,5 +48,6 @@ app.get("/", async (req, res) => {
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/profile", profileRoutes);
 app.use("/api/v1/venues", venuesRoutes);
+app.use("/api/v1/bookings", bookingsRoutes);
 
 export default app;
