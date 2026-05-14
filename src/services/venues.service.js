@@ -27,12 +27,15 @@ export const listVenues = async (city, sport, priceRange, minRating) => {
         COALESCE(STRING_AGG(DISTINCT s.name, ', '), '') AS sport,
         COALESCE(ROUND(AVG(vf.rating), 1), 0)::double precision AS rating,
         12 AS available_slots,
-        vp.price AS price
+        COALESCE(
+          (SELECT vp.price FROM venue_pricing vp
+           WHERE vp.venue_id = v.id
+             AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time >= vp.start_time
+             AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time < vp.end_time
+           LIMIT 1),
+          (SELECT MIN(vp2.price) FROM venue_pricing vp2 WHERE vp2.venue_id = v.id)
+        ) AS price
       FROM venues v
-      INNER JOIN venue_pricing vp
-        ON vp.venue_id = v.id
-        AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time >= vp.start_time
-        AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time < vp.end_time
       LEFT JOIN venue_sports vs ON vs.venue_id = v.id
       LEFT JOIN sports s ON s.id = vs.sport_id
       LEFT JOIN venue_feedback vf ON vf.venue_id = v.id
@@ -47,7 +50,7 @@ export const listVenues = async (city, sport, priceRange, minRating) => {
             AND LOWER(s2.name) = LOWER(${trimmedSport})
         )`
           : sql``}
-      GROUP BY v.id, v.name, v.address, vp.price
+      GROUP BY v.id, v.name, v.address
     ) sub
     WHERE 1 = 1
       ${minRatingVal !== null ? sql`AND sub.rating >= ${minRatingVal}` : sql``}
@@ -65,6 +68,50 @@ export const listVenues = async (city, sport, priceRange, minRating) => {
     availableSlots: Number(r.available_slots),
     price: Number(r.price),
   }));
+};
+
+export const getSlotsForVenue = async (venueId, sportId, date) => {
+  const venueRows = await sql`
+    SELECT open_time, close_time FROM venues WHERE id = ${venueId}
+  `;
+  if (!venueRows[0]) return null;
+
+  const sportCheck = await sql`
+    SELECT 1 FROM venue_sports WHERE venue_id = ${venueId} AND sport_id = ${sportId} LIMIT 1
+  `;
+  if (sportCheck.length === 0) {
+    throw new Error("SPORT_NOT_AVAILABLE");
+  }
+
+  const { open_time, close_time } = venueRows[0];
+
+  const [bookedRows, pricingRows] = await Promise.all([
+    sql`
+      SELECT start_time FROM bookings
+      WHERE venue_id = ${venueId}
+        AND sport_id = ${sportId}
+        AND booking_date = ${date}
+        AND status != 'cancelled'
+    `,
+    sql`
+      SELECT price, start_time, end_time FROM venue_pricing WHERE venue_id = ${venueId}
+    `,
+  ]);
+
+  const bookedSet = new Set(bookedRows.map((r) => String(r.start_time).substring(0, 5)));
+
+  const openH  = parseInt(String(open_time).split(":")[0],  10);
+  const closeH = parseInt(String(close_time).split(":")[0], 10);
+
+  const slots = [];
+  for (let h = openH; h < closeH; h++) {
+    const start = `${String(h).padStart(2, "0")}:00`;
+    const end   = `${String(h + 1).padStart(2, "0")}:00`;
+    const pricing = pricingRows.find((p) => start >= String(p.start_time).substring(0, 5) && start < String(p.end_time).substring(0, 5));
+    slots.push({ startTime: start, endTime: end, available: !bookedSet.has(start), price: pricing ? Number(pricing.price) : null });
+  }
+
+  return slots;
 };
 
 /**
