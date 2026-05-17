@@ -32,7 +32,8 @@ export const syncUser = async (req, res) => {
       phone: phone || null,
       displayName: displayName || decoded.name || null,
       photoURL: photoURL || decoded.picture || null,
-      provider: provider || (decoded.firebase?.sign_in_provider === "google.com" ? "google" : "email"),
+      provider:
+        provider || (decoded.firebase?.sign_in_provider === "google.com" ? "google" : "email"),
     });
 
     return res.json({
@@ -71,7 +72,9 @@ export const lookupEmail = async (req, res) => {
     const user = await lookupEmailByPhone(phone);
 
     if (!user) {
-      return res.status(404).json({ error: "No account found with this phone number. Please register first." });
+      return res
+        .status(404)
+        .json({ error: "No account found with this phone number. Please register first." });
     }
 
     if (!user.email) {
@@ -153,7 +156,9 @@ export const savePhone = async (req, res) => {
   try {
     const exists = await checkPhoneExists(phone, req.firebaseUid);
     if (exists) {
-      return res.status(409).json({ error: "This phone number is already registered. Please login instead." });
+      return res
+        .status(409)
+        .json({ error: "This phone number is already registered. Please login instead." });
     }
 
     await updateUserPhone(req.firebaseUid, phone);

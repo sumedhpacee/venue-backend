@@ -32,7 +32,6 @@ async function checkSchema() {
       WHERE conrelid = 'public.users'::regclass;
     `;
     console.table(constraints);
-
   } catch (err) {
     console.error("Error:", err.message);
   }
