@@ -7,12 +7,12 @@ import { sql } from "../config/db.js";
  * @param {string | undefined} minRating  - optional; "3.5" | "4.0" | "4.5"
  */
 export const listVenues = async (city, sport, priceRange, minRating) => {
-  const trimmedCity  = typeof city  === "string" && city.trim()  ? city.trim()  : null;
+  const trimmedCity = typeof city === "string" && city.trim() ? city.trim() : null;
   const trimmedSport = typeof sport === "string" && sport.trim() ? sport.trim() : null;
 
   let maxPrice = null;
   let minPrice = null;
-  if (priceRange === "budget")  maxPrice = 600;
+  if (priceRange === "budget") maxPrice = 600;
   else if (priceRange === "mid") maxPrice = 1000;
   else if (priceRange === "premium") minPrice = 1000;
 
@@ -41,15 +41,17 @@ export const listVenues = async (city, sport, priceRange, minRating) => {
       LEFT JOIN venue_feedback vf ON vf.venue_id = v.id
       WHERE 1 = 1
         ${trimmedCity ? sql`AND v.city = ${trimmedCity}` : sql``}
-        ${trimmedSport
-          ? sql`AND EXISTS (
+        ${
+          trimmedSport
+            ? sql`AND EXISTS (
           SELECT 1
           FROM venue_sports vs2
           JOIN sports s2 ON s2.id = vs2.sport_id
           WHERE vs2.venue_id = v.id
             AND LOWER(s2.name) = LOWER(${trimmedSport})
         )`
-          : sql``}
+            : sql``
+        }
       GROUP BY v.id, v.name, v.address
     ) sub
     WHERE 1 = 1
@@ -66,7 +68,7 @@ export const listVenues = async (city, sport, priceRange, minRating) => {
     sport: r.sport,
     rating: Number(r.rating),
     availableSlots: Number(r.available_slots),
-    price: Number(r.price),
+    price: r.price == null ? null : Number(r.price),
   }));
 };
 
@@ -100,15 +102,29 @@ export const getSlotsForVenue = async (venueId, sportId, date) => {
 
   const bookedSet = new Set(bookedRows.map((r) => String(r.start_time).substring(0, 5)));
 
-  const openH  = parseInt(String(open_time).split(":")[0],  10);
-  const closeH = parseInt(String(close_time).split(":")[0], 10);
+  const [openH, openM] = String(open_time).substring(0, 5).split(":").map(Number);
+  const [closeH] = String(close_time).substring(0, 5).split(":").map(Number);
+
+  // First slot starts at the next whole hour if the venue doesn't open on the hour
+  const firstSlotH = openM > 0 ? openH + 1 : openH;
+  // Last slot ends at closeH:00, so it must start at closeH-1 at the latest
+  const lastSlotH = closeH - 1;
 
   const slots = [];
-  for (let h = openH; h < closeH; h++) {
+  for (let h = firstSlotH; h <= lastSlotH; h++) {
     const start = `${String(h).padStart(2, "0")}:00`;
-    const end   = `${String(h + 1).padStart(2, "0")}:00`;
-    const pricing = pricingRows.find((p) => start >= String(p.start_time).substring(0, 5) && start < String(p.end_time).substring(0, 5));
-    slots.push({ startTime: start, endTime: end, available: !bookedSet.has(start), price: pricing ? Number(pricing.price) : null });
+    const end = `${String(h + 1).padStart(2, "0")}:00`;
+    const pricing = pricingRows.find(
+      (p) =>
+        start >= String(p.start_time).substring(0, 5) && start < String(p.end_time).substring(0, 5),
+    );
+    const hasPricing = Boolean(pricing);
+    slots.push({
+      startTime: start,
+      endTime: end,
+      available: hasPricing && !bookedSet.has(start),
+      price: hasPricing ? Number(pricing.price) : null,
+    });
   }
 
   return slots;
@@ -135,13 +151,14 @@ export const getVenueById = async (id) => {
            WHERE vf.venue_id = v.id),
           0
         ) AS average_feedback,
-        (
-          SELECT vp.price
-          FROM venue_pricing vp
-          WHERE vp.venue_id = v.id
-            AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time >= vp.start_time
-            AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time < vp.end_time
-          LIMIT 1
+        COALESCE(
+          (SELECT vp.price
+           FROM venue_pricing vp
+           WHERE vp.venue_id = v.id
+             AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time >= vp.start_time
+             AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time < vp.end_time
+           LIMIT 1),
+          (SELECT MIN(vp2.price) FROM venue_pricing vp2 WHERE vp2.venue_id = v.id)
         ) AS price
       FROM venues v
       WHERE v.id = ${id}

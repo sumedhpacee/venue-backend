@@ -77,7 +77,15 @@ export const updateProfileFields = async (userId, fields) => {
   const { firstName, lastName, age, gender, city, bio, skillLevel, sports } = fields;
 
   // Update profiles table
-  if (firstName !== undefined || lastName !== undefined || age !== undefined || gender !== undefined || city !== undefined || bio !== undefined || skillLevel !== undefined) {
+  if (
+    firstName !== undefined ||
+    lastName !== undefined ||
+    age !== undefined ||
+    gender !== undefined ||
+    city !== undefined ||
+    bio !== undefined ||
+    skillLevel !== undefined
+  ) {
     await sql`
       INSERT INTO profiles (user_id, first_name, last_name, age, gender, city, bio, skill_level)
       VALUES (

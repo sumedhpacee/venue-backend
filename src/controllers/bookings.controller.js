@@ -2,10 +2,15 @@ import { createBooking, cancelBooking, getMyBookings } from "../services/booking
 
 export const postBooking = async (req, res) => {
   try {
-    const { userId, venueId, sportId, bookingDate, startTime, endTime } = req.body;
+    const userId = req.userId;
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
 
-    if (!userId || !venueId || !sportId || !bookingDate || !startTime || !endTime) {
-      return res.status(400).json({ error: "userId, venueId, sportId, bookingDate, startTime, endTime are required" });
+    const { venueId, sportId, bookingDate, startTime, endTime } = req.body;
+
+    if (!venueId || !sportId || !bookingDate || !startTime || !endTime) {
+      return res
+        .status(400)
+        .json({ error: "venueId, sportId, bookingDate, startTime, endTime are required" });
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(bookingDate)) {
       return res.status(400).json({ error: "bookingDate must be YYYY-MM-DD" });
@@ -14,10 +19,19 @@ export const postBooking = async (req, res) => {
       return res.status(400).json({ error: "startTime and endTime must be HH:MM" });
     }
 
+    const parsedVenueId = parseInt(venueId, 10);
+    const parsedSportId = parseInt(sportId, 10);
+    if (!Number.isFinite(parsedVenueId) || parsedVenueId < 1) {
+      return res.status(400).json({ error: "Invalid venueId" });
+    }
+    if (!Number.isFinite(parsedSportId) || parsedSportId < 1) {
+      return res.status(400).json({ error: "Invalid sportId" });
+    }
+
     const booking = await createBooking({
       userId,
-      venueId: parseInt(venueId, 10),
-      sportId: parseInt(sportId, 10),
+      venueId: parsedVenueId,
+      sportId: parsedSportId,
       bookingDate,
       startTime,
       endTime,
@@ -38,8 +52,10 @@ export const postBooking = async (req, res) => {
 
 export const getBookings = async (req, res) => {
   try {
-    const { user_id } = req.params;
-    const bookings = await getMyBookings(user_id);
+    const userId = req.userId;
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
+
+    const bookings = await getMyBookings(userId);
     return res.json({ bookings });
   } catch (err) {
     console.error("Get bookings error:", err);
@@ -49,8 +65,11 @@ export const getBookings = async (req, res) => {
 
 export const deleteBooking = async (req, res) => {
   try {
+    const userId = req.userId;
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
+
     const { id } = req.params;
-    const booking = await cancelBooking(id);
+    const booking = await cancelBooking(id, userId);
     if (!booking) {
       return res.status(404).json({ error: "Booking not found" });
     }

@@ -1,6 +1,13 @@
 import { sql } from "../config/db.js";
 
-export const createBooking = async ({ userId, venueId, sportId, bookingDate, startTime, endTime }) => {
+export const createBooking = async ({
+  userId,
+  venueId,
+  sportId,
+  bookingDate,
+  startTime,
+  endTime,
+}) => {
   const sportCheck = await sql`
     SELECT 1 FROM venue_sports WHERE venue_id = ${venueId} AND sport_id = ${sportId} LIMIT 1
   `;
@@ -21,7 +28,7 @@ export const createBooking = async ({ userId, venueId, sportId, bookingDate, sta
     throw new Error("No pricing available for this venue at the selected time");
   }
 
-  const rows = await sql`
+  await sql`
     INSERT INTO bookings (user_id, venue_id, sport_id, booking_date, start_time, end_time, price)
     VALUES (
       ${userId},
@@ -32,7 +39,6 @@ export const createBooking = async ({ userId, venueId, sportId, bookingDate, sta
       ${endTime}::time,
       ${price}
     )
-    RETURNING *
   `;
 
   return { status: "Booking Confirmed Successfully" };
@@ -72,14 +78,13 @@ export const getMyBookings = async (userId) => {
   }));
 };
 
-export const cancelBooking = async (bookingId) => {
+export const cancelBooking = async (bookingId, userId) => {
   const rows = await sql`
     UPDATE bookings
     SET status = 'cancelled', updated_at = NOW()
-    WHERE id = ${bookingId}
+    WHERE id = ${bookingId} AND user_id = ${userId}
     RETURNING *
   `;
   if (!rows[0]) return null;
-  const r = rows[0];
   return { status: "Booking Cancelled Successfully" };
 };

@@ -8,7 +8,7 @@ async function checkSchema() {
   `;
   console.log("USERS TABLE SCHEMA:");
   console.log(usersSchema);
-  
+
   const firebaseUsersSchema = await sql`
     SELECT column_name, data_type 
     FROM information_schema.columns 
@@ -16,7 +16,7 @@ async function checkSchema() {
   `;
   console.log("FIREBASE_USERS TABLE SCHEMA:");
   console.log(firebaseUsersSchema);
-  
+
   process.exit(0);
 }
 
