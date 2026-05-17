@@ -18,6 +18,9 @@ export const postBooking = async (req, res) => {
     if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) {
       return res.status(400).json({ error: "startTime and endTime must be HH:MM" });
     }
+    if (startTime >= endTime) {
+      return res.status(400).json({ error: "endTime must be after startTime" });
+    }
 
     const parsedVenueId = parseInt(venueId, 10);
     const parsedSportId = parseInt(sportId, 10);
@@ -42,11 +45,17 @@ export const postBooking = async (req, res) => {
     if (err.message === "SPORT_NOT_AVAILABLE") {
       return res.status(400).json({ error: "Given sport is not available at this venue" });
     }
+    if (err.message === "No pricing available for this venue at the selected time") {
+      return res.status(400).json({ error: err.message });
+    }
+    if (err.message === "End time must be after start time") {
+      return res.status(400).json({ error: err.message });
+    }
     if (err.code === "23505") {
       return res.status(409).json({ error: "This slot is already booked" });
     }
     console.error("Create booking error:", err);
-    return res.status(500).json({ error: err.message || "Failed to create booking" });
+    return res.status(500).json({ error: "Internal server error" });
   }
 };
 
@@ -69,7 +78,12 @@ export const deleteBooking = async (req, res) => {
     if (!userId) return res.status(401).json({ error: "Unauthorized" });
 
     const { id } = req.params;
-    const booking = await cancelBooking(id, userId);
+    const bookingId = parseInt(id, 10);
+    if (!Number.isFinite(bookingId) || bookingId < 1) {
+      return res.status(400).json({ error: "Invalid booking ID" });
+    }
+
+    const booking = await cancelBooking(bookingId, userId);
     if (!booking) {
       return res.status(404).json({ error: "Booking not found" });
     }

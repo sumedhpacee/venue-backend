@@ -8,6 +8,10 @@ export const createBooking = async ({
   startTime,
   endTime,
 }) => {
+  if (startTime >= endTime) {
+    throw new Error("End time must be after start time");
+  }
+
   const sportCheck = await sql`
     SELECT 1 FROM venue_sports WHERE venue_id = ${venueId} AND sport_id = ${sportId} LIMIT 1
   `;
@@ -20,6 +24,7 @@ export const createBooking = async ({
     WHERE venue_id = ${venueId}
       AND ${startTime}::time >= start_time
       AND ${startTime}::time < end_time
+    ORDER BY start_time ASC
     LIMIT 1
   `;
 

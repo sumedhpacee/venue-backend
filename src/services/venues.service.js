@@ -32,6 +32,7 @@ export const listVenues = async (city, sport, priceRange, minRating) => {
            WHERE vp.venue_id = v.id
              AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time >= vp.start_time
              AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time < vp.end_time
+           ORDER BY vp.start_time ASC
            LIMIT 1),
           (SELECT MIN(vp2.price) FROM venue_pricing vp2 WHERE vp2.venue_id = v.id)
         ) AS price
@@ -96,7 +97,7 @@ export const getSlotsForVenue = async (venueId, sportId, date) => {
         AND status != 'cancelled'
     `,
     sql`
-      SELECT price, start_time, end_time FROM venue_pricing WHERE venue_id = ${venueId}
+      SELECT price, start_time, end_time FROM venue_pricing WHERE venue_id = ${venueId} ORDER BY start_time ASC
     `,
   ]);
 
@@ -157,6 +158,7 @@ export const getVenueById = async (id) => {
            WHERE vp.venue_id = v.id
              AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time >= vp.start_time
              AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time < vp.end_time
+           ORDER BY vp.start_time ASC
            LIMIT 1),
           (SELECT MIN(vp2.price) FROM venue_pricing vp2 WHERE vp2.venue_id = v.id)
         ) AS price
