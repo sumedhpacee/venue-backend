@@ -128,16 +128,6 @@ return res.status(500).json({ error: err.message || "Fallback message" });
 
 ---
 
-## Authentication Rules
-
-- All protected routes **must** use the `requireAuth` middleware from `src/middleware/auth.middleware.js`.
-- After `requireAuth`, use `req.userId` (UUID from the `users` table) and `req.firebaseUid` for DB operations.
-- Never accept a raw `userId` from the request body for protected operations — always derive it from the verified token via `req.userId`.
-- Public routes (no auth): `/auth/sync`, `/auth/lookup-email`, `/auth/check-phone`.
-- Never trust client-provided user IDs on write operations.
-
----
-
 ## Database Rules
 
 ### Neon SQL Client
