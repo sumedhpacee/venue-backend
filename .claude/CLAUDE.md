@@ -20,6 +20,7 @@ src/
   config/
     db.js                 ← Neon SQL client (export: sql)
     firebase-admin.js     ← Firebase Admin init + verifyFirebaseIdToken()
+    socket.js             ← Socket.io server init + auth middleware
   middleware/
     auth.middleware.js    ← requireAuth: verifies Bearer token, sets req.userId
   routes/
@@ -27,16 +28,30 @@ src/
     profile.routes.js
     venues.routes.js
     bookings.routes.js
+    chat.routes.js
   controllers/            ← HTTP layer only: parse req, call service, send res
     auth.controller.js
     profile.controller.js
     venues.controller.js
     bookings.controller.js
+    chat.controller.js
   services/               ← Business logic + all SQL queries (no req/res here)
     auth.service.js
     profile.services.js
     venues.service.js
     bookings.service.js
+    chat.service.js
+  socket/
+    chat.handler.js       ← Socket.io event handlers for chat
+scripts/
+  run-migrations.js       ← Runs all migrations in order
+  migrations/
+    001_sports.sql
+    002_users.sql
+    003_profiles.sql
+    004_venues.sql
+    005_bookings.sql
+    006_chat.sql
 ```
 
 ---
@@ -155,10 +170,26 @@ const result = await sql(`SELECT * FROM users WHERE id = '${userId}'`);
 - Always update `updated_at = NOW()` on any `UPDATE` statement.
 - Use `NOW() AT TIME ZONE 'Asia/Kolkata'` for business-logic time comparisons (venue pricing windows).
 
-### Schema Changes — Keep `.claude/db/CLAUDE.md` Updated
-- Whenever a new table, column, relationship, index, or constraint is added or changed, **update `.claude/db/CLAUDE.md` immediately**.
-- That file is the single source of truth for the live schema — keep it accurate so future queries and service code are written against the real structure.
-- See `.claude/db/CLAUDE.md` for normalization rules, column definitions, and common query patterns.
+### Schema Reference
+- The source of truth for all table schemas is `scripts/migrations/`. Read the relevant migration file whenever you need column names, types, constraints, or relationships.
+- Never maintain a separate schema document — the migration files are the schema.
+
+### Database Normalization Rules
+- Every table must have a surrogate primary key (`id SERIAL PRIMARY KEY` or `UUID DEFAULT gen_random_uuid()`).
+- Store each fact in exactly one place — never duplicate columns across tables (e.g. don't copy `city` into `bookings`; join to `venues` instead).
+- Use junction tables for all many-to-many relationships (e.g. `venue_sports`, `user_sports`).
+- Never store comma-separated lists or arrays of foreign IDs in a column — normalize into a child table.
+- Declare all foreign keys explicitly with `ON DELETE` behavior (`CASCADE` or `RESTRICT`).
+- Add `updated_at` to any table that will be mutated after creation; always set it to `NOW()` on every `UPDATE`.
+- Avoid nullable columns where a `DEFAULT` value or a separate child table makes more semantic sense.
+
+### Migration Rules
+- All schema changes go in `scripts/migrations/` as numbered SQL files: `NNN_<module>.sql`.
+- File naming: `001_sports.sql`, `006_chat.sql`, etc. — the number prefix enforces run order and FK dependency order.
+- Each file must be idempotent: use `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`.
+- **Never modify an existing migration file** after it has been applied to production — add a new numbered file for any alteration.
+- When adding a new table: create the next available numbered file and update the table in `scripts/migrations/README.md`.
+- Run all migrations at once: `node scripts/run-migrations.js`
 
 ---
 
@@ -263,16 +294,15 @@ npm start
 
 ---
 
-## Current Domain Model (Database Tables)
+## Current Domain Model
 
-| Table | Purpose |
-|-------|---------|
-| `users` | Core user record, keyed by `firebase_uid` |
-| `profiles` | Extended user profile (name, age, city, bio, skill) |
-| `sports` | Master list of sports |
-| `user_sports` | Many-to-many: users ↔ sports |
-| `venues` | Venue records with open/close times |
-| `venue_sports` | Many-to-many: venues ↔ sports |
-| `venue_pricing` | Time-based pricing windows per venue |
-| `venue_feedback` | Ratings for venues |
-| `bookings` | Booking records with status (confirmed / cancelled) |
+The live schema is defined in `scripts/migrations/`. Read those files for exact column names, types, constraints, and indexes.
+
+| Migration | Module | Tables |
+|-----------|--------|--------|
+| `001_sports.sql` | Sports | `sports` |
+| `002_users.sql` | Auth | `users` |
+| `003_profiles.sql` | Profiles | `profiles`, `user_sports`, `onboarding_progress`, `subscription` |
+| `004_venues.sql` | Venues | `venues`, `venue_sports`, `venue_pricing`, `venue_feedback` |
+| `005_bookings.sql` | Bookings | `bookings` |
+| `006_chat.sql` | Chat | `conversations`, `conversation_participants`, `messages` |
