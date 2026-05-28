@@ -27,10 +27,14 @@
     "@neondatabase/serverless": "^1.0.2",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
+    "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "firebase-admin": "^13.8.0",
     "node-fetch": "^3.3.2",
-    "pg": "^8.20.0"
+    "p-limit": "^7.3.0",
+    "pg": "^8.20.0",
+    "playwright": "^1.59.1",
+    "socket.io": "^4.8.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
