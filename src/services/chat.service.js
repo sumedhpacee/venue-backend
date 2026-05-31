@@ -169,3 +169,131 @@ export const getUserConversations = async (userId) => {
     lastMessageAt: r.last_message_at || null,
   }));
 };
+
+// ─── Group conversation ───────────────────────────────────────────────────────
+
+export const createGroupConversation = async (name, avatarColor, creatorId, participantIds) => {
+  const allParticipants = [...new Set([creatorId, ...participantIds])];
+  const rows = await sql`
+    WITH new_conv AS (
+      INSERT INTO conversations (type, name, avatar_color)
+      VALUES ('group', ${name}, ${avatarColor})
+      RETURNING id
+    ),
+    inserted AS (
+      INSERT INTO conversation_participants (conversation_id, user_id)
+      SELECT new_conv.id, unnest(${allParticipants}::uuid[])
+      FROM new_conv
+    )
+    SELECT id FROM new_conv
+  `;
+  return rows[0].id;
+};
+
+// ─── Send message (REST fallback) ─────────────────────────────────────────────
+
+export const sendMessage = async (conversationId, senderId, content) => {
+  return saveMessageIfParticipant(conversationId, senderId, content.trim());
+};
+
+// ─── Mark conversation as read ────────────────────────────────────────────────
+
+export const markConversationRead = async (conversationId, userId) => {
+  await sql`
+    INSERT INTO read_receipts (conversation_id, user_id, last_read_at)
+    VALUES (${conversationId}::uuid, ${userId}::uuid, NOW())
+    ON CONFLICT (conversation_id, user_id)
+    DO UPDATE SET last_read_at = NOW()
+  `;
+};
+
+// ─── User search ──────────────────────────────────────────────────────────────
+
+export const searchUsers = async (query, excludeUserId, limit = 20) => {
+  const pattern = `%${query}%`;
+  const rows = await sql`
+    SELECT id, display_name, photo_url, email
+    FROM users
+    WHERE id != ${excludeUserId}::uuid
+      AND (
+        display_name ILIKE ${pattern}
+        OR email ILIKE ${pattern}
+      )
+    LIMIT ${limit}
+  `;
+  return rows.map((r) => ({
+    id: r.id,
+    displayName: r.display_name,
+    photoUrl: r.photo_url,
+    email: r.email,
+  }));
+};
+
+// ─── Enhanced getUserConversations with unread counts + group metadata ────────
+
+export const getUserConversationsEnhanced = async (userId) => {
+  const rows = await sql`
+    SELECT
+      c.id,
+      c.type,
+      c.name           AS group_name,
+      c.avatar_color,
+      c.match_id,
+      c.created_at,
+      other_u.id           AS other_user_id,
+      other_u.display_name AS other_user_name,
+      other_u.photo_url    AS other_user_photo,
+      last_msg.content     AS last_message,
+      last_msg.sender_name AS last_message_sender,
+      last_msg.created_at  AS last_message_at,
+      member_count.cnt     AS member_count,
+      COALESCE(unread.cnt, 0)::int AS unread_count
+    FROM conversations c
+    JOIN conversation_participants cp
+      ON cp.conversation_id = c.id AND cp.user_id = ${userId}::uuid
+    LEFT JOIN conversation_participants other_cp
+      ON other_cp.conversation_id = c.id AND other_cp.user_id != ${userId}::uuid
+        AND c.type = 'dm'
+    LEFT JOIN users other_u ON other_u.id = other_cp.user_id
+    LEFT JOIN LATERAL (
+      SELECT m.content, m.created_at, u.display_name AS sender_name
+      FROM messages m
+      JOIN users u ON u.id = m.sender_id
+      WHERE m.conversation_id = c.id
+      ORDER BY m.created_at DESC
+      LIMIT 1
+    ) last_msg ON true
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::int AS cnt
+      FROM conversation_participants
+      WHERE conversation_id = c.id
+    ) member_count ON true
+    LEFT JOIN LATERAL (
+      SELECT COUNT(m.id)::int AS cnt
+      FROM messages m
+      LEFT JOIN read_receipts rr
+        ON rr.conversation_id = c.id AND rr.user_id = ${userId}::uuid
+      WHERE m.conversation_id = c.id
+        AND m.sender_id != ${userId}::uuid
+        AND (rr.last_read_at IS NULL OR m.created_at > rr.last_read_at)
+    ) unread ON true
+    ORDER BY COALESCE(last_msg.created_at, c.created_at) DESC
+  `;
+
+  return rows.map((r) => ({
+    id: r.id,
+    type: r.type,
+    name: r.group_name || null,
+    avatarColor: r.avatar_color || '#6366f1',
+    matchId: r.match_id || null,
+    createdAt: r.created_at,
+    otherUser: r.other_user_id
+      ? { id: r.other_user_id, displayName: r.other_user_name, photoUrl: r.other_user_photo }
+      : null,
+    lastMessage: r.last_message || null,
+    lastMessageSender: r.last_message_sender || null,
+    lastMessageAt: r.last_message_at || null,
+    memberCount: r.member_count || 1,
+    unreadCount: r.unread_count || 0,
+  }));
+};
