@@ -12,15 +12,221 @@ import { requireAuth } from "../middleware/auth.middleware.js";
 
 const router = express.Router();
 
-// Full profile — fetch and update
+/**
+ * @swagger
+ * /api/v1/profile/me:
+ *   get:
+ *     summary: Get the authenticated user's full profile
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Profile object
+ *       401:
+ *         description: Missing or invalid token
+ *       404:
+ *         description: Profile not found
+ *       500:
+ *         description: Server error
+ */
 router.get("/me", requireAuth, getMyProfile);
+
+/**
+ * @swagger
+ * /api/v1/profile/me:
+ *   put:
+ *     summary: Update the authenticated user's full profile
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name:
+ *                 type: string
+ *               age:
+ *                 type: integer
+ *               city:
+ *                 type: string
+ *               bio:
+ *                 type: string
+ *               skillLevel:
+ *                 type: string
+ *                 enum: [beginner, intermediate, advanced]
+ *               sports:
+ *                 type: array
+ *                 items:
+ *                   type: integer
+ *                 description: Array of sport IDs
+ *     responses:
+ *       200:
+ *         description: Profile updated
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
 router.put("/me", requireAuth, updateMyProfile);
 
-// Onboarding step-by-step routes (still used by onboarding flow)
+/**
+ * @swagger
+ * /api/v1/profile/basic:
+ *   post:
+ *     summary: Update basic info (name, age) during onboarding
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [name, age]
+ *             properties:
+ *               name:
+ *                 type: string
+ *               age:
+ *                 type: integer
+ *     responses:
+ *       200:
+ *         description: Basic info saved
+ *       400:
+ *         description: Missing or invalid fields
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
 router.post("/basic", requireAuth, updateBasicInfo);
+
+/**
+ * @swagger
+ * /api/v1/profile/sports:
+ *   post:
+ *     summary: Update sports selection during onboarding
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [sports]
+ *             properties:
+ *               sports:
+ *                 type: array
+ *                 items:
+ *                   type: integer
+ *                 description: Array of sport IDs
+ *     responses:
+ *       200:
+ *         description: Sports saved
+ *       400:
+ *         description: Invalid sports array
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
 router.post("/sports", requireAuth, updateSports);
+
+/**
+ * @swagger
+ * /api/v1/profile/skill:
+ *   post:
+ *     summary: Update skill level during onboarding
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [skillLevel]
+ *             properties:
+ *               skillLevel:
+ *                 type: string
+ *                 enum: [beginner, intermediate, advanced]
+ *     responses:
+ *       200:
+ *         description: Skill level saved
+ *       400:
+ *         description: Invalid skill level
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
 router.post("/skill", requireAuth, updateSkill);
+
+/**
+ * @swagger
+ * /api/v1/profile/location:
+ *   post:
+ *     summary: Update city/location during onboarding
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [city]
+ *             properties:
+ *               city:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Location saved
+ *       400:
+ *         description: Missing city
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
 router.post("/location", requireAuth, updateLocation);
+
+/**
+ * @swagger
+ * /api/v1/profile/bio:
+ *   post:
+ *     summary: Update bio during onboarding
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [bio]
+ *             properties:
+ *               bio:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Bio saved
+ *       400:
+ *         description: Missing bio
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
 router.post("/bio", requireAuth, updateBio);
 
 export default router;

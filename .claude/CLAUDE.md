@@ -86,6 +86,66 @@ scripts/
 
 ---
 
+## Swagger / API Documentation
+
+### Required for every route
+Every route in every `*.routes.js` file **must** have a `@swagger` JSDoc block directly above it. The block must include at minimum: `summary`, `tags`, `security` (if protected), `parameters` (if any), `requestBody` (if POST/PUT), and `responses` (all expected status codes).
+
+### Setup
+- Spec config lives in `src/config/swagger.js` (uses `swagger-jsdoc`). Route files are listed **explicitly** in order — do not use a glob, as that would sort alphabetically. When adding a new feature, append its route file to the `apis` array in the desired display order.
+- UI is mounted in `src/app.js` at `/api/docs` via `swagger-ui-express`.
+- Raw JSON spec is served at `/api/docs.json`.
+- Packages required: `swagger-ui-express`, `swagger-jsdoc`.
+
+### Security convention
+- Protected routes (those using `requireAuth`) must include `security: [{ bearerAuth: [] }]` in their Swagger block.
+- The `bearerAuth` scheme is defined globally in `src/config/swagger.js`.
+
+### Tag convention
+Use one tag per feature file, matching the resource name: `Auth`, `Profile`, `Venues`, `Bookings`. New feature files must introduce their own tag.
+
+### Swagger block template
+```js
+/**
+ * @swagger
+ * /api/v1/<resource>[/<path>]:
+ *   <method>:
+ *     summary: Short description
+ *     tags: [TagName]
+ *     security:           # omit if public
+ *       - bearerAuth: []
+ *     parameters:         # omit if none
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:        # omit if GET/DELETE
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [field]
+ *             properties:
+ *               field:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Success description
+ *       400:
+ *         description: Validation error
+ *       401:
+ *         description: Missing or invalid token
+ *       404:
+ *         description: Not found
+ *       500:
+ *         description: Server error
+ */
+```
+
+---
+
 ## API Conventions
 
 ### URL Structure
@@ -267,6 +327,7 @@ export const myHandler = async (req, res) => {
 - ❌ Do not create debug/test files at the project root (e.g. `check_schema.js`) — use a `scripts/` folder or remove after use.
 - ❌ Do not add new environment variables without documenting them in `README.md`.
 - ❌ Do not hard-delete booking or user records — use soft delete / status fields.
+- ❌ Do not add a new route without a `@swagger` JSDoc block — every route must be documented.
 
 ---
 
