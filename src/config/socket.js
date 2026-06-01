@@ -1,5 +1,6 @@
 import { Server } from "socket.io";
 import { registerChatHandlers } from "../socket/chat.handler.js";
+import { registerMatchHandlers } from "../socket/match.handler.js";
 
 let io;
 
@@ -26,6 +27,7 @@ export const initSocket = (httpServer) => {
   io.on("connection", (socket) => {
     socket.join(`user:${socket.userId}`);
     registerChatHandlers(io, socket);
+    registerMatchHandlers(io, socket);
   });
 
   return io;
