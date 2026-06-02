@@ -29,6 +29,7 @@ const options = {
     "./src/routes/venues.routes.js",
     "./src/routes/bookings.routes.js",
     "./src/routes/chat.routes.js",
+    "./src/routes/matches.routes.js",
   ],
 };
 

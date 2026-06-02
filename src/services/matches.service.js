@@ -1,0 +1,559 @@
+import { sql } from "../config/db.js";
+
+/**
+ * Resolve a sport name to its ID.
+ * @param {string} sportName - e.g. "Badminton"
+ * @returns {number|null}
+ */
+const resolveSportId = async (sportName) => {
+  const rows = await sql`SELECT id FROM sports WHERE name = ${sportName} LIMIT 1`;
+  return rows[0]?.id ?? null;
+};
+
+/**
+ * Create a new match.
+ * Title is auto-generated as "<Sport> pickup".
+ */
+export const createMatch = async ({
+  creatorId,
+  sportName,
+  matchType = "casual",
+  matchDate,
+  startTime,
+  endTime = null,
+  maxPlayers,
+  skillLevel = "intermediate",
+  depositAmount = 0,
+  visibility = "public",
+  locationText = null,
+  latitude = null,
+  longitude = null,
+  groupId = null,
+}) => {
+  const sportId = await resolveSportId(sportName);
+  if (!sportId) throw new Error("SPORT_NOT_FOUND");
+
+  const title = `${sportName} pickup`;
+
+  // Validate group exists if groupId is provided (regardless of visibility)
+  // Also explicitly null out empty/falsy groupId to avoid FK violations
+  let validGroupId = null;
+  if (groupId) {
+    const groupRows = await sql`SELECT id FROM groups WHERE id = ${groupId} LIMIT 1`;
+    if (groupRows.length === 0) throw new Error("GROUP_NOT_FOUND");
+    validGroupId = groupId;
+  }
+
+  const rows = await sql`
+    INSERT INTO matches (
+      creator_id, sport_id, title, match_type,
+      match_date, start_time, end_time,
+      max_players, skill_level, deposit_amount,
+      visibility, location_text, latitude, longitude, group_id
+    )
+    VALUES (
+      ${creatorId}, ${sportId}, ${title}, ${matchType},
+      ${matchDate}, ${startTime}, ${endTime},
+      ${maxPlayers}, ${skillLevel}, ${depositAmount},
+      ${visibility}, ${locationText}, ${latitude}, ${longitude}, ${validGroupId}
+    )
+    RETURNING *
+  `;
+
+  return formatMatch(rows[0]);
+};
+
+/**
+ * Get a single match by ID with creator info.
+ */
+export const getMatchById = async (matchId) => {
+  const rows = await sql`
+    SELECT
+      m.*,
+      s.name AS sport_name,
+      u.display_name AS creator_display_name,
+      u.photo_url AS creator_photo_url,
+      p.skill_level AS creator_skill_level
+    FROM matches m
+    JOIN sports s ON s.id = m.sport_id
+    JOIN users u ON u.id = m.creator_id
+    LEFT JOIN profiles p ON p.user_id = m.creator_id
+    WHERE m.id = ${matchId}
+    LIMIT 1
+  `;
+
+  if (rows.length === 0) return null;
+
+  const row = rows[0];
+  return {
+    ...formatMatch(row),
+    sport: row.sport_name,
+    creator: {
+      id: row.creator_id,
+      displayName: row.creator_display_name,
+      photoUrl: row.creator_photo_url,
+      skillLevel: row.creator_skill_level,
+    },
+  };
+};
+
+/**
+ * Get the match feed for a user.
+ *
+ * Rules:
+ *  - Public matches: visible to everyone
+ *  - Group-only matches: visible only to members of that group
+ *  - Private matches: not shown in feed (invite-only)
+ *  - Excludes user's own matches
+ *  - Excludes dismissed matches
+ *  - Excludes matches user already requested to join
+ *  - Only shows open/full matches (not cancelled/expired)
+ *  - Only shows future matches (match_date >= today)
+ */
+export const getMatchesFeed = async (userId, { sport, skillLevel, matchType, limit = 10, page = 1 }) => {
+  const offset = (page - 1) * limit;
+
+  // Build WHERE conditions dynamically
+  let conditions = sql`
+    m.creator_id != ${userId}
+    AND m.status IN ('open')
+    AND (m.match_date > CURRENT_DATE OR (m.match_date = CURRENT_DATE AND m.start_time > CURRENT_TIME))
+    AND m.id NOT IN (SELECT match_id FROM match_dismissed WHERE user_id = ${userId})
+    AND m.id NOT IN (SELECT match_id FROM match_join_requests WHERE requester_id = ${userId})
+    AND (
+      m.visibility = 'public'
+      OR (m.visibility = 'group_only' AND m.group_id IN (
+        SELECT group_id FROM group_members WHERE user_id = ${userId}
+      ))
+    )
+  `;
+
+  // Optional sport filter
+  if (sport) {
+    const sportId = await resolveSportId(sport);
+    if (sportId) {
+      conditions = sql`${conditions} AND m.sport_id = ${sportId}`;
+    }
+  }
+
+  // Optional skill level filter
+  if (skillLevel) {
+    conditions = sql`${conditions} AND m.skill_level = ${skillLevel}`;
+  }
+
+  // Optional match type filter
+  if (matchType) {
+    conditions = sql`${conditions} AND m.match_type = ${matchType}`;
+  }
+
+  const rows = await sql`
+    SELECT
+      m.*,
+      s.name AS sport_name,
+      u.display_name AS creator_display_name,
+      u.photo_url AS creator_photo_url,
+      p.skill_level AS creator_skill_level
+    FROM matches m
+    JOIN sports s ON s.id = m.sport_id
+    JOIN users u ON u.id = m.creator_id
+    LEFT JOIN profiles p ON p.user_id = m.creator_id
+    WHERE ${conditions}
+    ORDER BY m.match_date ASC, m.start_time ASC
+    LIMIT ${limit} OFFSET ${offset}
+  `;
+
+  // Count total for pagination
+  const countRows = await sql`
+    SELECT COUNT(*)::int AS total
+    FROM matches m
+    WHERE ${conditions}
+  `;
+
+  const total = countRows[0]?.total ?? 0;
+
+  const matches = rows.map((row) => ({
+    ...formatMatch(row),
+    sport: row.sport_name,
+    creator: {
+      id: row.creator_id,
+      displayName: row.creator_display_name,
+      photoUrl: row.creator_photo_url,
+      skillLevel: row.creator_skill_level,
+    },
+  }));
+
+  return {
+    matches,
+    pagination: {
+      page,
+      limit,
+      total,
+      hasMore: offset + limit < total,
+    },
+  };
+};
+
+/**
+ * Get all matches created by a user.
+ */
+export const getMyCreatedMatches = async (userId) => {
+  const rows = await sql`
+    SELECT m.*, s.name AS sport_name
+    FROM matches m
+    JOIN sports s ON s.id = m.sport_id
+    WHERE m.creator_id = ${userId}
+    ORDER BY m.created_at DESC
+  `;
+  return rows.map((r) => ({ ...formatMatch(r), sport: r.sport_name }));
+};
+
+/**
+ * Get all matches where a user has an accepted join request.
+ */
+export const getMyJoinedMatches = async (userId) => {
+  const rows = await sql`
+    SELECT
+      m.*, s.name AS sport_name,
+      u.display_name AS creator_display_name,
+      u.photo_url AS creator_photo_url
+    FROM matches m
+    JOIN sports s ON s.id = m.sport_id
+    JOIN users u ON u.id = m.creator_id
+    JOIN match_join_requests jr ON jr.match_id = m.id
+    WHERE jr.requester_id = ${userId} AND jr.status = 'accepted'
+    ORDER BY m.match_date ASC, m.start_time ASC
+  `;
+  return rows.map((r) => ({
+    ...formatMatch(r),
+    sport: r.sport_name,
+    creator: {
+      id: r.creator_id,
+      displayName: r.creator_display_name,
+      photoUrl: r.creator_photo_url,
+    },
+  }));
+};
+
+/**
+ * Update a match (creator-only, partial update).
+ */
+export const updateMatch = async (matchId, creatorId, fields) => {
+  // Verify ownership
+  const existing = await sql`
+    SELECT id FROM matches WHERE id = ${matchId} AND creator_id = ${creatorId} LIMIT 1
+  `;
+  if (existing.length === 0) return null;
+
+  const {
+    matchType,
+    matchDate,
+    startTime,
+    endTime,
+    maxPlayers,
+    skillLevel,
+    depositAmount,
+    visibility,
+    locationText,
+    latitude,
+    longitude,
+    groupId,
+  } = fields;
+
+  const rows = await sql`
+    UPDATE matches SET
+      match_type    = COALESCE(${matchType ?? null},    match_type),
+      match_date    = COALESCE(${matchDate ?? null},    match_date),
+      start_time    = COALESCE(${startTime ?? null},    start_time),
+      end_time      = COALESCE(${endTime ?? null},      end_time),
+      max_players   = COALESCE(${maxPlayers ?? null},   max_players),
+      skill_level   = COALESCE(${skillLevel ?? null},   skill_level),
+      deposit_amount = COALESCE(${depositAmount ?? null}, deposit_amount),
+      visibility    = COALESCE(${visibility ?? null},   visibility),
+      location_text = COALESCE(${locationText ?? null}, location_text),
+      latitude      = COALESCE(${latitude ?? null},     latitude),
+      longitude     = COALESCE(${longitude ?? null},    longitude),
+      group_id      = COALESCE(${groupId ?? null},      group_id),
+      updated_at    = NOW()
+    WHERE id = ${matchId} AND creator_id = ${creatorId}
+    RETURNING *
+  `;
+
+  return rows[0] ? formatMatch(rows[0]) : null;
+};
+
+/**
+ * Cancel a match (creator-only).
+ * Returns the list of accepted requester IDs for notification purposes.
+ */
+export const cancelMatch = async (matchId, creatorId) => {
+  const existing = await sql`
+    SELECT id, status FROM matches
+    WHERE id = ${matchId} AND creator_id = ${creatorId}
+    LIMIT 1
+  `;
+  if (existing.length === 0) return { error: "NOT_FOUND" };
+  if (existing[0].status === "cancelled") return { error: "ALREADY_CANCELLED" };
+
+  await sql`
+    UPDATE matches SET status = 'cancelled', updated_at = NOW()
+    WHERE id = ${matchId}
+  `;
+
+  // Get accepted players for notifications
+  const acceptedPlayers = await sql`
+    SELECT requester_id FROM match_join_requests
+    WHERE match_id = ${matchId} AND status = 'accepted'
+  `;
+
+  return {
+    success: true,
+    acceptedPlayerIds: acceptedPlayers.map((r) => r.requester_id),
+  };
+};
+
+/**
+ * Create a join request (swipe right).
+ */
+export const createJoinRequest = async (matchId, requesterId) => {
+  // Validate match exists and is open
+  const matchRows = await sql`
+    SELECT id, creator_id, status, current_players, max_players, title, sport_id
+    FROM matches WHERE id = ${matchId} LIMIT 1
+  `;
+  if (matchRows.length === 0) throw new Error("MATCH_NOT_FOUND");
+
+  const match = matchRows[0];
+  if (match.creator_id === requesterId) throw new Error("CANNOT_JOIN_OWN_MATCH");
+  if (match.status !== "open") throw new Error("MATCH_NOT_OPEN");
+  if (match.current_players >= match.max_players) throw new Error("MATCH_FULL");
+
+  // Check for existing request
+  const existingReq = await sql`
+    SELECT id, status FROM match_join_requests
+    WHERE match_id = ${matchId} AND requester_id = ${requesterId}
+    LIMIT 1
+  `;
+  if (existingReq.length > 0) throw new Error("ALREADY_REQUESTED");
+
+  const rows = await sql`
+    INSERT INTO match_join_requests (match_id, requester_id)
+    VALUES (${matchId}, ${requesterId})
+    RETURNING *
+  `;
+
+  // Get sport name for notification
+  const sportRows = await sql`SELECT name FROM sports WHERE id = ${match.sport_id} LIMIT 1`;
+
+  return {
+    joinRequest: formatJoinRequest(rows[0]),
+    matchCreatorId: match.creator_id,
+    matchTitle: match.title,
+    sportName: sportRows[0]?.name,
+  };
+};
+
+/**
+ * Respond to a join request (accept/reject). Creator-only.
+ * If accepted: increments current_players. If match becomes full, sets status = 'full'.
+ */
+export const respondToJoinRequest = async (requestId, creatorId, action) => {
+  if (!["accept", "reject"].includes(action)) throw new Error("INVALID_ACTION");
+
+  // Get join request with match info
+  const reqRows = await sql`
+    SELECT jr.*, m.creator_id AS match_creator_id, m.current_players, m.max_players,
+           m.title AS match_title, m.id AS match_id
+    FROM match_join_requests jr
+    JOIN matches m ON m.id = jr.match_id
+    WHERE jr.id = ${requestId}
+    LIMIT 1
+  `;
+  if (reqRows.length === 0) throw new Error("REQUEST_NOT_FOUND");
+
+  const req = reqRows[0];
+  if (req.match_creator_id !== creatorId) throw new Error("NOT_MATCH_CREATOR");
+  if (req.status !== "pending") throw new Error("REQUEST_ALREADY_HANDLED");
+
+  const newStatus = action === "accept" ? "accepted" : "rejected";
+
+  await sql`
+    UPDATE match_join_requests SET status = ${newStatus}, updated_at = NOW()
+    WHERE id = ${requestId}
+  `;
+
+  let matchFull = false;
+
+  if (action === "accept") {
+    const newCount = req.current_players + 1;
+    const newMatchStatus = newCount >= req.max_players ? "full" : "open";
+    matchFull = newCount >= req.max_players;
+
+    await sql`
+      UPDATE matches SET
+        current_players = ${newCount},
+        status = ${newMatchStatus},
+        updated_at = NOW()
+      WHERE id = ${req.match_id}
+    `;
+  }
+
+  // Get sport name for notification
+  const sportRows = await sql`
+    SELECT s.name FROM matches m JOIN sports s ON s.id = m.sport_id WHERE m.id = ${req.match_id} LIMIT 1
+  `;
+
+  return {
+    joinRequest: {
+      id: req.id,
+      matchId: req.match_id,
+      requesterId: req.requester_id,
+      status: newStatus,
+    },
+    matchTitle: req.match_title,
+    sportName: sportRows[0]?.name,
+    matchFull,
+    matchId: req.match_id,
+    requesterId: req.requester_id,
+    creatorId,
+  };
+};
+
+/**
+ * Get all join requests for a match (creator-only).
+ */
+export const getJoinRequestsForMatch = async (matchId, creatorId) => {
+  // Verify ownership
+  const matchRows = await sql`
+    SELECT id FROM matches WHERE id = ${matchId} AND creator_id = ${creatorId} LIMIT 1
+  `;
+  if (matchRows.length === 0) return null;
+
+  const rows = await sql`
+    SELECT
+      jr.*,
+      u.display_name AS requester_display_name,
+      u.photo_url AS requester_photo_url,
+      p.skill_level AS requester_skill_level
+    FROM match_join_requests jr
+    JOIN users u ON u.id = jr.requester_id
+    LEFT JOIN profiles p ON p.user_id = jr.requester_id
+    WHERE jr.match_id = ${matchId}
+    ORDER BY jr.created_at DESC
+  `;
+
+  return rows.map((r) => ({
+    ...formatJoinRequest(r),
+    requester: {
+      id: r.requester_id,
+      displayName: r.requester_display_name,
+      photoUrl: r.requester_photo_url,
+      skillLevel: r.requester_skill_level,
+    },
+  }));
+};
+
+/**
+ * Get all join requests sent by a user.
+ */
+export const getMyJoinRequests = async (userId) => {
+  const rows = await sql`
+    SELECT
+      jr.*,
+      m.title AS match_title,
+      m.match_date,
+      m.start_time,
+      m.end_time,
+      m.status AS match_status,
+      s.name AS sport_name
+    FROM match_join_requests jr
+    JOIN matches m ON m.id = jr.match_id
+    JOIN sports s ON s.id = m.sport_id
+    WHERE jr.requester_id = ${userId}
+    ORDER BY jr.created_at DESC
+  `;
+
+  return rows.map((r) => ({
+    ...formatJoinRequest(r),
+    match: {
+      id: r.match_id,
+      title: r.match_title,
+      matchDate: r.match_date,
+      startTime: r.start_time,
+      endTime: r.end_time,
+      status: r.match_status,
+      sport: r.sport_name,
+    },
+  }));
+};
+
+/**
+ * Dismiss a match from user's feed (swipe left).
+ */
+export const dismissMatch = async (userId, matchId) => {
+  // Verify match exists
+  const matchRows = await sql`SELECT id FROM matches WHERE id = ${matchId} LIMIT 1`;
+  if (matchRows.length === 0) throw new Error("MATCH_NOT_FOUND");
+
+  await sql`
+    INSERT INTO match_dismissed (user_id, match_id)
+    VALUES (${userId}, ${matchId})
+    ON CONFLICT (user_id, match_id) DO NOTHING
+  `;
+
+  return { dismissed: true };
+};
+
+/**
+ * Expire all matches whose date+time have passed.
+ * Called by a scheduled job.
+ */
+export const expireOldMatches = async () => {
+  const rows = await sql`
+    UPDATE matches
+    SET status = 'expired', updated_at = NOW()
+    WHERE status IN ('open', 'full')
+      AND (match_date < CURRENT_DATE OR (match_date = CURRENT_DATE AND start_time <= CURRENT_TIME))
+    RETURNING id
+  `;
+  return rows.length;
+};
+
+// ─── Helpers ──────────────────────────────────────────
+
+/**
+ * Format a raw match DB row into a camelCase API response object.
+ */
+const formatMatch = (row) => ({
+  id: row.id,
+  creatorId: row.creator_id,
+  sportId: row.sport_id,
+  title: row.title,
+  matchType: row.match_type,
+  matchDate: row.match_date,
+  startTime: row.start_time,
+  endTime: row.end_time,
+  maxPlayers: row.max_players,
+  currentPlayers: row.current_players,
+  skillLevel: row.skill_level,
+  depositAmount: Number(row.deposit_amount),
+  visibility: row.visibility,
+  locationText: row.location_text,
+  latitude: row.latitude,
+  longitude: row.longitude,
+  groupId: row.group_id,
+  status: row.status,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
+/**
+ * Format a raw join request DB row into a camelCase API response object.
+ */
+const formatJoinRequest = (row) => ({
+  id: row.id,
+  matchId: row.match_id,
+  requesterId: row.requester_id,
+  status: row.status,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});

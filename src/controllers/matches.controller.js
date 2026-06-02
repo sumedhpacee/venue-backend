@@ -1,0 +1,358 @@
+import {
+  createMatch as createMatchService,
+  getMatchById as getMatchByIdService,
+  getMatchesFeed as getMatchesFeedService,
+  getMyCreatedMatches as getMyCreatedMatchesService,
+  getMyJoinedMatches as getMyJoinedMatchesService,
+  updateMatch as updateMatchService,
+  cancelMatch as cancelMatchService,
+  createJoinRequest as createJoinRequestService,
+  respondToJoinRequest as respondToJoinRequestService,
+  getJoinRequestsForMatch as getJoinRequestsForMatchService,
+  getMyJoinRequests as getMyJoinRequestsService,
+  dismissMatch as dismissMatchService,
+} from "../services/matches.service.js";
+import { getIO } from "../config/socket.js";
+
+/**
+ * POST /matches
+ * Create a new match.
+ */
+export const createMatch = async (req, res) => {
+  const {
+    sportName,
+    matchType,
+    matchDate,
+    startTime,
+    endTime,
+    maxPlayers,
+    skillLevel,
+    depositAmount,
+    visibility,
+    locationText,
+    latitude,
+    longitude,
+    groupId,
+  } = req.body;
+
+  if (!sportName) return res.status(400).json({ error: "sportName is required" });
+  if (!matchDate) return res.status(400).json({ error: "matchDate is required" });
+  if (!startTime) return res.status(400).json({ error: "startTime is required" });
+  if (!maxPlayers || maxPlayers < 1) {
+    return res.status(400).json({ error: "maxPlayers must be at least 1" });
+  }
+
+  const validMatchTypes = ["casual", "competitive", "practice"];
+  if (matchType && !validMatchTypes.includes(matchType)) {
+    return res.status(400).json({ error: `matchType must be one of: ${validMatchTypes.join(", ")}` });
+  }
+
+  const validSkillLevels = ["beginner", "intermediate", "advanced"];
+  if (skillLevel && !validSkillLevels.includes(skillLevel)) {
+    return res.status(400).json({ error: `skillLevel must be one of: ${validSkillLevels.join(", ")}` });
+  }
+
+  const validVisibilities = ["public", "group_only", "private"];
+  if (visibility && !validVisibilities.includes(visibility)) {
+    return res.status(400).json({ error: `visibility must be one of: ${validVisibilities.join(", ")}` });
+  }
+
+  try {
+    const match = await createMatchService({
+      creatorId: req.userId,
+      sportName,
+      matchType,
+      matchDate,
+      startTime,
+      endTime: endTime || null,
+      maxPlayers,
+      skillLevel,
+      depositAmount,
+      visibility,
+      locationText,
+      latitude,
+      longitude,
+      groupId: groupId || null,
+    });
+
+    return res.status(201).json({ match });
+  } catch (err) {
+    console.error("Create match error:", err);
+    if (err.message === "SPORT_NOT_FOUND") {
+      return res.status(400).json({ error: "Invalid sport name" });
+    }
+    if (err.message === "GROUP_NOT_FOUND" || err.code === "23503") {
+      return res.status(400).json({ error: "Invalid group ID — group does not exist" });
+    }
+    return res.status(500).json({ error: err.message || "Failed to create match" });
+  }
+};
+
+/**
+ * GET /matches/feed
+ * Get matches for the user's home feed (swipe discovery).
+ */
+export const getMatchesFeed = async (req, res) => {
+  const { sport, skill_level, match_type, page = 1, limit = 10 } = req.query;
+
+  try {
+    const result = await getMatchesFeedService(req.userId, {
+      sport: sport || null,
+      skillLevel: skill_level || null,
+      matchType: match_type || null,
+      page: Math.max(1, parseInt(page, 10) || 1),
+      limit: Math.min(50, Math.max(1, parseInt(limit, 10) || 10)),
+    });
+
+    return res.json(result);
+  } catch (err) {
+    console.error("Get matches feed error:", err);
+    return res.status(500).json({ error: "Failed to fetch matches feed" });
+  }
+};
+
+/**
+ * GET /matches/:matchId
+ * Get single match details.
+ */
+export const getMatchById = async (req, res) => {
+  const { matchId } = req.params;
+
+  try {
+    const match = await getMatchByIdService(matchId);
+    if (!match) return res.status(404).json({ error: "Match not found" });
+    return res.json({ match });
+  } catch (err) {
+    console.error("Get match error:", err);
+    return res.status(500).json({ error: "Failed to fetch match" });
+  }
+};
+
+/**
+ * GET /matches/my/created
+ * Get all matches created by the authenticated user.
+ */
+export const getMyCreatedMatches = async (req, res) => {
+  try {
+    const matches = await getMyCreatedMatchesService(req.userId);
+    return res.json({ matches });
+  } catch (err) {
+    console.error("Get my created matches error:", err);
+    return res.status(500).json({ error: "Failed to fetch created matches" });
+  }
+};
+
+/**
+ * GET /matches/my/joined
+ * Get all matches the user has been accepted into.
+ */
+export const getMyJoinedMatches = async (req, res) => {
+  try {
+    const matches = await getMyJoinedMatchesService(req.userId);
+    return res.json({ matches });
+  } catch (err) {
+    console.error("Get my joined matches error:", err);
+    return res.status(500).json({ error: "Failed to fetch joined matches" });
+  }
+};
+
+/**
+ * PATCH /matches/:matchId
+ * Update a match (creator-only, partial fields).
+ */
+export const updateMatch = async (req, res) => {
+  const { matchId } = req.params;
+
+  try {
+    const match = await updateMatchService(matchId, req.userId, req.body);
+    if (!match) {
+      return res.status(404).json({ error: "Match not found or you are not the creator" });
+    }
+    return res.json({ match });
+  } catch (err) {
+    console.error("Update match error:", err);
+    return res.status(500).json({ error: "Failed to update match" });
+  }
+};
+
+/**
+ * POST /matches/:matchId/cancel
+ * Cancel a match (creator-only).
+ */
+export const cancelMatch = async (req, res) => {
+  const { matchId } = req.params;
+
+  try {
+    const result = await cancelMatchService(matchId, req.userId);
+
+    if (result.error === "NOT_FOUND") {
+      return res.status(404).json({ error: "Match not found or you are not the creator" });
+    }
+    if (result.error === "ALREADY_CANCELLED") {
+      return res.status(400).json({ error: "Match is already cancelled" });
+    }
+
+    // Emit socket event to all accepted players
+    const io = getIO();
+    if (io && result.acceptedPlayerIds) {
+      for (const playerId of result.acceptedPlayerIds) {
+        io.to(`user:${playerId}`).emit("match:cancelled", {
+          matchId,
+        });
+      }
+    }
+
+    return res.json({ message: "Match cancelled successfully" });
+  } catch (err) {
+    console.error("Cancel match error:", err);
+    return res.status(500).json({ error: "Failed to cancel match" });
+  }
+};
+
+/**
+ * POST /matches/:matchId/join
+ * Request to join a match (swipe right).
+ */
+export const requestToJoin = async (req, res) => {
+  const { matchId } = req.params;
+
+  try {
+    const result = await createJoinRequestService(matchId, req.userId);
+
+    // Emit socket event to match creator
+    const io = getIO();
+    if (io) {
+      io.to(`user:${result.matchCreatorId}`).emit("match:join-request", {
+        matchId,
+        requestId: result.joinRequest.id,
+        requester: {
+          id: req.userId,
+        },
+        matchTitle: result.matchTitle,
+        sportName: result.sportName,
+      });
+    }
+
+    return res.status(201).json({ joinRequest: result.joinRequest });
+  } catch (err) {
+    console.error("Request to join error:", err);
+
+    const errorMap = {
+      MATCH_NOT_FOUND: { status: 404, message: "Match not found" },
+      CANNOT_JOIN_OWN_MATCH: { status: 400, message: "You cannot join your own match" },
+      MATCH_NOT_OPEN: { status: 400, message: "Match is not open for joining" },
+      MATCH_FULL: { status: 400, message: "Match is already full" },
+      ALREADY_REQUESTED: { status: 409, message: "You have already requested to join this match" },
+    };
+
+    const mapped = errorMap[err.message];
+    if (mapped) return res.status(mapped.status).json({ error: mapped.message });
+
+    return res.status(500).json({ error: "Failed to send join request" });
+  }
+};
+
+/**
+ * PATCH /matches/join-requests/:requestId
+ * Accept or reject a join request (creator-only).
+ * Body: { action: "accept" | "reject" }
+ */
+export const respondToJoinRequest = async (req, res) => {
+  const { requestId } = req.params;
+  const { action } = req.body;
+
+  if (!action || !["accept", "reject"].includes(action)) {
+    return res.status(400).json({ error: "action must be 'accept' or 'reject'" });
+  }
+
+  try {
+    const result = await respondToJoinRequestService(requestId, req.userId, action);
+
+    // Emit socket event to the requester
+    const io = getIO();
+    if (io) {
+      const event = action === "accept" ? "match:request-accepted" : "match:request-rejected";
+      io.to(`user:${result.requesterId}`).emit(event, {
+        matchId: result.matchId,
+        title: result.matchTitle,
+        sport: result.sportName,
+      });
+
+      // If match is now full, notify creator
+      if (result.matchFull) {
+        io.to(`user:${result.creatorId}`).emit("match:full", {
+          matchId: result.matchId,
+          title: result.matchTitle,
+        });
+      }
+    }
+
+    return res.json({ joinRequest: result.joinRequest });
+  } catch (err) {
+    console.error("Respond to join request error:", err);
+
+    const errorMap = {
+      INVALID_ACTION: { status: 400, message: "action must be 'accept' or 'reject'" },
+      REQUEST_NOT_FOUND: { status: 404, message: "Join request not found" },
+      NOT_MATCH_CREATOR: { status: 403, message: "Only the match creator can respond to requests" },
+      REQUEST_ALREADY_HANDLED: { status: 400, message: "This request has already been handled" },
+    };
+
+    const mapped = errorMap[err.message];
+    if (mapped) return res.status(mapped.status).json({ error: mapped.message });
+
+    return res.status(500).json({ error: "Failed to respond to join request" });
+  }
+};
+
+/**
+ * GET /matches/:matchId/join-requests
+ * Get all join requests for a match (creator-only).
+ */
+export const getJoinRequestsForMatch = async (req, res) => {
+  const { matchId } = req.params;
+
+  try {
+    const requests = await getJoinRequestsForMatchService(matchId, req.userId);
+    if (requests === null) {
+      return res.status(404).json({ error: "Match not found or you are not the creator" });
+    }
+    return res.json({ joinRequests: requests });
+  } catch (err) {
+    console.error("Get join requests error:", err);
+    return res.status(500).json({ error: "Failed to fetch join requests" });
+  }
+};
+
+/**
+ * GET /matches/my/join-requests
+ * Get all join requests sent by the authenticated user.
+ */
+export const getMyJoinRequests = async (req, res) => {
+  try {
+    const requests = await getMyJoinRequestsService(req.userId);
+    return res.json({ joinRequests: requests });
+  } catch (err) {
+    console.error("Get my join requests error:", err);
+    return res.status(500).json({ error: "Failed to fetch your join requests" });
+  }
+};
+
+/**
+ * POST /matches/:matchId/dismiss
+ * Dismiss a match from the user's feed (swipe left).
+ */
+export const dismissMatch = async (req, res) => {
+  const { matchId } = req.params;
+
+  try {
+    await dismissMatchService(req.userId, matchId);
+    return res.json({ message: "Match dismissed" });
+  } catch (err) {
+    console.error("Dismiss match error:", err);
+    if (err.message === "MATCH_NOT_FOUND") {
+      return res.status(404).json({ error: "Match not found" });
+    }
+    return res.status(500).json({ error: "Failed to dismiss match" });
+  }
+};
