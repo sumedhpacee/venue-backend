@@ -19,8 +19,9 @@ export const createMatch = async ({
   sportName,
   matchType = "casual",
   matchDate,
-  startTime,
+  startTime = null,
   endTime = null,
+  timeFlexible = false,
   maxPlayers,
   skillLevel = "intermediate",
   depositAmount = 0,
@@ -47,13 +48,13 @@ export const createMatch = async ({
   const rows = await sql`
     INSERT INTO matches (
       creator_id, sport_id, title, match_type,
-      match_date, start_time, end_time,
+      match_date, start_time, end_time, time_flexible,
       max_players, skill_level, deposit_amount,
       visibility, location_text, latitude, longitude, group_id
     )
     VALUES (
       ${creatorId}, ${sportId}, ${title}, ${matchType},
-      ${matchDate}, ${startTime}, ${endTime},
+      ${matchDate}, ${startTime}, ${endTime}, ${timeFlexible},
       ${maxPlayers}, ${skillLevel}, ${depositAmount},
       ${visibility}, ${locationText}, ${latitude}, ${longitude}, ${validGroupId}
     )
@@ -249,6 +250,7 @@ export const updateMatch = async (matchId, creatorId, fields) => {
     matchDate,
     startTime,
     endTime,
+    timeFlexible,
     maxPlayers,
     skillLevel,
     depositAmount,
@@ -265,6 +267,7 @@ export const updateMatch = async (matchId, creatorId, fields) => {
       match_date    = COALESCE(${matchDate ?? null},    match_date),
       start_time    = COALESCE(${startTime ?? null},    start_time),
       end_time      = COALESCE(${endTime ?? null},      end_time),
+      time_flexible = COALESCE(${timeFlexible ?? null}, time_flexible),
       max_players   = COALESCE(${maxPlayers ?? null},   max_players),
       skill_level   = COALESCE(${skillLevel ?? null},   skill_level),
       deposit_amount = COALESCE(${depositAmount ?? null}, deposit_amount),
@@ -532,6 +535,7 @@ const formatMatch = (row) => ({
   matchDate: row.match_date,
   startTime: row.start_time,
   endTime: row.end_time,
+  timeFlexible: row.time_flexible ?? false,
   maxPlayers: row.max_players,
   currentPlayers: row.current_players,
   skillLevel: row.skill_level,

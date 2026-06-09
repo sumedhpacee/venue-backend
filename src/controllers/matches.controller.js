@@ -25,6 +25,7 @@ export const createMatch = async (req, res) => {
     matchDate,
     startTime,
     endTime,
+    timeFlexible,
     maxPlayers,
     skillLevel,
     depositAmount,
@@ -37,7 +38,7 @@ export const createMatch = async (req, res) => {
 
   if (!sportName) return res.status(400).json({ error: "sportName is required" });
   if (!matchDate) return res.status(400).json({ error: "matchDate is required" });
-  if (!startTime) return res.status(400).json({ error: "startTime is required" });
+  if (!timeFlexible && !startTime) return res.status(400).json({ error: "startTime is required when time is not flexible" });
   if (!maxPlayers || maxPlayers < 1) {
     return res.status(400).json({ error: "maxPlayers must be at least 1" });
   }
@@ -63,8 +64,9 @@ export const createMatch = async (req, res) => {
       sportName,
       matchType,
       matchDate,
-      startTime,
+      startTime: startTime || null,
       endTime: endTime || null,
+      timeFlexible: !!timeFlexible,
       maxPlayers,
       skillLevel,
       depositAmount,

@@ -31,7 +31,7 @@ const router = express.Router();
  *         application/json:
  *           schema:
  *             type: object
- *             required: [sportName, matchDate, startTime, maxPlayers]
+ *             required: [sportName, matchDate, maxPlayers]
  *             properties:
  *               sportName:
  *                 type: string
@@ -50,6 +50,10 @@ const router = express.Router();
  *               endTime:
  *                 type: string
  *                 description: End time (HH:MM), optional
+ *               timeFlexible:
+ *                 type: boolean
+ *                 description: Whether the time is flexible (if true, startTime/endTime are optional)
+ *                 default: false
  *               maxPlayers:
  *                 type: integer
  *                 minimum: 1
@@ -290,6 +294,8 @@ router.get("/:matchId", requireAuth, getMatchById);
  *                 type: string
  *               endTime:
  *                 type: string
+ *               timeFlexible:
+ *                 type: boolean
  *               maxPlayers:
  *                 type: integer
  *                 minimum: 1
