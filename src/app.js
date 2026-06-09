@@ -10,6 +10,8 @@ import bookingsRoutes from "./routes/bookings.routes.js";
 import chatRoutes from "./routes/chat.routes.js";
 import matchesRoutes from "./routes/matches.routes.js";
 import notificationsRoutes from "./routes/notifications.routes.js";
+import discoverRoutes from "./routes/discover.routes.js";
+import groupsRoutes from "./routes/groups.routes.js";
 import { sql } from "./config/db.js";
 
 const app = express();
@@ -58,5 +60,7 @@ app.use("/api/v1/matches", matchesRoutes);
 app.use("/api/v1/notifications", notificationsRoutes);
 
 
+app.use("/api/v1/discover", discoverRoutes);
+app.use("/api/v1/groups", groupsRoutes);
 
 export default app;

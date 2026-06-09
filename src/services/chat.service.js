@@ -128,56 +128,22 @@ export const getConversationMessages = async (conversationId, limit = 50, before
   }));
 };
 
-export const getUserConversations = async (userId) => {
-  const rows = await sql`
-    SELECT
-      c.id,
-      c.type,
-      c.created_at,
-      other_u.id        AS other_user_id,
-      other_u.display_name AS other_user_name,
-      other_u.photo_url AS other_user_photo,
-      last_msg.content  AS last_message,
-      last_msg.created_at AS last_message_at
-    FROM conversations c
-    JOIN conversation_participants cp
-      ON cp.conversation_id = c.id AND cp.user_id = ${userId}::uuid
-    LEFT JOIN conversation_participants other_cp
-      ON other_cp.conversation_id = c.id AND other_cp.user_id != ${userId}
-    LEFT JOIN users other_u ON other_u.id = other_cp.user_id
-    LEFT JOIN LATERAL (
-      SELECT content, created_at FROM messages
-      WHERE conversation_id = c.id
-      ORDER BY created_at DESC
-      LIMIT 1
-    ) last_msg ON true
-    ORDER BY COALESCE(last_msg.created_at, c.created_at) DESC
-  `;
 
-  return rows.map((r) => ({
-    id: r.id,
-    type: r.type,
-    createdAt: r.created_at,
-    otherUser: r.other_user_id
-      ? {
-          id: r.other_user_id,
-          displayName: r.other_user_name,
-          photoUrl: r.other_user_photo,
-        }
-      : null,
-    lastMessage: r.last_message || null,
-    lastMessageAt: r.last_message_at || null,
-  }));
-};
 
 // ─── Group conversation ───────────────────────────────────────────────────────
 
-export const createGroupConversation = async (name, avatarColor, creatorId, participantIds) => {
+export const createGroupConversation = async (
+  name,
+  avatarColor,
+  creatorId,
+  participantIds,
+  groupId = null
+) => {
   const allParticipants = [...new Set([creatorId, ...participantIds])];
   const rows = await sql`
     WITH new_conv AS (
-      INSERT INTO conversations (type, name, avatar_color)
-      VALUES ('group', ${name}, ${avatarColor})
+      INSERT INTO conversations (type, name, avatar_color, group_id)
+      VALUES ('group', ${name}, ${avatarColor}, ${groupId})
       RETURNING id
     ),
     inserted AS (
