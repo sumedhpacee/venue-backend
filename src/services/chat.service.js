@@ -131,30 +131,11 @@ export const getConversationMessages = async (conversationId, limit = 50, before
 
 
 // ─── Group conversation ───────────────────────────────────────────────────────
-
-export const createGroupConversation = async (
-  name,
-  avatarColor,
-  creatorId,
-  participantIds,
-  groupId = null
-) => {
-  const allParticipants = [...new Set([creatorId, ...participantIds])];
-  const rows = await sql`
-    WITH new_conv AS (
-      INSERT INTO conversations (type, name, avatar_color, group_id)
-      VALUES ('group', ${name}, ${avatarColor}, ${groupId})
-      RETURNING id
-    ),
-    inserted AS (
-      INSERT INTO conversation_participants (conversation_id, user_id)
-      SELECT new_conv.id, unnest(${allParticipants}::uuid[])
-      FROM new_conv
-    )
-    SELECT id FROM new_conv
-  `;
-  return rows[0].id;
-};
+//
+// Group conversations are no longer created from the chat API. They are
+// auto-created as part of match creation in matches.service.js (one chat per
+// match, linked via conversations.match_id). New participants are added by
+// matches.service.js whenever a join-request is accepted.
 
 // ─── Send message (REST fallback) ─────────────────────────────────────────────
 

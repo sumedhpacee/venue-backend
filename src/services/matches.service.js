@@ -45,23 +45,45 @@ export const createMatch = async ({
     validGroupId = groupId;
   }
 
+  // Atomic: insert the match, the companion group conversation (linked via
+  // conversations.match_id), and the creator as the conversation's first
+  // participant — all in one round-trip so the chat is guaranteed to exist
+  // for every match the moment the match exists.
   const rows = await sql`
-    INSERT INTO matches (
-      creator_id, sport_id, title, match_type,
-      match_date, start_time, end_time, time_flexible,
-      max_players, skill_level, deposit_amount,
-      visibility, location_text, latitude, longitude, group_id
+    WITH new_match AS (
+      INSERT INTO matches (
+        creator_id, sport_id, title, match_type,
+        match_date, start_time, end_time, time_flexible,
+        max_players, skill_level, deposit_amount,
+        visibility, location_text, latitude, longitude, group_id
+      )
+      VALUES (
+        ${creatorId}, ${sportId}, ${title}, ${matchType},
+        ${matchDate}, ${startTime}, ${endTime}, ${timeFlexible},
+        ${maxPlayers}, ${skillLevel}, ${depositAmount},
+        ${visibility}, ${locationText}, ${latitude}, ${longitude}, ${validGroupId}
+      )
+      RETURNING *
+    ),
+    new_conv AS (
+      INSERT INTO conversations (type, name, avatar_color, match_id)
+      SELECT 'group', title, '#6366f1', id FROM new_match
+      RETURNING id, match_id
+    ),
+    new_part AS (
+      INSERT INTO conversation_participants (conversation_id, user_id)
+      SELECT new_conv.id, ${creatorId}::uuid FROM new_conv
+      RETURNING conversation_id
     )
-    VALUES (
-      ${creatorId}, ${sportId}, ${title}, ${matchType},
-      ${matchDate}, ${startTime}, ${endTime}, ${timeFlexible},
-      ${maxPlayers}, ${skillLevel}, ${depositAmount},
-      ${visibility}, ${locationText}, ${latitude}, ${longitude}, ${validGroupId}
-    )
-    RETURNING *
+    SELECT m.*, c.id AS chat_conversation_id
+    FROM new_match m
+    CROSS JOIN new_conv c
   `;
 
-  return formatMatch(rows[0]);
+  return {
+    ...formatMatch(rows[0]),
+    chatConversationId: rows[0].chat_conversation_id,
+  };
 };
 
 /**
@@ -379,11 +401,6 @@ export const respondToJoinRequest = async (requestId, creatorId, action) => {
 
   const newStatus = action === "accept" ? "accepted" : "rejected";
 
-  await sql`
-    UPDATE match_join_requests SET status = ${newStatus}, updated_at = NOW()
-    WHERE id = ${requestId}
-  `;
-
   let matchFull = false;
 
   if (action === "accept") {
@@ -391,12 +408,38 @@ export const respondToJoinRequest = async (requestId, creatorId, action) => {
     const newMatchStatus = newCount >= req.max_players ? "full" : "open";
     matchFull = newCount >= req.max_players;
 
+    // Atomic: flip the request to accepted, bump the match's player count,
+    // and add the requester to the match's group chat — in one round-trip.
+    // If the match has no companion conversation (legacy match created before
+    // the chat-link migration), the match_conv CTE is empty and the participant
+    // insert is a no-op; acceptance still succeeds.
     await sql`
-      UPDATE matches SET
-        current_players = ${newCount},
-        status = ${newMatchStatus},
-        updated_at = NOW()
-      WHERE id = ${req.match_id}
+      WITH updated_request AS (
+        UPDATE match_join_requests SET status = 'accepted', updated_at = NOW()
+        WHERE id = ${requestId}
+        RETURNING requester_id
+      ),
+      updated_match AS (
+        UPDATE matches SET
+          current_players = ${newCount},
+          status = ${newMatchStatus},
+          updated_at = NOW()
+        WHERE id = ${req.match_id}
+        RETURNING id
+      ),
+      match_conv AS (
+        SELECT id FROM conversations WHERE match_id = ${req.match_id} LIMIT 1
+      )
+      INSERT INTO conversation_participants (conversation_id, user_id)
+      SELECT mc.id, ur.requester_id
+      FROM match_conv mc
+      CROSS JOIN updated_request ur
+      ON CONFLICT DO NOTHING
+    `;
+  } else {
+    await sql`
+      UPDATE match_join_requests SET status = ${newStatus}, updated_at = NOW()
+      WHERE id = ${requestId}
     `;
   }
 
