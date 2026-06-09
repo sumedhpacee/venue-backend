@@ -9,6 +9,7 @@ import venuesRoutes from "./routes/venues.routes.js";
 import bookingsRoutes from "./routes/bookings.routes.js";
 import chatRoutes from "./routes/chat.routes.js";
 import matchesRoutes from "./routes/matches.routes.js";
+import notificationsRoutes from "./routes/notifications.routes.js";
 import { sql } from "./config/db.js";
 
 const app = express();
@@ -54,6 +55,7 @@ app.use("/api/v1/venues", venuesRoutes);
 app.use("/api/v1/bookings", bookingsRoutes);
 app.use("/api/v1/chat", chatRoutes);
 app.use("/api/v1/matches", matchesRoutes);
+app.use("/api/v1/notifications", notificationsRoutes);
 
 
 
