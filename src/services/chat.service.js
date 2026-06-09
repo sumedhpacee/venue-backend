@@ -132,10 +132,42 @@ export const getConversationMessages = async (conversationId, limit = 50, before
 
 // ─── Group conversation ───────────────────────────────────────────────────────
 //
-// Group conversations are no longer created from the chat API. They are
-// auto-created as part of match creation in matches.service.js (one chat per
-// match, linked via conversations.match_id). New participants are added by
-// matches.service.js whenever a join-request is accepted.
+// Group conversations are no longer created via the public chat API. They are
+// produced in two flavours by other services:
+//
+//   1. Match-bound chats — created inline (CTE) inside matches.service.js's
+//      createMatch, linked via conversations.match_id. The inline CTE is
+//      required there for atomicity with the match insert.
+//
+//   2. Squad-bound chats — created via this helper from groups.service.js,
+//      linked via conversations.group_id.
+//
+// Pass either `groupId` (for squad chats) or leave it null. Match chats do not
+// use this helper; they go through the CTE in matches.service.js.
+
+export const createGroupConversation = async (
+  name,
+  avatarColor,
+  creatorId,
+  participantIds,
+  groupId = null,
+) => {
+  const allParticipants = [...new Set([creatorId, ...participantIds])];
+  const rows = await sql`
+    WITH new_conv AS (
+      INSERT INTO conversations (type, name, avatar_color, group_id)
+      VALUES ('group', ${name}, ${avatarColor}, ${groupId})
+      RETURNING id
+    ),
+    inserted AS (
+      INSERT INTO conversation_participants (conversation_id, user_id)
+      SELECT new_conv.id, unnest(${allParticipants}::uuid[])
+      FROM new_conv
+    )
+    SELECT id FROM new_conv
+  `;
+  return rows[0].id;
+};
 
 // ─── Send message (REST fallback) ─────────────────────────────────────────────
 
