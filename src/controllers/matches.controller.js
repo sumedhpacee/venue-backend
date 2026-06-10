@@ -12,7 +12,7 @@ import {
   getMyJoinRequests as getMyJoinRequestsService,
   dismissMatch as dismissMatchService,
 } from "../services/matches.service.js";
-import { getIO } from "../config/socket.js";
+import { notifyUser } from "../utils/notify.js";
 
 /**
  * POST /matches
@@ -25,6 +25,7 @@ export const createMatch = async (req, res) => {
     matchDate,
     startTime,
     endTime,
+    timeFlexible,
     maxPlayers,
     skillLevel,
     depositAmount,
@@ -37,7 +38,7 @@ export const createMatch = async (req, res) => {
 
   if (!sportName) return res.status(400).json({ error: "sportName is required" });
   if (!matchDate) return res.status(400).json({ error: "matchDate is required" });
-  if (!startTime) return res.status(400).json({ error: "startTime is required" });
+  if (!timeFlexible && !startTime) return res.status(400).json({ error: "startTime is required when time is not flexible" });
   if (!maxPlayers || maxPlayers < 1) {
     return res.status(400).json({ error: "maxPlayers must be at least 1" });
   }
@@ -63,8 +64,9 @@ export const createMatch = async (req, res) => {
       sportName,
       matchType,
       matchDate,
-      startTime,
+      startTime: startTime || null,
       endTime: endTime || null,
+      timeFlexible: !!timeFlexible,
       maxPlayers,
       skillLevel,
       depositAmount,
@@ -192,12 +194,17 @@ export const cancelMatch = async (req, res) => {
       return res.status(400).json({ error: "Match is already cancelled" });
     }
 
-    // Emit socket event to all accepted players
-    const io = getIO();
-    if (io && result.acceptedPlayerIds) {
+    // Notify all accepted players about cancellation
+    if (result.acceptedPlayerIds) {
       for (const playerId of result.acceptedPlayerIds) {
-        io.to(`user:${playerId}`).emit("match:cancelled", {
-          matchId,
+        await notifyUser(playerId, {
+          type: "match_cancelled",
+          title: "Match cancelled",
+          message: `A match you joined has been cancelled by the organizer.`,
+          meta: "Just now · Match update",
+          referenceId: matchId,
+          referenceType: "match",
+          actorId: req.userId,
         });
       }
     }
@@ -219,19 +226,17 @@ export const requestToJoin = async (req, res) => {
   try {
     const result = await createJoinRequestService(matchId, req.userId);
 
-    // Emit socket event to match creator
-    const io = getIO();
-    if (io) {
-      io.to(`user:${result.matchCreatorId}`).emit("match:join-request", {
-        matchId,
-        requestId: result.joinRequest.id,
-        requester: {
-          id: req.userId,
-        },
-        matchTitle: result.matchTitle,
-        sportName: result.sportName,
-      });
-    }
+    // Send persistent notification to match creator
+    await notifyUser(result.matchCreatorId, {
+      type: "match_join_request",
+      title: "Join request for your match",
+      message: `Someone wants to join your ${result.sportName || ""} match "${result.matchTitle}".`,
+      meta: `Just now · ${result.sportName || "Match"}`,
+      actionStatus: "pending",
+      referenceId: result.joinRequest.id,
+      referenceType: "join_request",
+      actorId: req.userId,
+    });
 
     return res.status(201).json({ joinRequest: result.joinRequest });
   } catch (err) {
@@ -268,23 +273,34 @@ export const respondToJoinRequest = async (req, res) => {
   try {
     const result = await respondToJoinRequestService(requestId, req.userId, action);
 
-    // Emit socket event to the requester
-    const io = getIO();
-    if (io) {
-      const event = action === "accept" ? "match:request-accepted" : "match:request-rejected";
-      io.to(`user:${result.requesterId}`).emit(event, {
-        matchId: result.matchId,
-        title: result.matchTitle,
-        sport: result.sportName,
-      });
+    // Notify the requester about the response
+    const notifType = action === "accept" ? "match_request_accepted" : "match_request_rejected";
+    const notifTitle = action === "accept" ? "Join request accepted!" : "Join request declined";
+    const notifMessage =
+      action === "accept"
+        ? `Your request to join "${result.matchTitle}" has been accepted. Get ready to play!`
+        : `Your request to join "${result.matchTitle}" has been declined.`;
 
-      // If match is now full, notify creator
-      if (result.matchFull) {
-        io.to(`user:${result.creatorId}`).emit("match:full", {
-          matchId: result.matchId,
-          title: result.matchTitle,
-        });
-      }
+    await notifyUser(result.requesterId, {
+      type: notifType,
+      title: notifTitle,
+      message: notifMessage,
+      meta: `Just now · ${result.sportName || "Match"}`,
+      referenceId: result.matchId,
+      referenceType: "match",
+      actorId: req.userId,
+    });
+
+    // If match is now full, notify creator
+    if (result.matchFull) {
+      await notifyUser(result.creatorId, {
+        type: "match_full",
+        title: "Match is full!",
+        message: `"${result.matchTitle}" has reached its player limit. All spots are filled.`,
+        meta: `Just now · ${result.sportName || "Match"}`,
+        referenceId: result.matchId,
+        referenceType: "match",
+      });
     }
 
     return res.json({ joinRequest: result.joinRequest });

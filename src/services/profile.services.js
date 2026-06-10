@@ -25,7 +25,9 @@ export const getFullProfile = async (userId) => {
       p.gender,
       p.city,
       p.bio,
-      p.skill_level
+      p.skill_level,
+      p.latitude,
+      p.longitude
     FROM users u
     LEFT JOIN profiles p ON p.user_id = u.id
     WHERE u.id = ${userId}
@@ -65,6 +67,8 @@ export const getFullProfile = async (userId) => {
     city: row.city || "",
     bio: row.bio || "",
     skillLevel: row.skill_level || "",
+    latitude: row.latitude ?? null,
+    longitude: row.longitude ?? null,
     sports,
   };
 };
@@ -74,7 +78,7 @@ export const getFullProfile = async (userId) => {
  * Accepts a partial object and updates only provided fields.
  */
 export const updateProfileFields = async (userId, fields) => {
-  const { firstName, lastName, age, gender, city, bio, skillLevel, sports } = fields;
+  const { firstName, lastName, age, gender, city, bio, skillLevel, sports, latitude, longitude } = fields;
 
   // Update profiles table
   if (
@@ -84,10 +88,12 @@ export const updateProfileFields = async (userId, fields) => {
     gender !== undefined ||
     city !== undefined ||
     bio !== undefined ||
-    skillLevel !== undefined
+    skillLevel !== undefined ||
+    latitude !== undefined ||
+    longitude !== undefined
   ) {
     await sql`
-      INSERT INTO profiles (user_id, first_name, last_name, age, gender, city, bio, skill_level)
+      INSERT INTO profiles (user_id, first_name, last_name, age, gender, city, bio, skill_level, latitude, longitude)
       VALUES (
         ${userId},
         ${firstName ?? null},
@@ -96,18 +102,22 @@ export const updateProfileFields = async (userId, fields) => {
         ${gender ?? null},
         ${city ?? null},
         ${bio ?? null},
-        ${skillLevel ?? null}
+        ${skillLevel ?? null},
+        ${latitude ?? null},
+        ${longitude ?? null}
       )
       ON CONFLICT (user_id)
       DO UPDATE SET
-        first_name = COALESCE(${firstName ?? null}, profiles.first_name),
-        last_name = COALESCE(${lastName ?? null}, profiles.last_name),
-        age = COALESCE(${age ?? null}, profiles.age),
-        gender = COALESCE(${gender ?? null}, profiles.gender),
-        city = COALESCE(${city ?? null}, profiles.city),
-        bio = COALESCE(${bio ?? null}, profiles.bio),
-        skill_level = COALESCE(${skillLevel ?? null}, profiles.skill_level),
-        updated_at = NOW();
+        first_name  = COALESCE(${firstName ?? null},  profiles.first_name),
+        last_name   = COALESCE(${lastName ?? null},   profiles.last_name),
+        age         = COALESCE(${age ?? null},         profiles.age),
+        gender      = COALESCE(${gender ?? null},      profiles.gender),
+        city        = COALESCE(${city ?? null},        profiles.city),
+        bio         = COALESCE(${bio ?? null},         profiles.bio),
+        skill_level = COALESCE(${skillLevel ?? null},  profiles.skill_level),
+        latitude    = COALESCE(${latitude ?? null},    profiles.latitude),
+        longitude   = COALESCE(${longitude ?? null},   profiles.longitude),
+        updated_at  = NOW();
     `;
   }
 

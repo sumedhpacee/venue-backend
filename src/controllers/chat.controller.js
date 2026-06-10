@@ -5,7 +5,6 @@ import {
   isConversationParticipant,
   sendMessage,
   markConversationRead,
-  createGroupConversation,
   searchUsers as searchUsersService,
 } from "../services/chat.service.js";
 import { getIO } from "../config/socket.js";
@@ -21,27 +20,6 @@ export const getOrCreateConversation = async (req, res) => {
   } catch (err) {
     console.error("getOrCreateConversation error:", err);
     return res.status(500).json({ error: err.message || "Failed to get or create conversation" });
-  }
-};
-
-export const createGroup = async (req, res) => {
-  try {
-    const { name, participantIds, avatarColor } = req.body;
-    const userId = req.userId;
-    if (!name?.trim()) return res.status(400).json({ error: "name is required" });
-    if (!Array.isArray(participantIds) || participantIds.length === 0) {
-      return res.status(400).json({ error: "participantIds must be a non-empty array" });
-    }
-    const conversationId = await createGroupConversation(
-      name.trim(),
-      avatarColor || "#6366f1",
-      userId,
-      participantIds
-    );
-    return res.status(201).json({ conversation: { id: conversationId } });
-  } catch (err) {
-    console.error("createGroup error:", err);
-    return res.status(500).json({ error: err.message || "Failed to create group" });
   }
 };
 

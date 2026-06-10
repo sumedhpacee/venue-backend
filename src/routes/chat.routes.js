@@ -6,7 +6,6 @@ import {
   getMessages,
   sendMessageRest,
   markRead,
-  createGroup,
   searchUsers,
 } from "../controllers/chat.controller.js";
 
@@ -91,42 +90,6 @@ router.post("/conversations", getOrCreateConversation);
  *         description: Server error
  */
 router.get("/conversations", listConversations);
-
-/**
- * @swagger
- * /api/v1/chat/conversations/group:
- *   post:
- *     summary: Create a new group conversation
- *     tags: [Chat]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [name, participantIds]
- *             properties:
- *               name:
- *                 type: string
- *                 description: Group name
- *               participantIds:
- *                 type: array
- *                 items:
- *                   type: integer
- *                 description: Array of user IDs to add to the group
- *     responses:
- *       201:
- *         description: Group conversation created
- *       400:
- *         description: Missing name or participants
- *       401:
- *         description: Missing or invalid token
- *       500:
- *         description: Server error
- */
-router.post("/conversations/group", createGroup);
 
 /**
  * @swagger

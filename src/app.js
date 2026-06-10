@@ -9,19 +9,16 @@ import venuesRoutes from "./routes/venues.routes.js";
 import bookingsRoutes from "./routes/bookings.routes.js";
 import chatRoutes from "./routes/chat.routes.js";
 import matchesRoutes from "./routes/matches.routes.js";
+import notificationsRoutes from "./routes/notifications.routes.js";
+import discoverRoutes from "./routes/discover.routes.js";
+import groupsRoutes from "./routes/groups.routes.js";
 import { sql } from "./config/db.js";
 
 const app = express();
 
 app.use(
   cors({
-    origin: [
-      "http://localhost:3000", // local dev
-      "https://pacee.in", // production
-      "https://www.pacee.in", // production www
-      "https://pacee-backend.onrender.com",
-      "https://pacee-backend.onrender.com/",
-    ],
+    origin: true, // allow all origins (mobile apps connect from device IP)
     credentials: true,
   }),
 );
@@ -60,7 +57,10 @@ app.use("/api/v1/venues", venuesRoutes);
 app.use("/api/v1/bookings", bookingsRoutes);
 app.use("/api/v1/chat", chatRoutes);
 app.use("/api/v1/matches", matchesRoutes);
+app.use("/api/v1/notifications", notificationsRoutes);
 
 
+app.use("/api/v1/discover", discoverRoutes);
+app.use("/api/v1/groups", groupsRoutes);
 
 export default app;
