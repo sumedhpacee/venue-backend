@@ -6,6 +6,7 @@ import {
   sendMessage,
   markConversationRead,
   searchUsers as searchUsersService,
+  addParticipantToConversation as addParticipantService,
 } from "../services/chat.service.js";
 import { getIO } from "../config/socket.js";
 
@@ -96,5 +97,33 @@ export const searchUsers = async (req, res) => {
   } catch (err) {
     console.error("searchUsers error:", err);
     return res.status(500).json({ error: err.message || "Search failed" });
+  }
+};
+
+const ADD_PARTICIPANT_ERROR_MAP = {
+  CONVERSATION_NOT_FOUND: { status: 404, message: "Conversation not found" },
+  NOT_GROUP_CONVERSATION: { status: 400, message: "Can only add participants to group conversations" },
+  CANNOT_ADD_SELF: { status: 400, message: "You cannot add yourself" },
+  NOT_A_PARTICIPANT: { status: 403, message: "You must be a participant to add others" },
+  USER_NOT_FOUND: { status: 404, message: "User not found" },
+};
+
+export const addParticipant = async (req, res) => {
+  const { conversationId } = req.params;
+  const { userId } = req.body;
+
+  if (!userId) return res.status(400).json({ error: "userId is required" });
+
+  try {
+    const result = await addParticipantService(conversationId, req.userId, userId);
+    if (result.alreadyMember) {
+      return res.status(200).json({ alreadyMember: true });
+    }
+    return res.status(201).json(result);
+  } catch (err) {
+    const mapped = ADD_PARTICIPANT_ERROR_MAP[err.message];
+    if (mapped) return res.status(mapped.status).json({ error: mapped.message });
+    console.error("addParticipant error:", err);
+    return res.status(500).json({ error: "Failed to add participant" });
   }
 };

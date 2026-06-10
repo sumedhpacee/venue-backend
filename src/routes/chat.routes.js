@@ -7,6 +7,7 @@ import {
   sendMessageRest,
   markRead,
   searchUsers,
+  addParticipant,
 } from "../controllers/chat.controller.js";
 
 const router = Router();
@@ -197,5 +198,51 @@ router.post("/conversations/:conversationId/messages", sendMessageRest);
  *         description: Server error
  */
 router.patch("/conversations/:conversationId/read", markRead);
+
+/**
+ * @swagger
+ * /api/v1/chat/conversations/{conversationId}/participants:
+ *   post:
+ *     summary: Add a user to a group conversation
+ *     description: Allows any current participant to add another user to a group conversation (e.g. match or squad chat). Cannot be used on DMs.
+ *     tags: [Chat]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: conversationId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [userId]
+ *             properties:
+ *               userId:
+ *                 type: string
+ *                 format: uuid
+ *                 description: The user to add to the conversation
+ *     responses:
+ *       201:
+ *         description: Participant added successfully
+ *       200:
+ *         description: User is already a participant
+ *       400:
+ *         description: Missing userId or not a group conversation
+ *       403:
+ *         description: Requester is not a participant
+ *       404:
+ *         description: Conversation or user not found
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.post("/conversations/:conversationId/participants", addParticipant);
 
 export default router;

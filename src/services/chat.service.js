@@ -276,3 +276,46 @@ export const getUserConversationsEnhanced = async (userId) => {
     unreadCount: r.unread_count || 0,
   }));
 };
+
+// ─── Add participant to a group conversation ──────────────────────────────────
+
+export const addParticipantToConversation = async (conversationId, requesterId, targetUserId) => {
+  // 1. Verify conversation exists and is a group
+  const convRows = await sql`
+    SELECT id, type FROM conversations WHERE id = ${conversationId}::uuid LIMIT 1
+  `;
+  if (convRows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
+  if (convRows[0].type !== "group") throw new Error("NOT_GROUP_CONVERSATION");
+  if (requesterId === targetUserId) throw new Error("CANNOT_ADD_SELF");
+
+  // 2. Verify requester is a participant
+  const requesterCheck = await sql`
+    SELECT 1 FROM conversation_participants
+    WHERE conversation_id = ${conversationId}::uuid AND user_id = ${requesterId}::uuid
+    LIMIT 1
+  `;
+  if (requesterCheck.length === 0) throw new Error("NOT_A_PARTICIPANT");
+
+  // 3. Verify target user exists
+  const userCheck = await sql`
+    SELECT 1 FROM users WHERE id = ${targetUserId}::uuid LIMIT 1
+  `;
+  if (userCheck.length === 0) throw new Error("USER_NOT_FOUND");
+
+  // 4. Check if already a participant
+  const existing = await sql`
+    SELECT 1 FROM conversation_participants
+    WHERE conversation_id = ${conversationId}::uuid AND user_id = ${targetUserId}::uuid
+    LIMIT 1
+  `;
+  if (existing.length > 0) return { alreadyMember: true };
+
+  // 5. Add participant
+  await sql`
+    INSERT INTO conversation_participants (conversation_id, user_id)
+    VALUES (${conversationId}::uuid, ${targetUserId}::uuid)
+    ON CONFLICT DO NOTHING
+  `;
+
+  return { added: true, conversationId, userId: targetUserId };
+};
