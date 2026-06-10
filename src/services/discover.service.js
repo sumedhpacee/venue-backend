@@ -65,9 +65,9 @@ export const getDiscoverPlayers = async (userId, limit = 10) => {
         : null,
     sports: r.sports,
     bio: r.bio || "",
-    reliabilityScore: r.reliability_score ?? 0,
-    respectScore: r.respect_score ?? 0,
-    matchesPlayed: r.matches_played ?? 0,
+    reliabilityScore: Number(r.reliability_score) || 0,
+    respectScore: Number(r.respect_score) || 0,
+    matchesPlayed: Number(r.matches_played) || 0,
     skillLevel: r.skill_level || "",
   }));
 };
@@ -152,9 +152,9 @@ export const getUserConnections = async (userId) => {
       displayName: `${r.first_name}${r.last_name ? " " + r.last_name[0] + "." : ""}`,
       city: r.city,
       sports: r.sports,
-      reliabilityScore: r.reliability_score ?? 0,
-      respectScore: r.respect_score ?? 0,
-      matchesPlayed: r.matches_played ?? 0,
+      reliabilityScore: Number(r.reliability_score) || 0,
+      respectScore: Number(r.respect_score) || 0,
+      matchesPlayed: Number(r.matches_played) || 0,
     },
   }));
 };
