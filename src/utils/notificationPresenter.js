@@ -1,0 +1,186 @@
+/**
+ * notificationPresenter.js
+ *
+ * Single source of truth for how every notification type is presented.
+ *
+ * Responsibilities:
+ *  - Compute `actions[]`  — buttons the frontend renders (label, style, actionKey)
+ *  - Compute `iconType`   — semantic icon name the frontend maps to a real icon
+ *  - Compute `tap`        — screen + params for card-body navigation
+ *  - Compute `timeAgo`    — human-readable relative time (replaces the stored `meta` string)
+ *
+ * The frontend card is a dumb renderer:
+ *   actions.map(a => <Button label={a.label} style={a.style}
+ *                            onPress={() => callAction(notif.id, a.actionKey)} />)
+ *
+ * Action styles:
+ *   "positive"    → green  (accept, confirm, join)
+ *   "destructive" → red    (decline, cancel)
+ *   "neutral"     → grey   (dismiss, view, chat)
+ *
+ * Icon types (frontend maps these to lucide-react-native icons):
+ *   "match"       → CalendarClock / Trophy
+ *   "chat"        → MessageSquare
+ *   "connection"  → Users
+ *   "venue"       → MapPin
+ *   "system"      → Bell
+ */
+
+// ─── Time helper ──────────────────────────────────────────────────────────────
+
+const timeAgo = (date) => {
+  const diff = Math.floor((Date.now() - new Date(date).getTime()) / 1000);
+  if (diff < 60) return "Just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
+  return new Date(date).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+};
+
+// ─── Action builders ──────────────────────────────────────────────────────────
+
+const action = (actionKey, label, style) => ({ actionKey, label, style });
+
+/**
+ * Compute the actions array for a given notification type + current actionStatus.
+ * Returns [] when the notification has already been acted upon.
+ */
+const computeActions = (type, actionStatus) => {
+  // Already handled — no buttons
+  if (actionStatus && actionStatus !== "pending") return [];
+
+  switch (type) {
+    case "match_join_request":
+      return [
+        action("accept", "Accept", "positive"),
+        action("decline", "Decline", "destructive"),
+      ];
+
+    case "match_request_accepted":
+    case "match_request_rejected":
+    case "match_cancelled":
+    case "match_updated":
+    case "match_full":
+    case "booking_confirmed":
+    case "booking_cancelled":
+    case "new_message":
+    case "system":
+    default:
+      return [];
+  }
+};
+
+// ─── Icon type map ─────────────────────────────────────────────────────────────
+
+const computeIconType = (type) => {
+  switch (type) {
+    case "match_join_request":
+    case "match_request_accepted":
+    case "match_request_rejected":
+    case "match_cancelled":
+    case "match_updated":
+    case "match_full":
+      return "match";
+
+    case "booking_confirmed":
+    case "booking_cancelled":
+      return "venue";
+
+    case "new_message":
+      return "chat";
+
+    case "connection_request":
+    case "connection_accepted":
+      return "connection";
+
+    default:
+      return "system";
+  }
+};
+
+// ─── Tap navigation map ────────────────────────────────────────────────────────
+
+/**
+ * Returns a `tap` object that tells the frontend which screen to navigate to
+ * when the notification card body is tapped (not a button).
+ *
+ * screen values are route names the mobile app understands.
+ * params are passed as query params / route params.
+ */
+const computeTap = (type, referenceId, referenceType) => {
+  switch (type) {
+    case "match_join_request":
+      // Takes the match creator to My Connections → My Matches tab (received requests)
+      return { screen: "my-connections", params: { tab: "my-matches", subTab: "received" } };
+
+    case "match_request_accepted":
+    case "match_request_rejected":
+      // Takes the requester to My Connections → My Matches tab (sent requests)
+      return { screen: "my-connections", params: { tab: "my-matches", subTab: "sent" } };
+
+    case "match_cancelled":
+    case "match_updated":
+    case "match_full":
+      // Takes the user to My Matches screen (created tab for creator, joined for others)
+      return { screen: "my-matches", params: {} };
+
+    case "booking_confirmed":
+    case "booking_cancelled":
+      return referenceId ? { screen: "booking-detail", params: { bookingId: referenceId } } : null;
+
+    case "new_message":
+      // referenceId is the conversationId
+      return referenceId
+        ? { screen: "conversation", params: { conversationId: referenceId } }
+        : null;
+
+    default:
+      return null;
+  }
+};
+
+// ─── Main presenter function ───────────────────────────────────────────────────
+
+/**
+ * Takes a raw notification DB row (already camelCased by formatNotification)
+ * plus optional actor info, and returns the full presentation-ready object.
+ *
+ * @param {object} notification - Output of formatNotification()
+ * @param {object|null} actor   - { id, displayName, photoUrl } or null
+ * @returns {object} Presentation-ready notification
+ */
+export const presentNotification = (notification, actor = null) => {
+  const {
+    id,
+    type,
+    title,
+    message,
+    isRead,
+    actionStatus,
+    referenceId,
+    referenceType,
+    actorId,
+    createdAt,
+  } = notification;
+
+  return {
+    id,
+    type,
+    title,
+    message,
+    isRead,
+    actionStatus: actionStatus ?? null,
+    timeAgo: timeAgo(createdAt),
+    createdAt,
+
+    // Presentation computed fields
+    iconType: computeIconType(type),
+    actions: computeActions(type, actionStatus),
+    tap: computeTap(type, referenceId, referenceType),
+
+    // Actor (who triggered the notification)
+    actor: actor
+      ? { id: actor.id ?? actorId, displayName: actor.displayName, photoUrl: actor.photoUrl }
+      : null,
+  };
+};

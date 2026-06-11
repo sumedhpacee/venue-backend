@@ -1,4 +1,5 @@
 import { sql } from "../config/db.js";
+import { presentNotification } from "../utils/notificationPresenter.js";
 
 /**
  * Create a new notification for a user.
@@ -66,16 +67,17 @@ export const getUserNotifications = async (
   const total = countRows[0]?.total ?? 0;
 
   return {
-    notifications: rows.map((row) => ({
-      ...formatNotification(row),
-      actor: row.actor_id
+    notifications: rows.map((row) => {
+      const base = formatNotification(row);
+      const actor = row.actor_id
         ? {
             id: row.actor_id,
             displayName: row.actor_display_name,
             photoUrl: row.actor_photo_url,
           }
-        : null,
-    })),
+        : null;
+      return presentNotification(base, actor);
+    }),
     pagination: {
       page,
       limit,
@@ -134,7 +136,7 @@ export const updateActionStatus = async (notificationId, userId, status) => {
     RETURNING *
   `;
   if (rows.length === 0) return null;
-  return formatNotification(rows[0]);
+  return presentNotification(formatNotification(rows[0]));
 };
 
 /**
@@ -151,6 +153,7 @@ export const deleteNotification = async (notificationId, userId) => {
 
 /**
  * Get a single notification by ID (for ownership checks).
+ * Returns the raw formatted object (not presented) for internal logic use.
  */
 export const getNotificationById = async (notificationId, userId) => {
   const rows = await sql`

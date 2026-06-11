@@ -4,6 +4,7 @@ import {
   getUnreadCount,
   markAsRead,
   markAllAsRead,
+  deleteNotification,
   handleNotificationAction,
 } from "../controllers/notifications.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
@@ -15,34 +16,29 @@ const router = express.Router();
  * /api/v1/notifications:
  *   get:
  *     summary: Get notifications for the authenticated user
+ *     description: |
+ *       Returns paginated notifications. Each notification includes a server-computed
+ *       `actions` array so the frontend renders buttons without knowing about notification
+ *       types. Actions include `{ actionKey, label, style }` where `style` is one of
+ *       `positive`, `destructive`, or `neutral`.
  *     tags: [Notifications]
  *     security:
  *       - bearerAuth: []
  *     parameters:
  *       - in: query
  *         name: page
- *         schema:
- *           type: integer
- *           default: 1
+ *         schema: { type: integer, default: 1 }
  *       - in: query
  *         name: limit
- *         schema:
- *           type: integer
- *           default: 20
- *           maximum: 50
+ *         schema: { type: integer, default: 20, maximum: 50 }
  *       - in: query
  *         name: unread_only
- *         schema:
- *           type: boolean
- *           default: false
- *         description: If true, only return unread notifications
+ *         schema: { type: boolean, default: false }
  *     responses:
  *       200:
- *         description: Paginated list of notifications
+ *         description: Paginated notification list with presentation fields
  *       401:
  *         description: Missing or invalid token
- *       500:
- *         description: Server error
  */
 router.get("/", requireAuth, getNotifications);
 
@@ -56,18 +52,7 @@ router.get("/", requireAuth, getNotifications);
  *       - bearerAuth: []
  *     responses:
  *       200:
- *         description: Unread count
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 unreadCount:
- *                   type: integer
- *       401:
- *         description: Missing or invalid token
- *       500:
- *         description: Server error
+ *         description: "{ unreadCount: number }"
  */
 router.get("/unread-count", requireAuth, getUnreadCount);
 
@@ -81,11 +66,7 @@ router.get("/unread-count", requireAuth, getUnreadCount);
  *       - bearerAuth: []
  *     responses:
  *       200:
- *         description: All notifications marked as read
- *       401:
- *         description: Missing or invalid token
- *       500:
- *         description: Server error
+ *         description: "{ markedRead: number }"
  */
 router.patch("/read-all", requireAuth, markAllAsRead);
 
@@ -101,27 +82,20 @@ router.patch("/read-all", requireAuth, markAllAsRead);
  *       - in: path
  *         name: id
  *         required: true
- *         schema:
- *           type: string
- *           format: uuid
+ *         schema: { type: string, format: uuid }
  *     responses:
  *       200:
- *         description: Notification marked as read
+ *         description: "{ ok: true }"
  *       404:
  *         description: Notification not found
- *       401:
- *         description: Missing or invalid token
- *       500:
- *         description: Server error
  */
 router.patch("/:id/read", requireAuth, markAsRead);
 
 /**
  * @swagger
- * /api/v1/notifications/{id}/action:
- *   patch:
- *     summary: Perform an action on a notification (accept/decline)
- *     description: For match join request notifications, this will accept/reject the join request. For other types, it updates the action status.
+ * /api/v1/notifications/{id}:
+ *   delete:
+ *     summary: Delete a notification
  *     tags: [Notifications]
  *     security:
  *       - bearerAuth: []
@@ -129,31 +103,52 @@ router.patch("/:id/read", requireAuth, markAsRead);
  *       - in: path
  *         name: id
  *         required: true
- *         schema:
- *           type: string
- *           format: uuid
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: "{ ok: true }"
+ *       404:
+ *         description: Notification not found
+ */
+router.delete("/:id", requireAuth, deleteNotification);
+
+/**
+ * @swagger
+ * /api/v1/notifications/{id}/action:
+ *   patch:
+ *     summary: Perform an action on a notification
+ *     description: |
+ *       The `actionKey` comes directly from the `actions[]` array in the notification
+ *       response — the frontend passes it back as-is. The backend resolves what to do
+ *       based on the notification type, so the frontend has no knowledge of the underlying
+ *       business logic or which service is called.
+ *     tags: [Notifications]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
  *     requestBody:
  *       required: true
  *       content:
  *         application/json:
  *           schema:
  *             type: object
- *             required: [action]
+ *             required: [actionKey]
  *             properties:
- *               action:
+ *               actionKey:
  *                 type: string
- *                 enum: [accept, decline]
+ *                 description: Opaque key from the notification's actions[] array
+ *                 example: "accept"
  *     responses:
  *       200:
- *         description: Action performed successfully
+ *         description: Action performed, returns updated notification
  *       400:
- *         description: Invalid action or already acted upon
+ *         description: Invalid or already-acted actionKey
  *       404:
  *         description: Notification not found
- *       401:
- *         description: Missing or invalid token
- *       500:
- *         description: Server error
  */
 router.patch("/:id/action", requireAuth, handleNotificationAction);
 
