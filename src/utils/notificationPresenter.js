@@ -104,7 +104,7 @@ const computeIconType = (type) => {
  * screen values are route names the mobile app understands.
  * params are passed as query params / route params.
  */
-const computeTap = (type, referenceId, referenceType) => {
+const computeTap = (type, referenceId) => {
   switch (type) {
     case "match_join_request":
       // Takes the match creator to My Connections → My Matches tab (received requests)

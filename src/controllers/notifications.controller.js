@@ -9,8 +9,6 @@ import {
 } from "../services/notifications.service.js";
 import { respondToJoinRequest as respondToJoinRequestService } from "../services/matches.service.js";
 import { notifyUser } from "../utils/notify.js";
-import { presentNotification } from "../utils/notificationPresenter.js";
-
 /**
  * GET /notifications
  * Paginated notification list.
