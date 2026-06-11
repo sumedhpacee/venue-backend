@@ -218,32 +218,49 @@ export const getMatchesFeed = async (userId, { sport, skillLevel, matchType, lim
 
 /**
  * Get all matches created by a user.
+ * Includes the match's group chat conversation ID (null if not yet created).
  */
 export const getMyCreatedMatches = async (userId) => {
   const rows = await sql`
-    SELECT m.*, s.name AS sport_name
+    SELECT m.*, s.name AS sport_name,
+           c.id AS chat_conversation_id
     FROM matches m
     JOIN sports s ON s.id = m.sport_id
+    LEFT JOIN conversations c ON c.match_id = m.id
     WHERE m.creator_id = ${userId}
     ORDER BY m.created_at DESC
   `;
-  return rows.map((r) => ({ ...formatMatch(r), sport: r.sport_name }));
+  return rows.map((r) => ({
+    ...formatMatch(r),
+    sport: r.sport_name,
+    chatConversationId: r.chat_conversation_id ?? null,
+  }));
 };
 
 /**
  * Get all matches where a user has an accepted join request.
+ * Includes the match's group chat conversation ID — only populated when the
+ * user is a participant (i.e. their join request was accepted and they were
+ * added to the conversation).
  */
 export const getMyJoinedMatches = async (userId) => {
   const rows = await sql`
     SELECT
       m.*, s.name AS sport_name,
       u.display_name AS creator_display_name,
-      u.photo_url AS creator_photo_url
+      u.photo_url AS creator_photo_url,
+      c.id AS chat_conversation_id
     FROM matches m
     JOIN sports s ON s.id = m.sport_id
     JOIN users u ON u.id = m.creator_id
     JOIN match_join_requests jr ON jr.match_id = m.id
+    -- Only include conversation if this user is actually a participant
+    LEFT JOIN conversations c ON c.match_id = m.id
+    LEFT JOIN conversation_participants cp
+      ON cp.conversation_id = c.id AND cp.user_id = ${userId}::uuid
     WHERE jr.requester_id = ${userId} AND jr.status = 'accepted'
+    -- Exclude rows where the conversation exists but the user isn't in it yet
+    AND (c.id IS NULL OR cp.user_id IS NOT NULL)
     ORDER BY m.match_date ASC, m.start_time ASC
   `;
   return rows.map((r) => ({
@@ -254,6 +271,7 @@ export const getMyJoinedMatches = async (userId) => {
       displayName: r.creator_display_name,
       photoUrl: r.creator_photo_url,
     },
+    chatConversationId: r.chat_conversation_id ?? null,
   }));
 };
 
