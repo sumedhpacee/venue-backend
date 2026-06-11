@@ -1,11 +1,5 @@
 {
   "permissions": {
-    "deny": [
-      "Bash(git add*)",
-      "Bash(git commit*)",
-      "Read(.env*)",
-      "Write(.env*)",
-      "Edit(.env*)"
-    ]
+    "deny": ["Bash(git add*)", "Bash(git commit*)", "Read(.env*)", "Write(.env*)", "Edit(.env*)"]
   }
 }

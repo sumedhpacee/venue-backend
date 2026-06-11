@@ -4,18 +4,27 @@ export const registerChatHandlers = (io, socket) => {
   const { userId } = socket;
 
   // ── Send message ────────────────────────────────────────────────────────────
-  socket.on("send_message", async ({ conversationId, content }) => {
+  socket.on("send_message", async ({ conversationId, content }, callback) => {
     if (!conversationId || !content?.trim()) {
+      if (typeof callback === "function")
+        callback({ error: "conversationId and content are required" });
       return socket.emit("error", { error: "conversationId and content are required" });
     }
     try {
       const result = await saveMessageIfParticipant(conversationId, userId, content.trim());
-      if (!result) return socket.emit("error", { error: "Not a participant" });
+      if (!result) {
+        if (typeof callback === "function") callback({ error: "Not a participant" });
+        return socket.emit("error", { error: "Not a participant" });
+      }
+
+      if (typeof callback === "function") callback({ success: true, message: result.message });
+
       for (const participantId of result.participantIds) {
         io.to(`user:${participantId}`).emit("new_message", result.message);
       }
     } catch (err) {
       console.error("send_message error:", err);
+      if (typeof callback === "function") callback({ error: "Failed to send message" });
       socket.emit("error", { error: "Failed to send message" });
     }
   });

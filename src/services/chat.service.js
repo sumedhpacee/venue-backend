@@ -74,9 +74,13 @@ export const saveMessageIfParticipant = async (conversationId, senderId, content
       m.sender_id,
       m.content,
       m.created_at,
-      cp.user_id AS participant_id
+      cp.user_id AS participant_id,
+      COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS sender_name,
+      u.photo_url AS sender_photo
     FROM new_message m
     CROSS JOIN conversation_participants cp
+    JOIN users u ON u.id = m.sender_id
+    LEFT JOIN profiles p ON p.user_id = u.id
     WHERE cp.conversation_id = ${conversationId}::uuid
   `;
 
@@ -90,6 +94,8 @@ export const saveMessageIfParticipant = async (conversationId, senderId, content
       senderId: first.sender_id,
       content: first.content,
       createdAt: first.created_at,
+      senderName: first.sender_name,
+      senderPhoto: first.sender_photo,
     },
     participantIds: rows.map((r) => r.participant_id),
   };
@@ -99,9 +105,11 @@ export const getConversationMessages = async (conversationId, limit = 50, before
   const rows = before
     ? await sql`
         SELECT m.id, m.conversation_id, m.sender_id, m.content, m.created_at,
-               u.display_name AS sender_name, u.photo_url AS sender_photo
+               COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS sender_name,
+               u.photo_url AS sender_photo
         FROM messages m
         JOIN users u ON u.id = m.sender_id
+        LEFT JOIN profiles p ON p.user_id = m.sender_id
         WHERE m.conversation_id = ${conversationId}::uuid
           AND m.created_at < ${before}::timestamptz
         ORDER BY m.created_at DESC
@@ -109,9 +117,11 @@ export const getConversationMessages = async (conversationId, limit = 50, before
       `
     : await sql`
         SELECT m.id, m.conversation_id, m.sender_id, m.content, m.created_at,
-               u.display_name AS sender_name, u.photo_url AS sender_photo
+               COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS sender_name,
+               u.photo_url AS sender_photo
         FROM messages m
         JOIN users u ON u.id = m.sender_id
+        LEFT JOIN profiles p ON p.user_id = m.sender_id
         WHERE m.conversation_id = ${conversationId}::uuid
         ORDER BY m.created_at DESC
         LIMIT ${limit}
@@ -127,8 +137,6 @@ export const getConversationMessages = async (conversationId, limit = 50, before
     senderPhoto: r.sender_photo,
   }));
 };
-
-
 
 // ─── Group conversation ───────────────────────────────────────────────────────
 //
@@ -186,25 +194,59 @@ export const markConversationRead = async (conversationId, userId) => {
   `;
 };
 
-// ─── User search ──────────────────────────────────────────────────────────────
+// ─── Connection search (DM / new message — connections only) ─────────────────
 
-export const searchUsers = async (query, excludeUserId, limit = 20) => {
+export const searchConnections = async (userId, query = "", limit = 50) => {
   const pattern = `%${query}%`;
-  const rows = await sql`
-    SELECT id, display_name, photo_url, email
-    FROM users
-    WHERE id != ${excludeUserId}::uuid
-      AND (
-        display_name ILIKE ${pattern}
-        OR email ILIKE ${pattern}
-      )
-    LIMIT ${limit}
-  `;
+
+  // If no search query, return all connections; otherwise filter by name/email
+  const rows = query.trim()
+    ? await sql`
+        SELECT
+          u.id,
+          u.email,
+          u.photo_url,
+          COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS display_name,
+          p.city
+        FROM player_connections c
+        JOIN users u ON u.id = CASE
+          WHEN c.user1_id = ${userId}::uuid THEN c.user2_id
+          ELSE c.user1_id
+        END
+        LEFT JOIN profiles p ON p.user_id = u.id
+        WHERE (c.user1_id = ${userId}::uuid OR c.user2_id = ${userId}::uuid)
+          AND (
+            TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')) ILIKE ${pattern}
+            OR u.display_name ILIKE ${pattern}
+            OR u.email ILIKE ${pattern}
+          )
+        ORDER BY COALESCE(p.first_name, u.display_name) ASC
+        LIMIT ${limit}
+      `
+    : await sql`
+        SELECT
+          u.id,
+          u.email,
+          u.photo_url,
+          COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS display_name,
+          p.city
+        FROM player_connections c
+        JOIN users u ON u.id = CASE
+          WHEN c.user1_id = ${userId}::uuid THEN c.user2_id
+          ELSE c.user1_id
+        END
+        LEFT JOIN profiles p ON p.user_id = u.id
+        WHERE (c.user1_id = ${userId}::uuid OR c.user2_id = ${userId}::uuid)
+        ORDER BY COALESCE(p.first_name, u.display_name) ASC
+        LIMIT ${limit}
+      `;
+
   return rows.map((r) => ({
     id: r.id,
     displayName: r.display_name,
     photoUrl: r.photo_url,
     email: r.email,
+    city: r.city || null,
   }));
 };
 
@@ -220,7 +262,7 @@ export const getUserConversationsEnhanced = async (userId) => {
       c.match_id,
       c.created_at,
       other_u.id           AS other_user_id,
-      other_u.display_name AS other_user_name,
+      COALESCE(NULLIF(TRIM(COALESCE(other_p.first_name, '') || ' ' || COALESCE(other_p.last_name, '')), ''), other_u.display_name) AS other_user_name,
       other_u.photo_url    AS other_user_photo,
       last_msg.content     AS last_message,
       last_msg.sender_name AS last_message_sender,
@@ -234,10 +276,13 @@ export const getUserConversationsEnhanced = async (userId) => {
       ON other_cp.conversation_id = c.id AND other_cp.user_id != ${userId}::uuid
         AND c.type = 'dm'
     LEFT JOIN users other_u ON other_u.id = other_cp.user_id
+    LEFT JOIN profiles other_p ON other_p.user_id = other_u.id
     LEFT JOIN LATERAL (
-      SELECT m.content, m.created_at, u.display_name AS sender_name
+      SELECT m.content, m.created_at,
+             COALESCE(NULLIF(TRIM(COALESCE(sp.first_name, '') || ' ' || COALESCE(sp.last_name, '')), ''), su.display_name) AS sender_name
       FROM messages m
-      JOIN users u ON u.id = m.sender_id
+      JOIN users su ON su.id = m.sender_id
+      LEFT JOIN profiles sp ON sp.user_id = m.sender_id
       WHERE m.conversation_id = c.id
       ORDER BY m.created_at DESC
       LIMIT 1
@@ -263,7 +308,7 @@ export const getUserConversationsEnhanced = async (userId) => {
     id: r.id,
     type: r.type,
     name: r.group_name || null,
-    avatarColor: r.avatar_color || '#6366f1',
+    avatarColor: r.avatar_color || "#6366f1",
     matchId: r.match_id || null,
     createdAt: r.created_at,
     otherUser: r.other_user_id

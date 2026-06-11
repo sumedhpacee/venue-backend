@@ -39,11 +39,21 @@ export const updateMyProfile = async (req, res) => {
     return res.status(400).json({ error: "User not found. Complete registration first." });
   }
 
-  const { firstName, lastName, age, gender, city, bio, skillLevel, sports, latitude, longitude } = req.body;
+  const { firstName, lastName, age, gender, city, bio, skillLevel, sports, latitude, longitude } =
+    req.body;
 
   try {
     const updatedProfile = await updateProfileFields(userId, {
-      firstName, lastName, age, gender, city, bio, skillLevel, sports, latitude, longitude,
+      firstName,
+      lastName,
+      age,
+      gender,
+      city,
+      bio,
+      skillLevel,
+      sports,
+      latitude,
+      longitude,
     });
 
     return res.json({ profile: updatedProfile });

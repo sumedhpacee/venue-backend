@@ -28,11 +28,11 @@ psql $DATABASE_URL < scripts/migrations/006_chat.sql
 
 ## Migration order
 
-| File | Module | Tables created |
-|------|--------|----------------|
-| `001_sports.sql` | Sports | `sports` |
-| `002_users.sql` | Auth | `users` |
+| File               | Module   | Tables created                                                   |
+| ------------------ | -------- | ---------------------------------------------------------------- |
+| `001_sports.sql`   | Sports   | `sports`                                                         |
+| `002_users.sql`    | Auth     | `users`                                                          |
 | `003_profiles.sql` | Profiles | `profiles`, `user_sports`, `onboarding_progress`, `subscription` |
-| `004_venues.sql` | Venues | `venues`, `venue_sports`, `venue_pricing`, `venue_feedback` |
-| `005_bookings.sql` | Bookings | `bookings` |
-| `006_chat.sql` | Chat | `conversations`, `conversation_participants`, `messages` |
+| `004_venues.sql`   | Venues   | `venues`, `venue_sports`, `venue_pricing`, `venue_feedback`      |
+| `005_bookings.sql` | Bookings | `bookings`                                                       |
+| `006_chat.sql`     | Chat     | `conversations`, `conversation_participants`, `messages`         |

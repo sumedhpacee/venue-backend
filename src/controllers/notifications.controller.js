@@ -151,7 +151,9 @@ async function _handleMatchJoinRequest(req, res, notification, actionKey) {
   const { id } = req.params;
 
   if (!["accept", "decline"].includes(actionKey)) {
-    return res.status(400).json({ error: `Unknown actionKey "${actionKey}" for this notification` });
+    return res
+      .status(400)
+      .json({ error: `Unknown actionKey "${actionKey}" for this notification` });
   }
 
   const matchAction = actionKey === "accept" ? "accept" : "reject";
@@ -160,7 +162,7 @@ async function _handleMatchJoinRequest(req, res, notification, actionKey) {
     const result = await respondToJoinRequestService(
       notification.referenceId,
       req.userId,
-      matchAction
+      matchAction,
     );
 
     const newStatus = actionKey === "accept" ? "accepted" : "declined";

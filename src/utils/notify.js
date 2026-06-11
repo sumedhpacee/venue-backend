@@ -21,7 +21,7 @@ import { getIO } from "../config/socket.js";
  */
 export const notifyUser = async (
   userId,
-  { type, title, message, actionStatus, referenceId, referenceType, actorId }
+  { type, title, message, actionStatus, referenceId, referenceType, actorId },
 ) => {
   // 1. Persist to DB (raw row stored without meta — timeAgo is computed on read)
   const raw = await createNotification({
@@ -29,7 +29,7 @@ export const notifyUser = async (
     type,
     title,
     message,
-    meta: null,          // no longer storing static "X min ago" strings
+    meta: null, // no longer storing static "X min ago" strings
     actionStatus: actionStatus ?? null,
     referenceId: referenceId ?? null,
     referenceType: referenceType ?? null,

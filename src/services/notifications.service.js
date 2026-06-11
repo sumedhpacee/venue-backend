@@ -37,7 +37,7 @@ export const createNotification = async ({
  */
 export const getUserNotifications = async (
   userId,
-  { limit = 20, page = 1, unreadOnly = false } = {}
+  { limit = 20, page = 1, unreadOnly = false } = {},
 ) => {
   const offset = (page - 1) * limit;
 
@@ -49,10 +49,11 @@ export const getUserNotifications = async (
   const rows = await sql`
     SELECT
       n.*,
-      u.display_name AS actor_display_name,
+      COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS actor_display_name,
       u.photo_url    AS actor_photo_url
     FROM notifications n
     LEFT JOIN users u ON u.id = n.actor_id
+    LEFT JOIN profiles p ON p.user_id = u.id
     WHERE ${whereClause}
     ORDER BY n.created_at DESC
     LIMIT ${limit} OFFSET ${offset}

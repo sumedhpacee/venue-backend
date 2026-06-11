@@ -78,7 +78,8 @@ export const getFullProfile = async (userId) => {
  * Accepts a partial object and updates only provided fields.
  */
 export const updateProfileFields = async (userId, fields) => {
-  const { firstName, lastName, age, gender, city, bio, skillLevel, sports, latitude, longitude } = fields;
+  const { firstName, lastName, age, gender, city, bio, skillLevel, sports, latitude, longitude } =
+    fields;
 
   // Update profiles table
   if (

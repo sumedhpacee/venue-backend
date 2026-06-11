@@ -1,6 +1,7 @@
 # PACEE Backend — Claude Rules & Project Standards
 
 ## Project Overview
+
 PACEE is a sports venue booking platform. This is the Node.js/Express REST API backend.
 
 - **Production URL:** https://pacee-backend.onrender.com
@@ -67,12 +68,14 @@ scripts/
 **Never put SQL in a controller. Never import `req`/`res` in a service.**
 
 ### File Naming Conventions
+
 - Routes: `<feature>.routes.js`
 - Controllers: `<feature>.controller.js`
 - Services: `<feature>.service.js` (note: current profile file is `profile.services.js` — new files should use singular `.service.js`)
 - Config: descriptive name, e.g. `db.js`, `firebase-admin.js`
 
 ### One File Per Feature (Service, Controller, Route)
+
 - Every new feature **must** have its own dedicated file for each layer:
   - `src/services/<feature>.service.js`
   - `src/controllers/<feature>.controller.js`
@@ -89,22 +92,27 @@ scripts/
 ## Swagger / API Documentation
 
 ### Required for every route
+
 Every route in every `*.routes.js` file **must** have a `@swagger` JSDoc block directly above it. The block must include at minimum: `summary`, `tags`, `security` (if protected), `parameters` (if any), `requestBody` (if POST/PUT), and `responses` (all expected status codes).
 
 ### Setup
+
 - Spec config lives in `src/config/swagger.js` (uses `swagger-jsdoc`). Route files are listed **explicitly** in order — do not use a glob, as that would sort alphabetically. When adding a new feature, append its route file to the `apis` array in the desired display order.
 - UI is mounted in `src/app.js` at `/api/docs` via `swagger-ui-express`.
 - Raw JSON spec is served at `/api/docs.json`.
 - Packages required: `swagger-ui-express`, `swagger-jsdoc`.
 
 ### Security convention
+
 - Protected routes (those using `requireAuth`) must include `security: [{ bearerAuth: [] }]` in their Swagger block.
 - The `bearerAuth` scheme is defined globally in `src/config/swagger.js`.
 
 ### Tag convention
+
 Use one tag per feature file, matching the resource name: `Auth`, `Profile`, `Venues`, `Bookings`. New feature files must introduce their own tag.
 
 ### Swagger block template
+
 ```js
 /**
  * @swagger
@@ -149,22 +157,28 @@ Use one tag per feature file, matching the resource name: `Auth`, `Profile`, `Ve
 ## API Conventions
 
 ### URL Structure
+
 All API routes must be versioned:
+
 ```
 /api/v1/<resource>
 ```
+
 Examples: `/api/v1/auth`, `/api/v1/venues`, `/api/v1/bookings`, `/api/v1/profile`
 
 ### HTTP Methods
+
 - `GET` — fetch data (no body mutations)
 - `POST` — create a new resource (respond with `201 Created`)
 - `PUT` — full or partial update of a resource
 - `DELETE` — soft delete or cancel (set `status = 'cancelled'` or similar, never hard delete user data)
 
 ### Response Format
+
 Always use consistent JSON shapes:
 
 **Success:**
+
 ```js
 // Single resource
 return res.json({ user: { ... } });
@@ -180,6 +194,7 @@ return res.json({ message: "Action description" });
 ```
 
 **Error:**
+
 ```js
 return res.status(400).json({ error: "Descriptive error message" });
 return res.status(401).json({ error: "..." });
@@ -191,21 +206,23 @@ return res.status(500).json({ error: err.message || "Fallback message" });
 **Never expose raw stack traces or internal error objects to the client.**
 
 ### Status Codes
-| Code | When to use |
-|------|-------------|
-| 200  | Successful GET, PUT, DELETE |
-| 201  | Successful POST (resource created) |
-| 400  | Bad request / validation error |
-| 401  | Missing or invalid auth token |
-| 404  | Resource not found |
+
+| Code | When to use                               |
+| ---- | ----------------------------------------- |
+| 200  | Successful GET, PUT, DELETE               |
+| 201  | Successful POST (resource created)        |
+| 400  | Bad request / validation error            |
+| 401  | Missing or invalid auth token             |
+| 404  | Resource not found                        |
 | 409  | Conflict (duplicate, slot already booked) |
-| 500  | Unexpected server error |
+| 500  | Unexpected server error                   |
 
 ---
 
 ## Database Rules
 
 ### Neon SQL Client
+
 - Use the `sql` tagged template literal from `src/config/db.js`. Never use string concatenation to build queries.
 - All user-supplied values must go through template literal parameters — this is the ORM-level protection against SQL injection.
 
@@ -218,23 +235,28 @@ const result = await sql(`SELECT * FROM users WHERE id = '${userId}'`);
 ```
 
 ### Naming Conventions
+
 - DB columns: `snake_case` (e.g. `firebase_uid`, `booking_date`, `skill_level`)
 - JS/API fields: `camelCase` (e.g. `firebaseUid`, `bookingDate`, `skillLevel`)
 - Always map snake_case → camelCase when returning data from services.
 
 ### Multi-step DB Operations
+
 - Wrap related inserts/updates in a transaction when atomicity is required (e.g. inserting into two tables).
 - For sports updates (`DELETE` + bulk `INSERT`), these must always run together.
 
 ### Timestamps
+
 - Always update `updated_at = NOW()` on any `UPDATE` statement.
 - Use `NOW() AT TIME ZONE 'Asia/Kolkata'` for business-logic time comparisons (venue pricing windows).
 
 ### Schema Reference
+
 - The source of truth for all table schemas is `scripts/migrations/`. Read the relevant migration file whenever you need column names, types, constraints, or relationships.
 - Never maintain a separate schema document — the migration files are the schema.
 
 ### Database Normalization Rules
+
 - Every table must have a surrogate primary key (`id SERIAL PRIMARY KEY` or `UUID DEFAULT gen_random_uuid()`).
 - Store each fact in exactly one place — never duplicate columns across tables (e.g. don't copy `city` into `bookings`; join to `venues` instead).
 - Use junction tables for all many-to-many relationships (e.g. `venue_sports`, `user_sports`).
@@ -244,6 +266,7 @@ const result = await sql(`SELECT * FROM users WHERE id = '${userId}'`);
 - Avoid nullable columns where a `DEFAULT` value or a separate child table makes more semantic sense.
 
 ### Migration Rules
+
 - All schema changes go in `scripts/migrations/` as numbered SQL files: `NNN_<module>.sql`.
 - File naming: `001_sports.sql`, `006_chat.sql`, etc. — the number prefix enforces run order and FK dependency order.
 - Each file must be idempotent: use `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`.
@@ -256,12 +279,15 @@ const result = await sql(`SELECT * FROM users WHERE id = '${userId}'`);
 ## Coding Standards
 
 ### Language
+
 - Plain JavaScript with ES Modules. **No TypeScript.**
 - Use `async/await` everywhere. Never use `.then()/.catch()` chains.
 - Use `const` by default; `let` only when reassignment is needed. Never `var`.
 
 ### Error Handling (Controllers)
+
 Every controller must wrap its logic in `try/catch`:
+
 ```js
 export const myHandler = async (req, res) => {
   try {
@@ -276,21 +302,24 @@ export const myHandler = async (req, res) => {
 ```
 
 ### Input Validation
+
 - Validate all required fields at the controller level before calling services.
 - Return `400` with a clear message for missing or malformed input.
 - Validate format with regex where needed (e.g. `YYYY-MM-DD` for dates, `HH:MM` for times).
 - Parse numeric IDs with `parseInt(value, 10)` and validate with `Number.isFinite()`.
 
 ### Logging
+
 - Use `console.error("Context:", err)` for unexpected errors (goes to Render logs).
 - Never log sensitive data: tokens, passwords, private keys, full user PII.
 - Informational startup logs (`console.log`) are acceptable in `server.js` only.
 
 ### Imports
+
 - Use `.js` extension in all relative imports (required for ESM):
   ```js
   import { sql } from "../config/db.js"; // ✅
-  import { sql } from "../config/db";    // ❌
+  import { sql } from "../config/db"; // ❌
   ```
 - Group imports: external packages first, then internal modules.
 
@@ -333,13 +362,13 @@ export const myHandler = async (req, res) => {
 
 ## Environment Variables Required
 
-| Variable | Description |
-|----------|-------------|
-| `DATABASE_URL` | Neon PostgreSQL connection string |
-| `FIREBASE_PROJECT_ID` | Firebase project ID |
-| `FIREBASE_CLIENT_EMAIL` | Firebase service account email |
-| `FIREBASE_PRIVATE_KEY` | Firebase private key (with `\n` escaped) |
-| `PORT` | Server port (defaults to 5000) |
+| Variable                | Description                              |
+| ----------------------- | ---------------------------------------- |
+| `DATABASE_URL`          | Neon PostgreSQL connection string        |
+| `FIREBASE_PROJECT_ID`   | Firebase project ID                      |
+| `FIREBASE_CLIENT_EMAIL` | Firebase service account email           |
+| `FIREBASE_PRIVATE_KEY`  | Firebase private key (with `\n` escaped) |
+| `PORT`                  | Server port (defaults to 5000)           |
 
 ---
 
@@ -359,11 +388,11 @@ npm start
 
 The live schema is defined in `scripts/migrations/`. Read those files for exact column names, types, constraints, and indexes.
 
-| Migration | Module | Tables |
-|-----------|--------|--------|
-| `001_sports.sql` | Sports | `sports` |
-| `002_users.sql` | Auth | `users` |
+| Migration          | Module   | Tables                                                           |
+| ------------------ | -------- | ---------------------------------------------------------------- |
+| `001_sports.sql`   | Sports   | `sports`                                                         |
+| `002_users.sql`    | Auth     | `users`                                                          |
 | `003_profiles.sql` | Profiles | `profiles`, `user_sports`, `onboarding_progress`, `subscription` |
-| `004_venues.sql` | Venues | `venues`, `venue_sports`, `venue_pricing`, `venue_feedback` |
-| `005_bookings.sql` | Bookings | `bookings` |
-| `006_chat.sql` | Chat | `conversations`, `conversation_participants`, `messages` |
+| `004_venues.sql`   | Venues   | `venues`, `venue_sports`, `venue_pricing`, `venue_feedback`      |
+| `005_bookings.sql` | Bookings | `bookings`                                                       |
+| `006_chat.sql`     | Chat     | `conversations`, `conversation_participants`, `messages`         |
