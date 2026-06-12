@@ -1,5 +1,9 @@
 import { sql } from "../config/db.js";
-import { getFullProfile, updateProfileFields } from "../services/profile.services.js";
+import {
+  getFullProfile,
+  updateProfileFields,
+  getPublicProfile,
+} from "../services/profile.services.js";
 
 /**
  * GET /profile/me
@@ -161,5 +165,22 @@ export const updateBio = async (req, res) => {
   } catch (err) {
     console.error("Update bio error:", err);
     res.status(500).json({ error: err.message });
+  }
+};
+
+/**
+ * GET /profile/:userId
+ * Public-safe profile for any user. 404 if not found.
+ */
+export const getProfileById = async (req, res) => {
+  const { userId } = req.params;
+
+  try {
+    const profile = await getPublicProfile(userId);
+    if (!profile) return res.status(404).json({ error: "Profile not found" });
+    return res.json({ profile });
+  } catch (err) {
+    console.error("Get profile by id error:", err);
+    return res.status(500).json({ error: "Failed to fetch profile" });
   }
 };

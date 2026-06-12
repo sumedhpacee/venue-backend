@@ -104,11 +104,11 @@ const computeIconType = (type) => {
  * screen values are route names the mobile app understands.
  * params are passed as query params / route params.
  */
-const computeTap = (type, referenceId) => {
+const computeTap = (type, referenceId, actorId) => {
   switch (type) {
     case "match_join_request":
-      // Takes the match creator to My Connections → My Matches tab (received requests)
-      return { screen: "my-connections", params: { tab: "my-matches", subTab: "received" } };
+      // Tapping a join-request opens the requester's public profile
+      return actorId ? { screen: "user-profile", params: { userId: actorId } } : null;
 
     case "match_request_accepted":
     case "match_request_rejected":
@@ -155,7 +155,6 @@ export const presentNotification = (notification, actor = null) => {
     isRead,
     actionStatus,
     referenceId,
-    referenceType,
     actorId,
     createdAt,
   } = notification;
@@ -173,7 +172,7 @@ export const presentNotification = (notification, actor = null) => {
     // Presentation computed fields
     iconType: computeIconType(type),
     actions: computeActions(type, actionStatus),
-    tap: computeTap(type, referenceId, referenceType),
+    tap: computeTap(type, referenceId, actorId),
 
     // Actor (who triggered the notification)
     actor: actor

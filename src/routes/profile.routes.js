@@ -7,6 +7,7 @@ import {
   updateSkill,
   updateLocation,
   updateBio,
+  getProfileById,
 } from "../controllers/profile.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 
@@ -228,5 +229,28 @@ router.post("/location", requireAuth, updateLocation);
  *         description: Server error
  */
 router.post("/bio", requireAuth, updateBio);
+
+/**
+ * @swagger
+ * /api/v1/profile/{userId}:
+ *   get:
+ *     summary: Get a public-safe profile for any user
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Public profile
+ *       404:
+ *         description: Profile not found
+ *       401:
+ *         description: Missing or invalid token
+ */
+router.get("/:userId", requireAuth, getProfileById);
 
 export default router;
