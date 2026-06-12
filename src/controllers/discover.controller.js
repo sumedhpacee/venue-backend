@@ -1,4 +1,8 @@
-import { getDiscoverPlayers, recordSwipe, getUserConnections } from "../services/discover.service.js";
+import {
+  getDiscoverPlayers,
+  recordSwipe,
+  getUserConnections,
+} from "../services/discover.service.js";
 
 export const listPlayers = async (req, res) => {
   try {

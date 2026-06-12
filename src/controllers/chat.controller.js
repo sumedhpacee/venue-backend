@@ -5,7 +5,7 @@ import {
   isConversationParticipant,
   sendMessage,
   markConversationRead,
-  searchUsers as searchUsersService,
+  searchConnections as searchConnectionsService,
   addParticipantToConversation as addParticipantService,
 } from "../services/chat.service.js";
 import { getIO } from "../config/socket.js";
@@ -88,21 +88,22 @@ export const markRead = async (req, res) => {
 };
 
 export const searchUsers = async (req, res) => {
+  const { q } = req.query;
   try {
-    const { q } = req.query;
-    const userId = req.userId;
-    if (!q?.trim()) return res.status(400).json({ error: "q query param is required" });
-    const users = await searchUsersService(q.trim(), userId);
-    return res.json({ users });
+    const users = await searchConnectionsService(req.userId, q, 20);
+    res.json({ users });
   } catch (err) {
-    console.error("searchUsers error:", err);
-    return res.status(500).json({ error: err.message || "Search failed" });
+    console.error("Search connections error:", err);
+    res.status(500).json({ error: "Failed to search connections" });
   }
 };
 
 const ADD_PARTICIPANT_ERROR_MAP = {
   CONVERSATION_NOT_FOUND: { status: 404, message: "Conversation not found" },
-  NOT_GROUP_CONVERSATION: { status: 400, message: "Can only add participants to group conversations" },
+  NOT_GROUP_CONVERSATION: {
+    status: 400,
+    message: "Can only add participants to group conversations",
+  },
   CANNOT_ADD_SELF: { status: 400, message: "You cannot add yourself" },
   NOT_A_PARTICIPANT: { status: 403, message: "You must be a participant to add others" },
   USER_NOT_FOUND: { status: 404, message: "User not found" },

@@ -55,9 +55,9 @@ router.get("/users/search", searchUsers);
  *         application/json:
  *           schema:
  *             type: object
- *             required: [participantId]
+ *             required: [recipientId]
  *             properties:
- *               participantId:
+ *               recipientId:
  *                 type: integer
  *                 description: User ID of the other participant
  *     responses:

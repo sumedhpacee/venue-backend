@@ -94,7 +94,7 @@ export const getMatchById = async (matchId) => {
     SELECT
       m.*,
       s.name AS sport_name,
-      u.display_name AS creator_display_name,
+      COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS creator_display_name,
       u.photo_url AS creator_photo_url,
       p.skill_level AS creator_skill_level
     FROM matches m
@@ -133,7 +133,10 @@ export const getMatchById = async (matchId) => {
  *  - Only shows open/full matches (not cancelled/expired)
  *  - Only shows future matches (match_date >= today)
  */
-export const getMatchesFeed = async (userId, { sport, skillLevel, matchType, limit = 10, page = 1 }) => {
+export const getMatchesFeed = async (
+  userId,
+  { sport, skillLevel, matchType, limit = 10, page = 1 },
+) => {
   const offset = (page - 1) * limit;
 
   // Build WHERE conditions dynamically
@@ -173,7 +176,7 @@ export const getMatchesFeed = async (userId, { sport, skillLevel, matchType, lim
     SELECT
       m.*,
       s.name AS sport_name,
-      u.display_name AS creator_display_name,
+      COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS creator_display_name,
       u.photo_url AS creator_photo_url,
       p.skill_level AS creator_skill_level
     FROM matches m
@@ -247,12 +250,13 @@ export const getMyJoinedMatches = async (userId) => {
   const rows = await sql`
     SELECT
       m.*, s.name AS sport_name,
-      u.display_name AS creator_display_name,
+      COALESCE(NULLIF(TRIM(COALESCE(creator_p.first_name, '') || ' ' || COALESCE(creator_p.last_name, '')), ''), u.display_name) AS creator_display_name,
       u.photo_url AS creator_photo_url,
       c.id AS chat_conversation_id
     FROM matches m
     JOIN sports s ON s.id = m.sport_id
     JOIN users u ON u.id = m.creator_id
+    LEFT JOIN profiles creator_p ON creator_p.user_id = m.creator_id
     JOIN match_join_requests jr ON jr.match_id = m.id
     -- Only include conversation if this user is actually a participant
     LEFT JOIN conversations c ON c.match_id = m.id
@@ -495,7 +499,7 @@ export const getJoinRequestsForMatch = async (matchId, creatorId) => {
   const rows = await sql`
     SELECT
       jr.*,
-      u.display_name AS requester_display_name,
+      COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS requester_display_name,
       u.photo_url AS requester_photo_url,
       p.skill_level AS requester_skill_level
     FROM match_join_requests jr

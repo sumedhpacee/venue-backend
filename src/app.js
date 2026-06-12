@@ -59,7 +59,6 @@ app.use("/api/v1/chat", chatRoutes);
 app.use("/api/v1/matches", matchesRoutes);
 app.use("/api/v1/notifications", notificationsRoutes);
 
-
 app.use("/api/v1/discover", discoverRoutes);
 app.use("/api/v1/groups", groupsRoutes);
 

@@ -97,7 +97,8 @@ export const getMyGroups = async (userId) => {
  * Throws coded errors; returns { alreadyMember } or { added, group }.
  */
 export const addMemberToGroup = async (groupId, requesterId, targetId) => {
-  const groupRows = await sql`SELECT id, name, max_members FROM groups WHERE id = ${groupId}::uuid LIMIT 1`;
+  const groupRows =
+    await sql`SELECT id, name, max_members FROM groups WHERE id = ${groupId}::uuid LIMIT 1`;
   if (groupRows.length === 0) throw new Error("GROUP_NOT_FOUND");
   const group = groupRows[0];
 
@@ -121,7 +122,8 @@ export const addMemberToGroup = async (groupId, requesterId, targetId) => {
     return { alreadyMember: true };
   }
 
-  const countRows = await sql`SELECT COUNT(*)::int AS cnt FROM group_members WHERE group_id = ${groupId}::uuid`;
+  const countRows =
+    await sql`SELECT COUNT(*)::int AS cnt FROM group_members WHERE group_id = ${groupId}::uuid`;
   if (countRows[0].cnt >= group.max_members) throw new Error("GROUP_FULL");
 
   await sql`

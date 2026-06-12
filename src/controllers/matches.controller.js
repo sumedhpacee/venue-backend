@@ -38,24 +38,31 @@ export const createMatch = async (req, res) => {
 
   if (!sportName) return res.status(400).json({ error: "sportName is required" });
   if (!matchDate) return res.status(400).json({ error: "matchDate is required" });
-  if (!timeFlexible && !startTime) return res.status(400).json({ error: "startTime is required when time is not flexible" });
+  if (!timeFlexible && !startTime)
+    return res.status(400).json({ error: "startTime is required when time is not flexible" });
   if (!maxPlayers || maxPlayers < 1) {
     return res.status(400).json({ error: "maxPlayers must be at least 1" });
   }
 
   const validMatchTypes = ["casual", "competitive", "practice"];
   if (matchType && !validMatchTypes.includes(matchType)) {
-    return res.status(400).json({ error: `matchType must be one of: ${validMatchTypes.join(", ")}` });
+    return res
+      .status(400)
+      .json({ error: `matchType must be one of: ${validMatchTypes.join(", ")}` });
   }
 
   const validSkillLevels = ["beginner", "intermediate", "advanced"];
   if (skillLevel && !validSkillLevels.includes(skillLevel)) {
-    return res.status(400).json({ error: `skillLevel must be one of: ${validSkillLevels.join(", ")}` });
+    return res
+      .status(400)
+      .json({ error: `skillLevel must be one of: ${validSkillLevels.join(", ")}` });
   }
 
   const validVisibilities = ["public", "group_only", "private"];
   if (visibility && !validVisibilities.includes(visibility)) {
-    return res.status(400).json({ error: `visibility must be one of: ${validVisibilities.join(", ")}` });
+    return res
+      .status(400)
+      .json({ error: `visibility must be one of: ${validVisibilities.join(", ")}` });
   }
 
   try {
