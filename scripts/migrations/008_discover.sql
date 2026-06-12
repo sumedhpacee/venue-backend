@@ -1,13 +1,6 @@
 -- Module: Discover
 -- Dependency: 003_profiles, 002_users
--- Adds: lat/lon + player stats to profiles, player_swipes, player_connections
-
-ALTER TABLE profiles
-  ADD COLUMN IF NOT EXISTS latitude          DOUBLE PRECISION,
-  ADD COLUMN IF NOT EXISTS longitude         DOUBLE PRECISION,
-  ADD COLUMN IF NOT EXISTS reliability_score NUMERIC(5,2) DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS respect_score     NUMERIC(3,2) DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS matches_played    INTEGER      DEFAULT 0;
+-- Adds: player_swipes, player_connections
 
 CREATE TABLE IF NOT EXISTS player_swipes (
   swiper_id  UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,

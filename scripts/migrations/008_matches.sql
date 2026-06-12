@@ -96,3 +96,12 @@ CREATE TABLE IF NOT EXISTS match_dismissed (
   created_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_id, match_id)
 );
+
+-- Link conversations to groups (groups is defined above, conversations in 006_chat)
+ALTER TABLE conversations
+  ADD COLUMN IF NOT EXISTS group_id UUID REFERENCES groups(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_conversations_group ON conversations(group_id);
+
+ALTER TABLE matches
+  ADD COLUMN IF NOT EXISTS time_flexible BOOLEAN NOT NULL DEFAULT FALSE;
