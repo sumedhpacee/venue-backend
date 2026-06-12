@@ -1,5 +1,6 @@
 -- Module: Chat
 -- Dependency: 002_users
+-- Note: groups FK on conversations is added at end of 008_matches.sql (after groups table exists)
 
 CREATE TABLE IF NOT EXISTS conversations (
   id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -28,3 +29,12 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_created
   ON messages(conversation_id, created_at DESC);
+
+ALTER TABLE conversations
+  ADD COLUMN IF NOT EXISTS name         TEXT,
+  ADD COLUMN IF NOT EXISTS avatar_color TEXT DEFAULT '#6366f1',
+  ADD COLUMN IF NOT EXISTS match_id     UUID;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_match_unique
+  ON conversations(match_id)
+  WHERE match_id IS NOT NULL;

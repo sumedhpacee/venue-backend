@@ -1,11 +1,6 @@
 -- Module: Chat Enhancements
 -- Dependency: 006_chat
--- Adds: group metadata columns on conversations, read_receipts table
-
-ALTER TABLE conversations
-  ADD COLUMN IF NOT EXISTS name         TEXT,
-  ADD COLUMN IF NOT EXISTS avatar_color TEXT DEFAULT '#6366f1',
-  ADD COLUMN IF NOT EXISTS match_id     UUID;
+-- Adds: read_receipts table
 
 -- read_receipts tracks the last time each user read each conversation,
 -- enabling unread message count computation.

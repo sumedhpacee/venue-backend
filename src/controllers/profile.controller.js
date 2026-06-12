@@ -1,5 +1,6 @@
 import { sql } from "../config/db.js";
-import { getFullProfile, updateProfileFields } from "../services/profile.services.js";
+import { getFullProfile, updateProfileFields, updateProfilePhotoUrl } from "../services/profile.services.js";
+import cloudinary from "../config/cloudinary.js";
 
 /**
  * GET /profile/me
@@ -145,6 +146,33 @@ export const updateLocation = async (req, res) => {
   } catch (err) {
     console.error("Update location error:", err);
     res.status(500).json({ error: err.message });
+  }
+};
+
+export const uploadProfilePhoto = async (req, res) => {
+  const userId = req.userId;
+
+  if (!req.file) {
+    return res.status(400).json({ error: "No image file provided." });
+  }
+
+  try {
+    const result = await new Promise((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        { folder: "pacee/profile_photos", resource_type: "image" },
+        (error, result) => {
+          if (error) reject(error);
+          else resolve(result);
+        }
+      );
+      stream.end(req.file.buffer);
+    });
+
+    const photoUrl = await updateProfilePhotoUrl(userId, result.secure_url);
+    return res.json({ photoUrl });
+  } catch (err) {
+    console.error("Upload profile photo error:", err);
+    return res.status(500).json({ error: err.message || "Failed to upload photo" });
   }
 };
 
