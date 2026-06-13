@@ -8,6 +8,9 @@ import {
   markRead,
   searchUsers,
   addParticipant,
+  getConversationDetails,
+  updateConversation,
+  createGroupConversation,
 } from "../controllers/chat.controller.js";
 
 const router = Router();
@@ -18,22 +21,36 @@ router.use(requireAuth);
  * @swagger
  * /api/v1/chat/users/search:
  *   get:
- *     summary: Search users to start a conversation with
+ *     summary: Search connections by name or email
+ *     description: Returns users from the authenticated user's connections list matching the query.
  *     tags: [Chat]
  *     security:
  *       - bearerAuth: []
  *     parameters:
  *       - in: query
  *         name: q
- *         required: true
+ *         required: false
  *         schema:
  *           type: string
- *         description: Search query (name or email)
+ *         description: Search query (name or email). Returns all connections when omitted.
  *     responses:
  *       200:
  *         description: Array of matching users
- *       400:
- *         description: Missing search query
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 users:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       id:         { type: string, format: uuid }
+ *                       displayName: { type: string }
+ *                       photoUrl:   { type: string, nullable: true }
+ *                       email:      { type: string }
+ *                       city:       { type: string, nullable: true }
  *       401:
  *         description: Missing or invalid token
  *       500:
@@ -43,9 +60,62 @@ router.get("/users/search", searchUsers);
 
 /**
  * @swagger
+ * /api/v1/chat/conversations/group:
+ *   post:
+ *     summary: Create a named group conversation
+ *     description: Creates a new group chat with the authenticated user as the creator/admin and adds the specified participants. Use this for standalone groups — match groups are created automatically on match creation.
+ *     tags: [Chat]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [name, participantIds]
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 maxLength: 60
+ *                 description: Display name for the group
+ *               participantIds:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *                   format: uuid
+ *                 minItems: 1
+ *                 description: User IDs to add (creator is added automatically)
+ *               avatarColor:
+ *                 type: string
+ *                 description: Hex colour string for the group avatar (default "#6366f1")
+ *     responses:
+ *       201:
+ *         description: Group created
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 conversation:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: string, format: uuid }
+ *       400:
+ *         description: Missing name or participantIds
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.post("/conversations/group", createGroupConversation);
+
+/**
+ * @swagger
  * /api/v1/chat/conversations:
  *   post:
- *     summary: Get or create a direct conversation with another user
+ *     summary: Get or create a direct (DM) conversation
+ *     description: Returns the existing DM conversation with the recipient, or creates one if it doesn't exist.
  *     tags: [Chat]
  *     security:
  *       - bearerAuth: []
@@ -58,15 +128,23 @@ router.get("/users/search", searchUsers);
  *             required: [recipientId]
  *             properties:
  *               recipientId:
- *                 type: integer
+ *                 type: string
+ *                 format: uuid
  *                 description: User ID of the other participant
  *     responses:
- *       200:
- *         description: Existing conversation returned
  *       201:
- *         description: New conversation created
+ *         description: Conversation ID returned (new or existing)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 conversation:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: string, format: uuid }
  *       400:
- *         description: Missing participantId
+ *         description: Missing recipientId or attempted self-DM
  *       401:
  *         description: Missing or invalid token
  *       500:
@@ -79,12 +157,39 @@ router.post("/conversations", getOrCreateConversation);
  * /api/v1/chat/conversations:
  *   get:
  *     summary: List all conversations for the authenticated user
+ *     description: Returns DMs and group chats sorted by most recent message. Includes unread count, last message preview, and member count.
  *     tags: [Chat]
  *     security:
  *       - bearerAuth: []
  *     responses:
  *       200:
- *         description: Array of conversations with last message preview
+ *         description: Array of conversations
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 conversations:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       id:               { type: string, format: uuid }
+ *                       type:             { type: string, enum: [dm, group] }
+ *                       name:             { type: string, nullable: true }
+ *                       avatarColor:      { type: string }
+ *                       matchId:          { type: string, format: uuid, nullable: true }
+ *                       lastMessage:      { type: string, nullable: true }
+ *                       lastMessageAt:    { type: string, format: date-time, nullable: true }
+ *                       memberCount:      { type: integer }
+ *                       unreadCount:      { type: integer }
+ *                       otherUser:
+ *                         type: object
+ *                         nullable: true
+ *                         properties:
+ *                           id:          { type: string, format: uuid }
+ *                           displayName: { type: string }
+ *                           photoUrl:    { type: string, nullable: true }
  *       401:
  *         description: Missing or invalid token
  *       500:
@@ -94,9 +199,10 @@ router.get("/conversations", listConversations);
 
 /**
  * @swagger
- * /api/v1/chat/conversations/{conversationId}/messages:
+ * /api/v1/chat/conversations/{conversationId}/details:
  *   get:
- *     summary: Get messages in a conversation
+ *     summary: Get conversation details and participant list
+ *     description: Returns full conversation metadata plus a list of all participants with profile info. Only accessible by current participants.
  *     tags: [Chat]
  *     security:
  *       - bearerAuth: []
@@ -105,27 +211,162 @@ router.get("/conversations", listConversations);
  *         name: conversationId
  *         required: true
  *         schema:
- *           type: integer
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Conversation details with participants
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 conversation:
+ *                   type: object
+ *                   properties:
+ *                     id:           { type: string, format: uuid }
+ *                     type:         { type: string, enum: [dm, group] }
+ *                     name:         { type: string, nullable: true }
+ *                     avatarColor:  { type: string }
+ *                     matchId:      { type: string, format: uuid, nullable: true }
+ *                     createdBy:    { type: string, format: uuid, nullable: true }
+ *                     createdAt:    { type: string, format: date-time }
+ *                     participants:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           id:          { type: string, format: uuid }
+ *                           displayName: { type: string }
+ *                           photoUrl:    { type: string, nullable: true }
+ *                           skillLevel:  { type: string, nullable: true }
+ *                           city:        { type: string, nullable: true }
+ *                           joinedAt:    { type: string, format: date-time }
+ *       403:
+ *         description: Not a participant
+ *       404:
+ *         description: Conversation not found
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.get("/conversations/:conversationId/details", getConversationDetails);
+
+/**
+ * @swagger
+ * /api/v1/chat/conversations/{conversationId}:
+ *   patch:
+ *     summary: Update a group conversation (creator only)
+ *     description: Rename a group and/or change its avatar colour. Only the creator can perform this action.
+ *     tags: [Chat]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: conversationId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 maxLength: 60
+ *                 description: New group name
+ *               avatarColor:
+ *                 type: string
+ *                 description: Hex colour string for the group avatar
+ *     responses:
+ *       200:
+ *         description: Updated conversation metadata
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 conversation:
+ *                   type: object
+ *                   properties:
+ *                     id:          { type: string, format: uuid }
+ *                     name:        { type: string }
+ *                     avatarColor: { type: string }
+ *       400:
+ *         description: No fields to update or not a group conversation
+ *       403:
+ *         description: Only the group creator can edit group details
+ *       404:
+ *         description: Conversation not found
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.patch("/conversations/:conversationId", updateConversation);
+
+/**
+ * @swagger
+ * /api/v1/chat/conversations/{conversationId}/messages:
+ *   get:
+ *     summary: Get messages in a conversation
+ *     description: Returns messages newest-first. Use the `before` cursor for pagination.
+ *     tags: [Chat]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: conversationId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
  *       - in: query
  *         name: before
+ *         required: false
  *         schema:
  *           type: string
  *           format: date-time
- *         description: Cursor for pagination — fetch messages before this timestamp
+ *         description: Cursor — fetch messages before this ISO timestamp
  *       - in: query
  *         name: limit
+ *         required: false
  *         schema:
  *           type: integer
  *           default: 50
+ *           minimum: 1
+ *           maximum: 100
  *     responses:
  *       200:
- *         description: Array of messages
+ *         description: Array of messages (newest first)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 messages:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       id:             { type: string, format: uuid }
+ *                       conversationId: { type: string, format: uuid }
+ *                       senderId:       { type: string, format: uuid }
+ *                       content:        { type: string }
+ *                       createdAt:      { type: string, format: date-time }
+ *                       senderName:     { type: string }
+ *                       senderPhoto:    { type: string, nullable: true }
+ *       400:
+ *         description: Invalid limit value
+ *       403:
+ *         description: Not a participant
  *       401:
  *         description: Missing or invalid token
- *       403:
- *         description: Not a participant in this conversation
- *       404:
- *         description: Conversation not found
  *       500:
  *         description: Server error
  */
@@ -135,7 +376,8 @@ router.get("/conversations/:conversationId/messages", getMessages);
  * @swagger
  * /api/v1/chat/conversations/{conversationId}/messages:
  *   post:
- *     summary: Send a message to a conversation (REST fallback)
+ *     summary: Send a message (REST fallback)
+ *     description: Send a message via REST. Prefer the Socket.IO `send_message` event for real-time delivery. This endpoint is used as a fallback when the socket is unavailable.
  *     tags: [Chat]
  *     security:
  *       - bearerAuth: []
@@ -144,7 +386,8 @@ router.get("/conversations/:conversationId/messages", getMessages);
  *         name: conversationId
  *         required: true
  *         schema:
- *           type: integer
+ *           type: string
+ *           format: uuid
  *     requestBody:
  *       required: true
  *       content:
@@ -155,17 +398,16 @@ router.get("/conversations/:conversationId/messages", getMessages);
  *             properties:
  *               content:
  *                 type: string
+ *                 description: Message text
  *     responses:
  *       201:
  *         description: Message sent
  *       400:
  *         description: Missing content
+ *       403:
+ *         description: Not a participant
  *       401:
  *         description: Missing or invalid token
- *       403:
- *         description: Not a participant in this conversation
- *       404:
- *         description: Conversation not found
  *       500:
  *         description: Server error
  */
@@ -176,6 +418,7 @@ router.post("/conversations/:conversationId/messages", sendMessageRest);
  * /api/v1/chat/conversations/{conversationId}/read:
  *   patch:
  *     summary: Mark all messages in a conversation as read
+ *     description: Updates the read receipt for the authenticated user, resetting the unread badge for this conversation.
  *     tags: [Chat]
  *     security:
  *       - bearerAuth: []
@@ -184,16 +427,13 @@ router.post("/conversations/:conversationId/messages", sendMessageRest);
  *         name: conversationId
  *         required: true
  *         schema:
- *           type: integer
+ *           type: string
+ *           format: uuid
  *     responses:
  *       200:
- *         description: Messages marked as read
+ *         description: "{ ok: true }"
  *       401:
  *         description: Missing or invalid token
- *       403:
- *         description: Not a participant in this conversation
- *       404:
- *         description: Conversation not found
  *       500:
  *         description: Server error
  */
@@ -204,7 +444,7 @@ router.patch("/conversations/:conversationId/read", markRead);
  * /api/v1/chat/conversations/{conversationId}/participants:
  *   post:
  *     summary: Add a user to a group conversation
- *     description: Allows any current participant to add another user to a group conversation (e.g. match or squad chat). Cannot be used on DMs.
+ *     description: Any current participant can add another user to a group conversation (e.g. a match or squad chat). Cannot be used on DMs.
  *     tags: [Chat]
  *     security:
  *       - bearerAuth: []

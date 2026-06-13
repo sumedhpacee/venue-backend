@@ -66,8 +66,8 @@ export const createMatch = async ({
       RETURNING *
     ),
     new_conv AS (
-      INSERT INTO conversations (type, name, avatar_color, match_id)
-      SELECT 'group', title, '#6366f1', id FROM new_match
+      INSERT INTO conversations (type, name, avatar_color, match_id, created_by)
+      SELECT 'group', title, '#6366f1', id, ${creatorId}::uuid FROM new_match
       RETURNING id, match_id
     ),
     new_part AS (

@@ -163,8 +163,8 @@ export const createGroupConversation = async (
   const allParticipants = [...new Set([creatorId, ...participantIds])];
   const rows = await sql`
     WITH new_conv AS (
-      INSERT INTO conversations (type, name, avatar_color, group_id)
-      VALUES ('group', ${name}, ${avatarColor}, ${groupId})
+      INSERT INTO conversations (type, name, avatar_color, group_id, created_by)
+      VALUES ('group', ${name}, ${avatarColor}, ${groupId}, ${creatorId}::uuid)
       RETURNING id
     ),
     inserted AS (
@@ -322,7 +322,127 @@ export const getUserConversationsEnhanced = async (userId) => {
   }));
 };
 
-// ─── Add participant to a group conversation ──────────────────────────────────
+// ─── Get conversation details + participants ──────────────────────────────────
+
+export const getConversationDetails = async (conversationId, requesterId) => {
+  // Verify requester is a participant
+  const check = await sql`
+    SELECT 1 FROM conversation_participants
+    WHERE conversation_id = ${conversationId}::uuid AND user_id = ${requesterId}::uuid
+    LIMIT 1
+  `;
+  if (check.length === 0) throw new Error("NOT_A_PARTICIPANT");
+
+  // Conversation metadata.
+  // Try to read created_by (added in migration 012). If the column doesn't
+  // exist yet (migration hasn't run), fall back to a query without it.
+  let conv;
+  try {
+    const rows = await sql`
+      SELECT c.id, c.type, c.name, c.avatar_color, c.match_id, c.created_at,
+             c.created_by
+      FROM conversations c
+      WHERE c.id = ${conversationId}::uuid
+      LIMIT 1
+    `;
+    if (rows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
+    conv = rows[0];
+  } catch (err) {
+    // Column does not exist yet — retry without it
+    if (err.message?.includes("created_by") || err.code === "42703") {
+      const rows = await sql`
+        SELECT c.id, c.type, c.name, c.avatar_color, c.match_id, c.created_at
+        FROM conversations c
+        WHERE c.id = ${conversationId}::uuid
+        LIMIT 1
+      `;
+      if (rows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
+      conv = { ...rows[0], created_by: null };
+    } else {
+      throw err;
+    }
+  }
+
+  // Participants with profile info
+  const participantRows = await sql`
+    SELECT
+      u.id,
+      u.photo_url,
+      COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS display_name,
+      p.skill_level,
+      p.city,
+      cp.joined_at
+    FROM conversation_participants cp
+    JOIN users u ON u.id = cp.user_id
+    LEFT JOIN profiles p ON p.user_id = u.id
+    WHERE cp.conversation_id = ${conversationId}::uuid
+    ORDER BY cp.joined_at ASC
+  `;
+
+  return {
+    id: conv.id,
+    type: conv.type,
+    name: conv.name || null,
+    avatarColor: conv.avatar_color || "#6366f1",
+    matchId: conv.match_id || null,
+    createdAt: conv.created_at,
+    createdBy: conv.created_by || null,
+    participants: participantRows.map((r) => ({
+      id: r.id,
+      displayName: r.display_name,
+      photoUrl: r.photo_url,
+      skillLevel: r.skill_level || null,
+      city: r.city || null,
+      joinedAt: r.joined_at,
+    })),
+  };
+};
+
+// ─── Update group conversation (name / avatar color) ─────────────────────────
+
+export const updateConversation = async (conversationId, requesterId, { name, avatarColor }) => {
+  // Verify it's a group and requester is a participant.
+  // Try to read created_by; fall back if the column doesn't exist yet.
+  let creator = null;
+  try {
+    const convRows = await sql`
+      SELECT id, type, created_by FROM conversations
+      WHERE id = ${conversationId}::uuid LIMIT 1
+    `;
+    if (convRows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
+    if (convRows[0].type !== "group") throw new Error("NOT_GROUP_CONVERSATION");
+    creator = convRows[0].created_by ?? null;
+  } catch (err) {
+    if (err.message?.includes("created_by") || err.code === "42703") {
+      const convRows = await sql`
+        SELECT id, type FROM conversations
+        WHERE id = ${conversationId}::uuid LIMIT 1
+      `;
+      if (convRows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
+      if (convRows[0].type !== "group") throw new Error("NOT_GROUP_CONVERSATION");
+      creator = null; // column not migrated yet — allow any participant to edit
+    } else {
+      throw err;
+    }
+  }
+
+  // Enforce creator-only when we know who the creator is
+  if (creator && creator !== requesterId) throw new Error("NOT_CREATOR");
+
+  const rows = await sql`
+    UPDATE conversations SET
+      name         = COALESCE(${name ?? null}, name),
+      avatar_color = COALESCE(${avatarColor ?? null}, avatar_color)
+    WHERE id = ${conversationId}::uuid
+    RETURNING id, name, avatar_color
+  `;
+
+  return {
+    id: rows[0].id,
+    name: rows[0].name,
+    avatarColor: rows[0].avatar_color,
+  };
+};
 
 export const addParticipantToConversation = async (conversationId, requesterId, targetUserId) => {
   // 1. Verify conversation exists and is a group
