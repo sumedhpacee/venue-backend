@@ -54,13 +54,13 @@ export const createMatch = async ({
       INSERT INTO matches (
         creator_id, sport_id, title, match_type,
         match_date, start_time, end_time, time_flexible,
-        max_players, skill_level, deposit_amount,
+        max_players, current_players, skill_level, deposit_amount,
         visibility, location_text, latitude, longitude, group_id
       )
       VALUES (
         ${creatorId}, ${sportId}, ${title}, ${matchType},
         ${matchDate}, ${startTime}, ${endTime}, ${timeFlexible},
-        ${maxPlayers}, ${skillLevel}, ${depositAmount},
+        ${maxPlayers}, 1, ${skillLevel}, ${depositAmount},
         ${visibility}, ${locationText}, ${latitude}, ${longitude}, ${validGroupId}
       )
       RETURNING *

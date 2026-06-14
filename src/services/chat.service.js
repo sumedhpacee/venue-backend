@@ -161,20 +161,43 @@ export const createGroupConversation = async (
   groupId = null,
 ) => {
   const allParticipants = [...new Set([creatorId, ...participantIds])];
-  const rows = await sql`
-    WITH new_conv AS (
-      INSERT INTO conversations (type, name, avatar_color, group_id, created_by)
-      VALUES ('group', ${name}, ${avatarColor}, ${groupId}, ${creatorId}::uuid)
-      RETURNING id
-    ),
-    inserted AS (
-      INSERT INTO conversation_participants (conversation_id, user_id)
-      SELECT new_conv.id, unnest(${allParticipants}::uuid[])
-      FROM new_conv
-    )
-    SELECT id FROM new_conv
-  `;
-  return rows[0].id;
+
+  // Try with created_by (migration 012). Fall back without it if column doesn't exist.
+  try {
+    const rows = await sql`
+      WITH new_conv AS (
+        INSERT INTO conversations (type, name, avatar_color, group_id, created_by)
+        VALUES ('group', ${name}, ${avatarColor}, ${groupId}, ${creatorId}::uuid)
+        RETURNING id
+      ),
+      inserted AS (
+        INSERT INTO conversation_participants (conversation_id, user_id)
+        SELECT new_conv.id, unnest(${allParticipants}::uuid[])
+        FROM new_conv
+      )
+      SELECT id FROM new_conv
+    `;
+    return rows[0].id;
+  } catch (err) {
+    // pg 42703 = column does not exist — retry without created_by
+    if (err.code === "42703" || err.message?.includes(`column "created_by" does not exist`)) {
+      const rows = await sql`
+        WITH new_conv AS (
+          INSERT INTO conversations (type, name, avatar_color, group_id)
+          VALUES ('group', ${name}, ${avatarColor}, ${groupId})
+          RETURNING id
+        ),
+        inserted AS (
+          INSERT INTO conversation_participants (conversation_id, user_id)
+          SELECT new_conv.id, unnest(${allParticipants}::uuid[])
+          FROM new_conv
+        )
+        SELECT id FROM new_conv
+      `;
+      return rows[0].id;
+    }
+    throw err;
+  }
 };
 
 // ─── Send message (REST fallback) ─────────────────────────────────────────────
@@ -356,7 +379,7 @@ export const getConversationDetails = async (conversationId, requesterId) => {
         WHERE c.id = ${conversationId}::uuid
         LIMIT 1
       `;
-      if (rows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
+      if (rows.length === 0) throw new Error("CONVERSATION_NOT_FOUND", { cause: err });
       conv = { ...rows[0], created_by: null };
     } else {
       throw err;
@@ -402,18 +425,28 @@ export const getConversationDetails = async (conversationId, requesterId) => {
 
 export const updateConversation = async (conversationId, requesterId, { name, avatarColor }) => {
   // Verify it's a group and requester is a participant.
-  // Try to read created_by; fall back if the column doesn't exist yet.
+  // Try to read created_by (migration 012). If the column doesn't exist yet,
+  // fall back gracefully — the inner CONVERSATION_NOT_FOUND / NOT_GROUP_CONVERSATION
+  // errors are re-thrown directly so they reach the controller unchanged.
   let creator = null;
+  let convType = null;
+
   try {
     const convRows = await sql`
       SELECT id, type, created_by FROM conversations
       WHERE id = ${conversationId}::uuid LIMIT 1
     `;
     if (convRows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
-    if (convRows[0].type !== "group") throw new Error("NOT_GROUP_CONVERSATION");
+    convType = convRows[0].type;
+    if (convType !== "group") throw new Error("NOT_GROUP_CONVERSATION");
     creator = convRows[0].created_by ?? null;
   } catch (err) {
-    if (err.message?.includes("created_by") || err.code === "42703") {
+    // Re-throw our own named errors immediately — don't confuse them with pg errors
+    if (err.message === "CONVERSATION_NOT_FOUND" || err.message === "NOT_GROUP_CONVERSATION") {
+      throw err;
+    }
+    // pg error 42703 = column does not exist (created_by not migrated yet)
+    if (err.code === "42703" || err.message?.includes(`column "created_by" does not exist`)) {
       const convRows = await sql`
         SELECT id, type FROM conversations
         WHERE id = ${conversationId}::uuid LIMIT 1
@@ -425,6 +458,14 @@ export const updateConversation = async (conversationId, requesterId, { name, av
       throw err;
     }
   }
+
+  // Verify requester is actually in the conversation
+  const participantCheck = await sql`
+    SELECT 1 FROM conversation_participants
+    WHERE conversation_id = ${conversationId}::uuid AND user_id = ${requesterId}::uuid
+    LIMIT 1
+  `;
+  if (participantCheck.length === 0) throw new Error("NOT_A_PARTICIPANT");
 
   // Enforce creator-only when we know who the creator is
   if (creator && creator !== requesterId) throw new Error("NOT_CREATOR");
@@ -483,4 +524,87 @@ export const addParticipantToConversation = async (conversationId, requesterId, 
   `;
 
   return { added: true, conversationId, userId: targetUserId };
+};
+
+// ─── Remove participant / leave group ────────────────────────────────────────
+
+/**
+ * Remove a participant from a group conversation.
+ *
+ * Rules:
+ *  - A user can always remove themselves (leave).
+ *  - Only the creator can remove someone else.
+ *  - The creator cannot be removed from their own group (they must delete it instead).
+ *  - Cannot remove from a DM.
+ */
+export const removeParticipantFromConversation = async (
+  conversationId,
+  requesterId,
+  targetUserId
+) => {
+  // 1. Verify conversation exists, is a group, get creator
+  let creator = null;
+  try {
+    const convRows = await sql`
+      SELECT id, type, created_by FROM conversations
+      WHERE id = ${conversationId}::uuid LIMIT 1
+    `;
+    if (convRows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
+    if (convRows[0].type !== "group") throw new Error("NOT_GROUP_CONVERSATION");
+    creator = convRows[0].created_by ?? null;
+  } catch (err) {
+    // Re-throw our own named errors — don't confuse them with pg column errors
+    if (err.message === "CONVERSATION_NOT_FOUND" || err.message === "NOT_GROUP_CONVERSATION") {
+      throw err;
+    }
+    // pg 42703 = column does not exist (created_by not migrated yet)
+    if (err.code === "42703" || err.message?.includes(`column "created_by" does not exist`)) {
+      const convRows = await sql`
+        SELECT id, type FROM conversations
+        WHERE id = ${conversationId}::uuid LIMIT 1
+      `;
+      if (convRows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
+      if (convRows[0].type !== "group") throw new Error("NOT_GROUP_CONVERSATION");
+      creator = null;
+    } else {
+      throw err;
+    }
+  }
+
+  const isSelf = requesterId === targetUserId;
+
+  // 2. Only creator can remove others; any participant can remove themselves.
+  // For legacy groups where created_by is NULL, fall back to allowing any
+  // participant to remove others (mirrors WhatsApp's "anyone can remove" for
+  // groups created before admin enforcement was added).
+  if (!isSelf && creator && creator !== requesterId) throw new Error("NOT_CREATOR");
+
+  // 3. Creator cannot remove themselves via this endpoint (prevents orphaned group)
+  if (isSelf && creator && creator === targetUserId) {
+    throw new Error("CREATOR_CANNOT_LEAVE");
+  }
+
+  // 4. Verify requester is a participant
+  const requesterCheck = await sql`
+    SELECT 1 FROM conversation_participants
+    WHERE conversation_id = ${conversationId}::uuid AND user_id = ${requesterId}::uuid
+    LIMIT 1
+  `;
+  if (requesterCheck.length === 0) throw new Error("NOT_A_PARTICIPANT");
+
+  // 5. Verify target is a participant
+  const targetCheck = await sql`
+    SELECT 1 FROM conversation_participants
+    WHERE conversation_id = ${conversationId}::uuid AND user_id = ${targetUserId}::uuid
+    LIMIT 1
+  `;
+  if (targetCheck.length === 0) throw new Error("TARGET_NOT_A_PARTICIPANT");
+
+  // 6. Remove
+  await sql`
+    DELETE FROM conversation_participants
+    WHERE conversation_id = ${conversationId}::uuid AND user_id = ${targetUserId}::uuid
+  `;
+
+  return { removed: true, conversationId, userId: targetUserId };
 };

@@ -11,7 +11,15 @@ import {
   getConversationDetails,
   updateConversation,
   createGroupConversation,
+  removeParticipant,
 } from "../controllers/chat.controller.js";
+import {
+  getInviteLink,
+  generateInviteLink,
+  revokeInviteLink,
+  previewLink,
+  joinViaLink,
+} from "../controllers/inviteLink.controller.js";
 
 const router = Router();
 
@@ -484,5 +492,61 @@ router.patch("/conversations/:conversationId/read", markRead);
  *         description: Server error
  */
 router.post("/conversations/:conversationId/participants", addParticipant);
+
+/**
+ * @swagger
+ * /api/v1/chat/conversations/{conversationId}/participants/{userId}:
+ *   delete:
+ *     summary: Remove a participant or leave a group
+ *     description: |
+ *       Two modes depending on `userId`:
+ *       - **Leave group** — set `userId` to your own ID. Any participant can do this.
+ *       - **Remove participant** — set `userId` to another member's ID. Creator only.
+ *       The creator cannot remove themselves (use leave with admin transfer instead).
+ *     tags: [Chat]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: conversationId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *         description: The user to remove (use your own ID to leave)
+ *     responses:
+ *       200:
+ *         description: "{ ok: true }"
+ *       400:
+ *         description: Not a group or creator trying to leave without transferring admin
+ *       403:
+ *         description: Not the creator (when removing someone else)
+ *       404:
+ *         description: Conversation or target user not found
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.delete("/conversations/:conversationId/participants/:userId", removeParticipant);
+
+// ─── Invite links ─────────────────────────────────────────────────────────────
+
+/** GET /conversations/:id/invite-link — get current active link */
+router.get("/conversations/:conversationId/invite-link", getInviteLink);
+
+/** POST /conversations/:id/invite-link — generate new link (creator only) */
+router.post("/conversations/:conversationId/invite-link", generateInviteLink);
+
+/** DELETE /conversations/:id/invite-link — revoke all active links (creator only) */
+router.delete("/conversations/:conversationId/invite-link", revokeInviteLink);
+
+/** GET /invite/:token — preview group info before joining */
+router.get("/invite/:token", previewLink);
+
+/** POST /invite/:token/join — join via invite link */
+router.post("/invite/:token/join", joinViaLink);
 
 export default router;

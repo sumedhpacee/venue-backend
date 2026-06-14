@@ -10,6 +10,7 @@ import {
   getConversationDetails as getConversationDetailsService,
   updateConversation as updateConversationService,
   createGroupConversation as createGroupConversationService,
+  removeParticipantFromConversation as removeParticipantService,
 } from "../services/chat.service.js";
 import { getIO } from "../config/socket.js";
 
@@ -205,5 +206,34 @@ export const createGroupConversation = async (req, res) => {
   } catch (err) {
     console.error("createGroupConversation error:", err);
     return res.status(500).json({ error: err.message || "Failed to create group" });
+  }
+};
+
+/**
+ * DELETE /conversations/:conversationId/participants/:userId
+ *
+ * Two modes:
+ *  - userId === caller  → leave group (any participant)
+ *  - userId !== caller  → remove participant (creator only)
+ */
+export const removeParticipant = async (req, res) => {
+  const { conversationId, userId: targetUserId } = req.params;
+
+  try {
+    await removeParticipantService(conversationId, req.userId, targetUserId);
+    return res.json({ ok: true });
+  } catch (err) {
+    const map = {
+      CONVERSATION_NOT_FOUND:   { status: 404, message: "Conversation not found" },
+      NOT_GROUP_CONVERSATION:   { status: 400, message: "Only group conversations support this" },
+      NOT_CREATOR:              { status: 403, message: "Only the group creator can remove others" },
+      CREATOR_CANNOT_LEAVE:     { status: 400, message: "Transfer admin before leaving" },
+      NOT_A_PARTICIPANT:        { status: 403, message: "You are not a participant" },
+      TARGET_NOT_A_PARTICIPANT: { status: 404, message: "User is not in this group" },
+    };
+    const mapped = map[err.message];
+    if (mapped) return res.status(mapped.status).json({ error: mapped.message });
+    console.error("removeParticipant error:", err);
+    return res.status(500).json({ error: "Failed to remove participant" });
   }
 };
