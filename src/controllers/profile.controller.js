@@ -1,5 +1,5 @@
 import { sql } from "../config/db.js";
-import { getFullProfile, updateProfileFields, updateProfilePhotoUrl } from "../services/profile.services.js";
+import { getFullProfile, updateProfileFields, getProfilePhotoUrl, updateProfilePhotoUrl, removeProfilePhotoUrl } from "../services/profile.services.js";
 import cloudinary from "../config/cloudinary.js";
 
 /**
@@ -157,6 +157,8 @@ export const uploadProfilePhoto = async (req, res) => {
   }
 
   try {
+    const existingUrl = await getProfilePhotoUrl(userId);
+
     const result = await new Promise((resolve, reject) => {
       const stream = cloudinary.uploader.upload_stream(
         { folder: "pacee/profile_photos", resource_type: "image" },
@@ -168,11 +170,37 @@ export const uploadProfilePhoto = async (req, res) => {
       stream.end(req.file.buffer);
     });
 
+    if (existingUrl) {
+      const match = existingUrl.match(/\/upload\/v\d+\/(.+)\.[^.]+$/);
+      if (match) await cloudinary.uploader.destroy(match[1]);
+    }
+
     const photoUrl = await updateProfilePhotoUrl(userId, result.secure_url);
     return res.json({ photoUrl });
   } catch (err) {
     console.error("Upload profile photo error:", err);
     return res.status(500).json({ error: err.message || "Failed to upload photo" });
+  }
+};
+
+export const deleteProfilePhoto = async (req, res) => {
+  const userId = req.userId;
+
+  try {
+    const oldPhotoUrl = await removeProfilePhotoUrl(userId);
+
+    if (oldPhotoUrl) {
+      // Extract public_id from Cloudinary URL: everything after /upload/v{version}/
+      const match = oldPhotoUrl.match(/\/upload\/v\d+\/(.+)\.[^.]+$/);
+      if (match) {
+        await cloudinary.uploader.destroy(match[1]);
+      }
+    }
+
+    return res.json({ message: "Profile photo removed" });
+  } catch (err) {
+    console.error("Delete profile photo error:", err);
+    return res.status(500).json({ error: err.message || "Failed to remove photo" });
   }
 };
 

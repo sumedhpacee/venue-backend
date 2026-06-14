@@ -9,6 +9,7 @@ import {
   updateLocation,
   updateBio,
   uploadProfilePhoto,
+  deleteProfilePhoto,
 } from "../controllers/profile.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 
@@ -271,5 +272,23 @@ router.post("/bio", requireAuth, updateBio);
  *         description: Server error
  */
 router.put("/photo", requireAuth, upload.single("photo"), uploadProfilePhoto);
+
+/**
+ * @swagger
+ * /api/v1/profile/photo:
+ *   delete:
+ *     summary: Remove the authenticated user's profile photo
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Photo removed
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.delete("/photo", requireAuth, deleteProfilePhoto);
 
 export default router;
