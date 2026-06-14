@@ -144,6 +144,13 @@ export const updateProfileFields = async (userId, fields) => {
   return getFullProfile(userId);
 };
 
+export const getProfilePhotoUrl = async (userId) => {
+  const rows = await sql`
+    SELECT photo_url FROM profiles WHERE user_id = ${userId}
+  `;
+  return rows[0]?.photo_url ?? null;
+};
+
 export const updateProfilePhotoUrl = async (userId, photoUrl) => {
   await sql`
     INSERT INTO profiles (user_id, photo_url)
@@ -154,4 +161,18 @@ export const updateProfilePhotoUrl = async (userId, photoUrl) => {
       updated_at = NOW()
   `;
   return photoUrl;
+};
+
+export const removeProfilePhotoUrl = async (userId) => {
+  const rows = await sql`
+    SELECT photo_url FROM profiles WHERE user_id = ${userId}
+  `;
+  const oldPhotoUrl = rows[0]?.photo_url ?? null;
+
+  await sql`
+    UPDATE profiles SET photo_url = NULL, updated_at = NOW()
+    WHERE user_id = ${userId}
+  `;
+
+  return oldPhotoUrl;
 };
