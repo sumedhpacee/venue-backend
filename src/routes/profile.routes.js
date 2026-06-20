@@ -1,4 +1,5 @@
 import express from "express";
+import multer from "multer";
 import {
   getMyProfile,
   updateMyProfile,
@@ -7,8 +8,20 @@ import {
   updateSkill,
   updateLocation,
   updateBio,
+  getProfileById,
+  uploadProfilePhoto,
+  deleteProfilePhoto,
 } from "../controllers/profile.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype.startsWith("image/")) cb(null, true);
+    else cb(new Error("Only image files are allowed."));
+  },
+});
 
 const router = express.Router();
 
@@ -47,10 +60,14 @@ router.get("/me", requireAuth, getMyProfile);
  *           schema:
  *             type: object
  *             properties:
- *               name:
+ *               firstName:
+ *                 type: string
+ *               lastName:
  *                 type: string
  *               age:
  *                 type: integer
+ *               gender:
+ *                 type: string
  *               city:
  *                 type: string
  *               bio:
@@ -61,8 +78,8 @@ router.get("/me", requireAuth, getMyProfile);
  *               sports:
  *                 type: array
  *                 items:
- *                   type: integer
- *                 description: Array of sport IDs
+ *                   type: string
+ *                 description: Array of sport names
  *     responses:
  *       200:
  *         description: Profile updated
@@ -77,7 +94,7 @@ router.put("/me", requireAuth, updateMyProfile);
  * @swagger
  * /api/v1/profile/basic:
  *   post:
- *     summary: Update basic info (name, age) during onboarding
+ *     summary: Update basic info (name, age, gender) during onboarding
  *     tags: [Profile]
  *     security:
  *       - bearerAuth: []
@@ -87,12 +104,16 @@ router.put("/me", requireAuth, updateMyProfile);
  *         application/json:
  *           schema:
  *             type: object
- *             required: [name, age]
+ *             required: [firstName, lastName, age, gender]
  *             properties:
- *               name:
+ *               firstName:
+ *                 type: string
+ *               lastName:
  *                 type: string
  *               age:
  *                 type: integer
+ *               gender:
+ *                 type: string
  *     responses:
  *       200:
  *         description: Basic info saved
@@ -124,8 +145,8 @@ router.post("/basic", requireAuth, updateBasicInfo);
  *               sports:
  *                 type: array
  *                 items:
- *                   type: integer
- *                 description: Array of sport IDs
+ *                   type: string
+ *                 description: Array of sport names (e.g. ["Football", "Tennis"])
  *     responses:
  *       200:
  *         description: Sports saved
@@ -228,5 +249,78 @@ router.post("/location", requireAuth, updateLocation);
  *         description: Server error
  */
 router.post("/bio", requireAuth, updateBio);
+
+/**
+ * @swagger
+ * /api/v1/profile/photo:
+ *   put:
+ *     summary: Upload or replace the authenticated user's profile photo
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [photo]
+ *             properties:
+ *               photo:
+ *                 type: string
+ *                 format: binary
+ *                 description: Image file (max 5 MB)
+ *     responses:
+ *       200:
+ *         description: Photo uploaded, returns the Cloudinary URL
+ *       400:
+ *         description: No file provided or invalid file type
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.put("/photo", requireAuth, upload.single("photo"), uploadProfilePhoto);
+
+/**
+ * @swagger
+ * /api/v1/profile/photo:
+ *   delete:
+ *     summary: Remove the authenticated user's profile photo
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Photo removed
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.delete("/photo", requireAuth, deleteProfilePhoto);
+
+/**
+ * @swagger
+ * /api/v1/profile/{userId}:
+ *   get:
+ *     summary: Get a public-safe profile for any user
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Public profile
+ *       404:
+ *         description: Profile not found
+ *       401:
+ *         description: Missing or invalid token
+ */
+router.get("/:userId", requireAuth, getProfileById);
 
 export default router;

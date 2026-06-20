@@ -51,6 +51,7 @@ const computeActions = (type, actionStatus) => {
 
   switch (type) {
     case "match_join_request":
+    case "connection_request":
       return [action("accept", "Accept", "positive"), action("decline", "Decline", "destructive")];
 
     case "match_request_accepted":
@@ -104,16 +105,21 @@ const computeIconType = (type) => {
  * screen values are route names the mobile app understands.
  * params are passed as query params / route params.
  */
-const computeTap = (type, referenceId) => {
+const computeTap = (type, referenceId, actorId) => {
   switch (type) {
     case "match_join_request":
-      // Takes the match creator to My Connections → My Matches tab (received requests)
-      return { screen: "my-connections", params: { tab: "my-matches", subTab: "received" } };
+      // Tapping a join-request opens the requester's public profile
+      return actorId ? { screen: "user-profile", params: { userId: actorId } } : null;
 
     case "match_request_accepted":
     case "match_request_rejected":
       // Takes the requester to My Connections → My Matches tab (sent requests)
       return { screen: "my-connections", params: { tab: "my-matches", subTab: "sent" } };
+
+    case "connection_accepted":
+    case "connection_request":
+      // "It's a match!" / new connection — tap opens the other player's profile.
+      return actorId ? { screen: "user-profile", params: { userId: actorId } } : null;
 
     case "match_cancelled":
     case "match_updated":
@@ -147,18 +153,8 @@ const computeTap = (type, referenceId) => {
  * @returns {object} Presentation-ready notification
  */
 export const presentNotification = (notification, actor = null) => {
-  const {
-    id,
-    type,
-    title,
-    message,
-    isRead,
-    actionStatus,
-    referenceId,
-    referenceType,
-    actorId,
-    createdAt,
-  } = notification;
+  const { id, type, title, message, isRead, actionStatus, referenceId, actorId, createdAt } =
+    notification;
 
   return {
     id,
@@ -173,7 +169,7 @@ export const presentNotification = (notification, actor = null) => {
     // Presentation computed fields
     iconType: computeIconType(type),
     actions: computeActions(type, actionStatus),
-    tap: computeTap(type, referenceId, referenceType),
+    tap: computeTap(type, referenceId, actorId),
 
     // Actor (who triggered the notification)
     actor: actor

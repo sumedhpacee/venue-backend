@@ -24,3 +24,17 @@ export const verifyFirebaseIdToken = async (idToken) => {
 
   return admin.auth().verifyIdToken(idToken);
 };
+
+/**
+ * Mint a Firebase custom token for a uid. The client exchanges it via
+ * signInWithCustomToken() to establish a session — used by the phone+password
+ * login flow so the backend can authenticate the user without the client ever
+ * learning the account's email (prevents email enumeration / PII leakage).
+ */
+export const createCustomToken = async (uid) => {
+  if (!admin.apps.length) {
+    throw new Error("Firebase Admin is not configured");
+  }
+
+  return admin.auth().createCustomToken(uid);
+};

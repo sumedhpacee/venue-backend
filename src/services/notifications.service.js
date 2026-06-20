@@ -141,6 +141,26 @@ export const updateActionStatus = async (notificationId, userId, status) => {
 };
 
 /**
+ * Set action_status on every notification that references a given entity
+ * (e.g. a connection_request id). Used when a request is resolved out-of-band
+ * (auto-accepted by a reciprocal swipe) so its Accept/Decline buttons disappear.
+ */
+export const updateActionStatusByReference = async (referenceId, status) => {
+  await sql`
+    UPDATE notifications SET action_status = ${status}
+    WHERE reference_id = ${referenceId}::uuid
+  `;
+};
+
+/**
+ * Delete every notification referencing a given entity. Used when a Super Like
+ * request is retracted via undo.
+ */
+export const deleteNotificationsByReference = async (referenceId) => {
+  await sql`DELETE FROM notifications WHERE reference_id = ${referenceId}::uuid`;
+};
+
+/**
  * Delete a notification.
  */
 export const deleteNotification = async (notificationId, userId) => {

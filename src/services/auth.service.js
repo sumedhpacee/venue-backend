@@ -12,16 +12,19 @@ export const upsertUser = async ({
   displayName,
   photoURL,
   provider = "email",
+  emailVerified = false,
 }) => {
   const result = await sql`
-    INSERT INTO users (firebase_uid, email, phone, display_name, photo_url, provider, updated_at)
-    VALUES (${firebaseUid}, ${email || null}, ${phone || null}, ${displayName || null}, ${photoURL || null}, ${provider}, NOW())
+    INSERT INTO users (firebase_uid, email, phone, display_name, photo_url, provider, email_verified, updated_at)
+    VALUES (${firebaseUid}, ${email || null}, ${phone || null}, ${displayName || null}, ${photoURL || null}, ${provider}, ${emailVerified}, NOW())
     ON CONFLICT (firebase_uid)
     DO UPDATE SET
       email = COALESCE(EXCLUDED.email, users.email),
       display_name = COALESCE(EXCLUDED.display_name, users.display_name),
       photo_url = COALESCE(EXCLUDED.photo_url, users.photo_url),
       provider = CASE WHEN users.provider = 'unknown' THEN EXCLUDED.provider ELSE users.provider END,
+      -- Verification is monotonic: once Firebase confirms an email, never flip it back.
+      email_verified = users.email_verified OR EXCLUDED.email_verified,
       updated_at = NOW()
     RETURNING *, (xmax = 0) AS is_new_user;
   `;
@@ -59,10 +62,14 @@ export const checkPhoneExists = async (phone, excludeFirebaseUid = null) => {
 
 /**
  * Update the user's phone number.
+ * Only ever called after a successful Firebase OTP verification, so the number
+ * is confirmed — mark phone_verified = true.
  */
 export const updateUserPhone = async (firebaseUid, phone) => {
   await sql`
-    UPDATE users SET phone = ${phone}, updated_at = NOW() WHERE firebase_uid = ${firebaseUid};
+    UPDATE users
+    SET phone = ${phone}, phone_verified = true, updated_at = NOW()
+    WHERE firebase_uid = ${firebaseUid};
   `;
 };
 

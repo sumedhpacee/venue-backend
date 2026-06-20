@@ -1,4 +1,5 @@
 import { sql } from "../config/db.js";
+import { toPublicProfile } from "../utils/profilePresenter.js";
 
 /**
  * Get full profile for a user by their users.id (UUID).
@@ -26,6 +27,7 @@ export const getFullProfile = async (userId) => {
       p.city,
       p.bio,
       p.skill_level,
+      p.photo_url AS profile_photo_url,
       p.latitude,
       p.longitude
     FROM users u
@@ -67,6 +69,7 @@ export const getFullProfile = async (userId) => {
     city: row.city || "",
     bio: row.bio || "",
     skillLevel: row.skill_level || "",
+    profilePhotoUrl: row.profile_photo_url || null,
     latitude: row.latitude ?? null,
     longitude: row.longitude ?? null,
     sports,
@@ -140,4 +143,75 @@ export const updateProfileFields = async (userId, fields) => {
 
   // Return updated full profile
   return getFullProfile(userId);
+};
+
+/**
+ * Get a public-safe profile for any user by their users.id (UUID).
+ * Returns only fields safe to show to other users. null if not found.
+ */
+export const getPublicProfile = async (userId) => {
+  const userRows = await sql`
+    SELECT
+      u.id AS user_id,
+      u.display_name,
+      u.photo_url,
+      p.first_name,
+      p.last_name,
+      p.age,
+      p.city,
+      p.bio,
+      p.skill_level,
+      p.reliability_score,
+      p.respect_score,
+      p.matches_played
+    FROM users u
+    LEFT JOIN profiles p ON p.user_id = u.id
+    WHERE u.id = ${userId}
+    LIMIT 1;
+  `;
+
+  if (userRows.length === 0) return null;
+
+  const sportsRows = await sql`
+    SELECT s.name
+    FROM user_sports us
+    JOIN sports s ON s.id = us.sport_id
+    WHERE us.user_id = ${userId}
+    ORDER BY s.name;
+  `;
+
+  return toPublicProfile(userRows[0], sportsRows);
+};
+
+export const getProfilePhotoUrl = async (userId) => {
+  const rows = await sql`
+    SELECT photo_url FROM profiles WHERE user_id = ${userId}
+  `;
+  return rows[0]?.photo_url ?? null;
+};
+
+export const updateProfilePhotoUrl = async (userId, photoUrl) => {
+  await sql`
+    INSERT INTO profiles (user_id, photo_url)
+    VALUES (${userId}, ${photoUrl})
+    ON CONFLICT (user_id)
+    DO UPDATE SET
+      photo_url  = ${photoUrl},
+      updated_at = NOW()
+  `;
+  return photoUrl;
+};
+
+export const removeProfilePhotoUrl = async (userId) => {
+  const rows = await sql`
+    SELECT photo_url FROM profiles WHERE user_id = ${userId}
+  `;
+  const oldPhotoUrl = rows[0]?.photo_url ?? null;
+
+  await sql`
+    UPDATE profiles SET photo_url = NULL, updated_at = NOW()
+    WHERE user_id = ${userId}
+  `;
+
+  return oldPhotoUrl;
 };
