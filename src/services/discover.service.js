@@ -5,7 +5,8 @@ import {
   deleteNotificationsByReference,
 } from "./notifications.service.js";
 
-// Create the connection row for a pair (idempotent). Returns the connection id.
+// Create the connection row for a pair (idempotent).
+// Returns { id, created } where `created` is true only if THIS call inserted it.
 const createConnection = async (aId, bId, initiatorId) => {
   const [u1, u2] = [aId, bId].sort();
   const [inserted] = await sql`
@@ -14,11 +15,11 @@ const createConnection = async (aId, bId, initiatorId) => {
     ON CONFLICT (user1_id, user2_id) DO NOTHING
     RETURNING id
   `;
-  if (inserted) return inserted.id;
+  if (inserted) return { id: inserted.id, created: true };
   const [existing] = await sql`
     SELECT id FROM player_connections WHERE user1_id = ${u1}::uuid AND user2_id = ${u2}::uuid
   `;
-  return existing?.id ?? null;
+  return { id: existing?.id ?? null, created: false };
 };
 
 const firstNameOf = async (userId) => {
@@ -118,24 +119,19 @@ export const recordSwipe = async (swiperId, swipeeId, direction) => {
     ON CONFLICT (swiper_id, swipee_id) DO UPDATE SET direction = ${direction}
   `;
 
-  // Gather relationship facts (actor = swiper, target = swipee).
+  // Gather relationship facts (actor = swiper, target = swipee). These four reads
+  // are independent, so run them in parallel to keep a swipe to one round-trip.
   const [u1, u2] = [swiperId, swipeeId].sort();
-  const [conn] = await sql`
-    SELECT id FROM player_connections WHERE user1_id = ${u1}::uuid AND user2_id = ${u2}::uuid
-  `;
-  const [incoming] = await sql`
-    SELECT id FROM connection_requests
-    WHERE requester_id = ${swipeeId}::uuid AND recipient_id = ${swiperId}::uuid AND status = 'pending'
-  `;
-  const [targetPositive] = await sql`
-    SELECT 1 FROM player_swipes
-    WHERE swiper_id = ${swipeeId}::uuid AND swipee_id = ${swiperId}::uuid
-      AND direction IN ('like', 'superlike')
-  `;
-  const [outgoing] = await sql`
-    SELECT status FROM connection_requests
-    WHERE requester_id = ${swiperId}::uuid AND recipient_id = ${swipeeId}::uuid
-  `;
+  const [[conn], [incoming], [targetPositive], [outgoing]] = await Promise.all([
+    sql`SELECT id FROM player_connections WHERE user1_id = ${u1}::uuid AND user2_id = ${u2}::uuid`,
+    sql`SELECT id FROM connection_requests
+        WHERE requester_id = ${swipeeId}::uuid AND recipient_id = ${swiperId}::uuid AND status = 'pending'`,
+    sql`SELECT 1 FROM player_swipes
+        WHERE swiper_id = ${swipeeId}::uuid AND swipee_id = ${swiperId}::uuid
+          AND direction IN ('like', 'superlike')`,
+    sql`SELECT status FROM connection_requests
+        WHERE requester_id = ${swiperId}::uuid AND recipient_id = ${swipeeId}::uuid`,
+  ]);
 
   const { outcome } = decideSwipeOutcome({
     direction,
@@ -146,24 +142,22 @@ export const recordSwipe = async (swiperId, swipeeId, direction) => {
   });
 
   if (outcome === "already_connected") {
-    return { status: "connected", matched: true, connectionId: conn.id, notify: null };
+    return { status: "connected", matched: true, connectionId: conn.id, notify: [] };
   }
 
   if (outcome === "recorded") {
-    return { status: "recorded", matched: false, connectionId: null, notify: null };
+    return { status: "recorded", matched: false, connectionId: null, notify: [] };
   }
 
   if (outcome === "accept_incoming") {
     // The target asked to connect; this positive swipe accepts it.
     await sql`UPDATE connection_requests SET status = 'accepted', updated_at = NOW() WHERE id = ${incoming.id}`;
     await updateActionStatusByReference(incoming.id, "accepted");
-    const connectionId = await createConnection(swiperId, swipeeId, swipeeId);
-    const actorName = await firstNameOf(swiperId);
-    return {
-      status: "connected",
-      matched: true,
-      connectionId,
-      notify: {
+    const { id: connectionId, created } = await createConnection(swiperId, swipeeId, swipeeId);
+    const notify = [];
+    if (created) {
+      const actorName = await firstNameOf(swiperId);
+      notify.push({
         userId: swipeeId, // the original requester
         type: "connection_accepted",
         title: `🎉 ${actorName} accepted your connection request!`,
@@ -171,27 +165,39 @@ export const recordSwipe = async (swiperId, swipeeId, direction) => {
         referenceId: connectionId,
         referenceType: "connection",
         actorId: swiperId,
-      },
-    };
+      });
+    }
+    return { status: "connected", matched: true, connectionId, notify };
   }
 
   if (outcome === "mutual_match") {
-    const connectionId = await createConnection(swiperId, swipeeId, swiperId);
-    const actorName = await firstNameOf(swiperId);
-    return {
-      status: "connected",
-      matched: true,
-      connectionId,
-      notify: {
+    const { id: connectionId, created } = await createConnection(swiperId, swipeeId, swiperId);
+    const notify = [];
+    if (created) {
+      const swiperName = await firstNameOf(swiperId);
+      const swipeeName = await firstNameOf(swipeeId);
+      // Notify BOTH players — only the call that actually inserted the connection
+      // reaches here, so there are no duplicate notifications on simultaneous likes.
+      notify.push({
         userId: swipeeId,
         type: "connection_accepted",
-        title: "It's a match! 🎉",
-        message: `You and ${actorName} both want to play. Say hi!`,
+        title: `🎉 You have a new connection with ${swiperName}!`,
+        message: "You both want to play. Say hi and set up a game!",
         referenceId: connectionId,
         referenceType: "connection",
         actorId: swiperId,
-      },
-    };
+      });
+      notify.push({
+        userId: swiperId,
+        type: "connection_accepted",
+        title: `🎉 You have a new connection with ${swipeeName}!`,
+        message: "You both want to play. Say hi and set up a game!",
+        referenceId: connectionId,
+        referenceType: "connection",
+        actorId: swipeeId,
+      });
+    }
+    return { status: "connected", matched: true, connectionId, notify };
   }
 
   // outcome === "new_request" — create (or keep) a pending request.
@@ -205,23 +211,25 @@ export const recordSwipe = async (swiperId, swipeeId, direction) => {
   `;
   if (!request) {
     // Already pending — don't send a duplicate notification.
-    return { status: "request_sent", matched: false, connectionId: null, notify: null };
+    return { status: "request_sent", matched: false, connectionId: null, notify: [] };
   }
   const actorName = await firstNameOf(swiperId);
   return {
     status: "request_sent",
     matched: false,
     connectionId: null,
-    notify: {
-      userId: swipeeId,
-      type: "connection_request",
-      title: `⭐ ${actorName} wants to connect with you!`,
-      message: "Accept to start playing together.",
-      actionStatus: "pending",
-      referenceId: request.id,
-      referenceType: "connection_request",
-      actorId: swiperId,
-    },
+    notify: [
+      {
+        userId: swipeeId,
+        type: "connection_request",
+        title: `⭐ ${actorName} wants to connect with you!`,
+        message: "Accept to start playing together.",
+        actionStatus: "pending",
+        referenceId: request.id,
+        referenceType: "connection_request",
+        actorId: swiperId,
+      },
+    ],
   };
 };
 
@@ -236,10 +244,16 @@ export const removeSwipe = async (swiperId, swipeeId) => {
     WHERE swiper_id = ${swiperId}::uuid AND swipee_id = ${swipeeId}::uuid
   `;
   const [u1, u2] = [swiperId, swipeeId].sort();
-  await sql`
+  const [removedConn] = await sql`
     DELETE FROM player_connections
     WHERE user1_id = ${u1}::uuid AND user2_id = ${u2}::uuid
+    RETURNING id
   `;
+  // If a connection existed, drop the "new connection" notifications it produced
+  // (both users) so undo doesn't leave a stale notification pointing at nothing.
+  if (removedConn) {
+    await deleteNotificationsByReference(removedConn.id);
+  }
   // Retract a still-pending Super Like request + its notification.
   const [pending] = await sql`
     DELETE FROM connection_requests

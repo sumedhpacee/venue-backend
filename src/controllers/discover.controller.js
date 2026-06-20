@@ -26,15 +26,17 @@ export const swipe = async (req, res) => {
   try {
     const result = await recordSwipe(req.userId, swipeeId, direction);
 
-    // recordSwipe decides who (if anyone) to notify in real time: the recipient
-    // of a new Super Like request, or the other party of an instant connection.
-    if (result.notify) {
-      notifyUser(result.notify.userId, result.notify).catch((err) =>
+    // recordSwipe returns a list of real-time notifications to emit (recipient of a
+    // new Super Like request, or both parties of a fresh connection). Only emitted
+    // when a connection was actually created, so no duplicates on race conditions.
+    for (const note of result.notify ?? []) {
+      notifyUser(note.userId, note).catch((err) =>
         console.error("swipe notify error:", err.message),
       );
     }
 
-    res.json(result);
+    const { notify: _notify, ...clientResult } = result;
+    res.json(clientResult);
   } catch (err) {
     console.error("swipe error:", err);
     res.status(500).json({ error: "Failed to record swipe" });
