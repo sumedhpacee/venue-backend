@@ -27,6 +27,7 @@ export const getFullProfile = async (userId) => {
       p.city,
       p.bio,
       p.skill_level,
+      p.photo_url AS profile_photo_url,
       p.latitude,
       p.longitude
     FROM users u
@@ -68,6 +69,7 @@ export const getFullProfile = async (userId) => {
     city: row.city || "",
     bio: row.bio || "",
     skillLevel: row.skill_level || "",
+    profilePhotoUrl: row.profile_photo_url || null,
     latitude: row.latitude ?? null,
     longitude: row.longitude ?? null,
     sports,
@@ -179,4 +181,37 @@ export const getPublicProfile = async (userId) => {
   `;
 
   return toPublicProfile(userRows[0], sportsRows);
+};
+
+export const getProfilePhotoUrl = async (userId) => {
+  const rows = await sql`
+    SELECT photo_url FROM profiles WHERE user_id = ${userId}
+  `;
+  return rows[0]?.photo_url ?? null;
+};
+
+export const updateProfilePhotoUrl = async (userId, photoUrl) => {
+  await sql`
+    INSERT INTO profiles (user_id, photo_url)
+    VALUES (${userId}, ${photoUrl})
+    ON CONFLICT (user_id)
+    DO UPDATE SET
+      photo_url  = ${photoUrl},
+      updated_at = NOW()
+  `;
+  return photoUrl;
+};
+
+export const removeProfilePhotoUrl = async (userId) => {
+  const rows = await sql`
+    SELECT photo_url FROM profiles WHERE user_id = ${userId}
+  `;
+  const oldPhotoUrl = rows[0]?.photo_url ?? null;
+
+  await sql`
+    UPDATE profiles SET photo_url = NULL, updated_at = NOW()
+    WHERE user_id = ${userId}
+  `;
+
+  return oldPhotoUrl;
 };

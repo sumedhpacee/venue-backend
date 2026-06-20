@@ -1,4 +1,5 @@
 import express from "express";
+import multer from "multer";
 import {
   getMyProfile,
   updateMyProfile,
@@ -8,8 +9,19 @@ import {
   updateLocation,
   updateBio,
   getProfileById,
+  uploadProfilePhoto,
+  deleteProfilePhoto,
 } from "../controllers/profile.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype.startsWith("image/")) cb(null, true);
+    else cb(new Error("Only image files are allowed."));
+  },
+});
 
 const router = express.Router();
 
@@ -229,6 +241,56 @@ router.post("/location", requireAuth, updateLocation);
  *         description: Server error
  */
 router.post("/bio", requireAuth, updateBio);
+
+/**
+ * @swagger
+ * /api/v1/profile/photo:
+ *   put:
+ *     summary: Upload or replace the authenticated user's profile photo
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [photo]
+ *             properties:
+ *               photo:
+ *                 type: string
+ *                 format: binary
+ *                 description: Image file (max 5 MB)
+ *     responses:
+ *       200:
+ *         description: Photo uploaded, returns the Cloudinary URL
+ *       400:
+ *         description: No file provided or invalid file type
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.put("/photo", requireAuth, upload.single("photo"), uploadProfilePhoto);
+
+/**
+ * @swagger
+ * /api/v1/profile/photo:
+ *   delete:
+ *     summary: Remove the authenticated user's profile photo
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Photo removed
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.delete("/photo", requireAuth, deleteProfilePhoto);
 
 /**
  * @swagger

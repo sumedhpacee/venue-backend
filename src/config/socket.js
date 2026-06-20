@@ -7,12 +7,7 @@ let io;
 export const initSocket = (httpServer) => {
   io = new Server(httpServer, {
     cors: {
-      origin: [
-        "http://localhost:3000",
-        "http://localhost:5000",
-        "https://pacee.in",
-        "https://www.pacee.in",
-      ],
+      origin: true,
       credentials: true,
     },
   });

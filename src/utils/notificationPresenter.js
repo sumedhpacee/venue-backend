@@ -147,17 +147,8 @@ const computeTap = (type, referenceId, actorId) => {
  * @returns {object} Presentation-ready notification
  */
 export const presentNotification = (notification, actor = null) => {
-  const {
-    id,
-    type,
-    title,
-    message,
-    isRead,
-    actionStatus,
-    referenceId,
-    actorId,
-    createdAt,
-  } = notification;
+  const { id, type, title, message, isRead, actionStatus, referenceId, actorId, createdAt } =
+    notification;
 
   return {
     id,
