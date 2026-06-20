@@ -51,6 +51,7 @@ const computeActions = (type, actionStatus) => {
 
   switch (type) {
     case "match_join_request":
+    case "connection_request":
       return [action("accept", "Accept", "positive"), action("decline", "Decline", "destructive")];
 
     case "match_request_accepted":

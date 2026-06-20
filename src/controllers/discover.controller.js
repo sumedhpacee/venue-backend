@@ -26,17 +26,12 @@ export const swipe = async (req, res) => {
   try {
     const result = await recordSwipe(req.userId, swipeeId, direction);
 
-    // On a mutual match, the *other* user (who liked earlier) gets no API
-    // response — notify them in real time so the match isn't silent for them.
-    if (result.matched) {
-      notifyUser(swipeeId, {
-        type: "connection_accepted",
-        title: "It's a match! 🎉",
-        message: "You both want to play. Say hi and set up a game!",
-        referenceId: result.connectionId,
-        referenceType: "connection",
-        actorId: req.userId,
-      }).catch((err) => console.error("match notify error:", err.message));
+    // recordSwipe decides who (if anyone) to notify in real time: the recipient
+    // of a new Super Like request, or the other party of an instant connection.
+    if (result.notify) {
+      notifyUser(result.notify.userId, result.notify).catch((err) =>
+        console.error("swipe notify error:", err.message),
+      );
     }
 
     res.json(result);

@@ -8,6 +8,10 @@ import {
   updateActionStatus,
 } from "../services/notifications.service.js";
 import { respondToJoinRequest as respondToJoinRequestService } from "../services/matches.service.js";
+import {
+  acceptConnectionRequest,
+  declineConnectionRequest,
+} from "../services/discover.service.js";
 import { notifyUser } from "../utils/notify.js";
 /**
  * GET /notifications
@@ -126,6 +130,9 @@ export const handleNotificationAction = async (req, res) => {
       case "match_join_request":
         return await _handleMatchJoinRequest(req, res, notification, actionKey);
 
+      case "connection_request":
+        return await _handleConnectionRequest(req, res, notification, actionKey);
+
       default: {
         // Generic: just record the action status
         const validKeys = ["accept", "decline"];
@@ -144,6 +151,44 @@ export const handleNotificationAction = async (req, res) => {
 };
 
 // ─── Private action handlers ──────────────────────────────────────────────────
+
+async function _handleConnectionRequest(req, res, notification, actionKey) {
+  const { id } = req.params;
+  if (!["accept", "decline"].includes(actionKey)) {
+    return res
+      .status(400)
+      .json({ error: `Unknown actionKey "${actionKey}" for this notification` });
+  }
+
+  try {
+    if (actionKey === "accept") {
+      const result = await acceptConnectionRequest(notification.referenceId, req.userId);
+      const updated = await updateActionStatus(id, req.userId, "accepted");
+      await notifyUser(result.requesterId, {
+        type: "connection_accepted",
+        title: `🎉 ${result.recipientName} accepted your connection request!`,
+        message: "You're connected — say hi and set up a game!",
+        referenceId: result.connectionId,
+        referenceType: "connection",
+        actorId: req.userId,
+      });
+      return res.json({ notification: updated });
+    }
+
+    await declineConnectionRequest(notification.referenceId, req.userId);
+    const updated = await updateActionStatus(id, req.userId, "declined");
+    return res.json({ notification: updated });
+  } catch (err) {
+    const errorMap = {
+      REQUEST_NOT_FOUND: { status: 404, message: "Connection request not found" },
+      NOT_RECIPIENT: { status: 403, message: "This request isn't addressed to you" },
+      ALREADY_HANDLED: { status: 400, message: "This request has already been handled" },
+    };
+    const mapped = errorMap[err.message];
+    if (mapped) return res.status(mapped.status).json({ error: mapped.message });
+    throw err;
+  }
+}
 
 async function _handleMatchJoinRequest(req, res, notification, actionKey) {
   const { id } = req.params;

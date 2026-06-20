@@ -1,4 +1,30 @@
 import { sql } from "../config/db.js";
+import { decideSwipeOutcome } from "./connectionRequest.logic.js";
+import {
+  updateActionStatusByReference,
+  deleteNotificationsByReference,
+} from "./notifications.service.js";
+
+// Create the connection row for a pair (idempotent). Returns the connection id.
+const createConnection = async (aId, bId, initiatorId) => {
+  const [u1, u2] = [aId, bId].sort();
+  const [inserted] = await sql`
+    INSERT INTO player_connections (user1_id, user2_id, initiator_id)
+    VALUES (${u1}::uuid, ${u2}::uuid, ${initiatorId}::uuid)
+    ON CONFLICT (user1_id, user2_id) DO NOTHING
+    RETURNING id
+  `;
+  if (inserted) return inserted.id;
+  const [existing] = await sql`
+    SELECT id FROM player_connections WHERE user1_id = ${u1}::uuid AND user2_id = ${u2}::uuid
+  `;
+  return existing?.id ?? null;
+};
+
+const firstNameOf = async (userId) => {
+  const [row] = await sql`SELECT first_name FROM profiles WHERE user_id = ${userId}::uuid`;
+  return row?.first_name || "Someone";
+};
 
 export const getDiscoverPlayers = async (userId, limit = 30) => {
   const [caller] = await sql`
@@ -92,37 +118,111 @@ export const recordSwipe = async (swiperId, swipeeId, direction) => {
     ON CONFLICT (swiper_id, swipee_id) DO UPDATE SET direction = ${direction}
   `;
 
-  if (direction === "pass") return { matched: false, connectionId: null };
-
-  const [reverse] = await sql`
-    SELECT 1 FROM player_swipes
-    WHERE swiper_id = ${swipeeId}::uuid
-      AND swipee_id = ${swiperId}::uuid
-      AND direction IN ('like', 'superlike')
-  `;
-
-  if (!reverse) return { matched: false, connectionId: null };
-
-  // Sort IDs to satisfy UNIQUE (user1_id, user2_id) constraint
+  // Gather relationship facts (actor = swiper, target = swipee).
   const [u1, u2] = [swiperId, swipeeId].sort();
-
-  // INSERT ... ON CONFLICT DO NOTHING avoids a UNIQUE violation when two mutual
-  // likes land simultaneously. If the row already exists, RETURNING yields nothing
-  // and we fall through to the SELECT to retrieve the existing id.
-  const [inserted] = await sql`
-    INSERT INTO player_connections (user1_id, user2_id, initiator_id)
-    VALUES (${u1}::uuid, ${u2}::uuid, ${swiperId}::uuid)
-    ON CONFLICT (user1_id, user2_id) DO NOTHING
-    RETURNING id
-  `;
-  if (inserted) return { matched: true, connectionId: inserted.id };
-
-  const [existing] = await sql`
+  const [conn] = await sql`
     SELECT id FROM player_connections WHERE user1_id = ${u1}::uuid AND user2_id = ${u2}::uuid
   `;
-  // `existing` is essentially always present here (we just saw the conflict), but
-  // guard against a concurrent delete so we never throw on `.id`.
-  return { matched: true, connectionId: existing?.id ?? null };
+  const [incoming] = await sql`
+    SELECT id FROM connection_requests
+    WHERE requester_id = ${swipeeId}::uuid AND recipient_id = ${swiperId}::uuid AND status = 'pending'
+  `;
+  const [targetPositive] = await sql`
+    SELECT 1 FROM player_swipes
+    WHERE swiper_id = ${swipeeId}::uuid AND swipee_id = ${swiperId}::uuid
+      AND direction IN ('like', 'superlike')
+  `;
+  const [outgoing] = await sql`
+    SELECT status FROM connection_requests
+    WHERE requester_id = ${swiperId}::uuid AND recipient_id = ${swipeeId}::uuid
+  `;
+
+  const { outcome } = decideSwipeOutcome({
+    direction,
+    alreadyConnected: !!conn,
+    targetRequestedMe: !!incoming,
+    targetLikesMe: !!targetPositive,
+    myExistingRequestStatus: outgoing?.status ?? null,
+  });
+
+  if (outcome === "already_connected") {
+    return { status: "connected", matched: true, connectionId: conn.id, notify: null };
+  }
+
+  if (outcome === "recorded") {
+    return { status: "recorded", matched: false, connectionId: null, notify: null };
+  }
+
+  if (outcome === "accept_incoming") {
+    // The target asked to connect; this positive swipe accepts it.
+    await sql`UPDATE connection_requests SET status = 'accepted', updated_at = NOW() WHERE id = ${incoming.id}`;
+    await updateActionStatusByReference(incoming.id, "accepted");
+    const connectionId = await createConnection(swiperId, swipeeId, swipeeId);
+    const actorName = await firstNameOf(swiperId);
+    return {
+      status: "connected",
+      matched: true,
+      connectionId,
+      notify: {
+        userId: swipeeId, // the original requester
+        type: "connection_accepted",
+        title: `🎉 ${actorName} accepted your connection request!`,
+        message: "You're connected — say hi and set up a game!",
+        referenceId: connectionId,
+        referenceType: "connection",
+        actorId: swiperId,
+      },
+    };
+  }
+
+  if (outcome === "mutual_match") {
+    const connectionId = await createConnection(swiperId, swipeeId, swiperId);
+    const actorName = await firstNameOf(swiperId);
+    return {
+      status: "connected",
+      matched: true,
+      connectionId,
+      notify: {
+        userId: swipeeId,
+        type: "connection_accepted",
+        title: "It's a match! 🎉",
+        message: `You and ${actorName} both want to play. Say hi!`,
+        referenceId: connectionId,
+        referenceType: "connection",
+        actorId: swiperId,
+      },
+    };
+  }
+
+  // outcome === "new_request" — create (or keep) a pending request.
+  const [request] = await sql`
+    INSERT INTO connection_requests (requester_id, recipient_id, status)
+    VALUES (${swiperId}::uuid, ${swipeeId}::uuid, 'pending')
+    ON CONFLICT (requester_id, recipient_id)
+    DO UPDATE SET status = 'pending', updated_at = NOW()
+    WHERE connection_requests.status <> 'pending'
+    RETURNING id
+  `;
+  if (!request) {
+    // Already pending — don't send a duplicate notification.
+    return { status: "request_sent", matched: false, connectionId: null, notify: null };
+  }
+  const actorName = await firstNameOf(swiperId);
+  return {
+    status: "request_sent",
+    matched: false,
+    connectionId: null,
+    notify: {
+      userId: swipeeId,
+      type: "connection_request",
+      title: `⭐ ${actorName} wants to connect with you!`,
+      message: "Accept to start playing together.",
+      actionStatus: "pending",
+      referenceId: request.id,
+      referenceType: "connection_request",
+      actorId: swiperId,
+    },
+  };
 };
 
 /**
@@ -140,7 +240,65 @@ export const removeSwipe = async (swiperId, swipeeId) => {
     DELETE FROM player_connections
     WHERE user1_id = ${u1}::uuid AND user2_id = ${u2}::uuid
   `;
+  // Retract a still-pending Super Like request + its notification.
+  const [pending] = await sql`
+    DELETE FROM connection_requests
+    WHERE requester_id = ${swiperId}::uuid AND recipient_id = ${swipeeId}::uuid AND status = 'pending'
+    RETURNING id
+  `;
+  if (pending) {
+    await deleteNotificationsByReference(pending.id);
+  }
   return { removed: true };
+};
+
+/**
+ * Recipient accepts a pending connection request → create the connection and a
+ * reciprocal like swipe (keeps decks consistent). Throws domain errors the
+ * controller maps to HTTP codes.
+ */
+export const acceptConnectionRequest = async (requestId, recipientId) => {
+  const [reqRow] = await sql`
+    SELECT id, requester_id, recipient_id, status FROM connection_requests WHERE id = ${requestId}::uuid
+  `;
+  if (!reqRow) throw new Error("REQUEST_NOT_FOUND");
+  if (reqRow.recipient_id !== recipientId) throw new Error("NOT_RECIPIENT");
+  if (reqRow.status !== "pending") throw new Error("ALREADY_HANDLED");
+
+  await sql`UPDATE connection_requests SET status = 'accepted', updated_at = NOW() WHERE id = ${requestId}::uuid`;
+  const connectionId = await createConnection(
+    reqRow.requester_id,
+    reqRow.recipient_id,
+    reqRow.requester_id,
+  );
+  await sql`
+    INSERT INTO player_swipes (swiper_id, swipee_id, direction)
+    VALUES (${recipientId}::uuid, ${reqRow.requester_id}::uuid, 'like')
+    ON CONFLICT (swiper_id, swipee_id) DO UPDATE SET direction = 'like'
+  `;
+  const recipientName = await firstNameOf(recipientId);
+  return { requesterId: reqRow.requester_id, recipientName, connectionId };
+};
+
+/**
+ * Recipient declines a pending request → no connection; record a reciprocal pass
+ * so the requester also leaves the recipient's deck. No notification to requester.
+ */
+export const declineConnectionRequest = async (requestId, recipientId) => {
+  const [reqRow] = await sql`
+    SELECT id, requester_id, recipient_id, status FROM connection_requests WHERE id = ${requestId}::uuid
+  `;
+  if (!reqRow) throw new Error("REQUEST_NOT_FOUND");
+  if (reqRow.recipient_id !== recipientId) throw new Error("NOT_RECIPIENT");
+  if (reqRow.status !== "pending") throw new Error("ALREADY_HANDLED");
+
+  await sql`UPDATE connection_requests SET status = 'declined', updated_at = NOW() WHERE id = ${requestId}::uuid`;
+  await sql`
+    INSERT INTO player_swipes (swiper_id, swipee_id, direction)
+    VALUES (${recipientId}::uuid, ${reqRow.requester_id}::uuid, 'pass')
+    ON CONFLICT (swiper_id, swipee_id) DO UPDATE SET direction = 'pass'
+  `;
+  return { requesterId: reqRow.requester_id };
 };
 
 export const getUserConnections = async (userId) => {
