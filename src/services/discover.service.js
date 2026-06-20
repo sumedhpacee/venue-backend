@@ -1,34 +1,53 @@
 import { sql } from "../config/db.js";
 
-function haversineKm(lat1, lon1, lat2, lon2) {
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-export const getDiscoverPlayers = async (userId, limit = 10) => {
+export const getDiscoverPlayers = async (userId, limit = 30) => {
   const [caller] = await sql`
     SELECT latitude, longitude FROM profiles WHERE user_id = ${userId}::uuid
   `;
+  // Pass through as nullable floats so the SQL distance is computed only when
+  // BOTH the caller and the candidate have coordinates.
+  const callerLat = caller?.latitude ?? null;
+  const callerLon = caller?.longitude ?? null;
 
+  // Discover is ranked by the two signals that matter for finding someone to play
+  // with: LOCATION and SPORTS.
+  //   1. distance_km (haversine, computed in SQL) — nearest first; coordinate-less
+  //      users sink to the bottom (NULLS LAST) instead of being randomly mixed in.
+  //   2. shared_sports — among players at a similar/unknown distance, those who play
+  //      the same sports as the caller rank higher.
+  //   3. recency — fresh signups rank above stale seed rows on a full tie.
+  // Without an ORDER BY, a small LIMIT against a large user table almost never
+  // returns the people actually near you, so the feed felt broken.
   const rows = await sql`
+    WITH caller_sports AS (
+      SELECT sport_id FROM user_sports WHERE user_id = ${userId}::uuid
+    )
     SELECT
       u.id,
       p.first_name,
       p.last_name,
       p.age,
       p.city,
-      p.latitude,
-      p.longitude,
       p.bio,
       p.skill_level,
       p.reliability_score,
       p.respect_score,
       p.matches_played,
+      CASE
+        WHEN ${callerLat}::float8 IS NOT NULL
+         AND ${callerLon}::float8 IS NOT NULL
+         AND p.latitude IS NOT NULL
+         AND p.longitude IS NOT NULL
+        THEN 6371 * 2 * asin(sqrt(
+          power(sin(radians(p.latitude - ${callerLat}::float8) / 2), 2) +
+          cos(radians(${callerLat}::float8)) * cos(radians(p.latitude)) *
+          power(sin(radians(p.longitude - ${callerLon}::float8) / 2), 2)
+        ))
+        ELSE NULL
+      END AS distance_km,
+      COUNT(DISTINCT us.sport_id) FILTER (
+        WHERE us.sport_id IN (SELECT sport_id FROM caller_sports)
+      ) AS shared_sports,
       COALESCE(
         json_agg(s.name ORDER BY s.name) FILTER (WHERE s.name IS NOT NULL),
         '[]'
@@ -45,11 +64,9 @@ export const getDiscoverPlayers = async (userId, limit = 10) => {
     GROUP BY u.id, p.first_name, p.last_name, p.age, p.city, p.latitude, p.longitude,
              p.bio, p.skill_level, p.reliability_score, p.respect_score, p.matches_played
     HAVING COUNT(s.id) > 0
+    ORDER BY distance_km ASC NULLS LAST, shared_sports DESC, u.created_at DESC
     LIMIT ${limit}
   `;
-
-  const callerLat = caller?.latitude;
-  const callerLon = caller?.longitude;
 
   return rows.map((r) => ({
     id: r.id,
@@ -57,10 +74,8 @@ export const getDiscoverPlayers = async (userId, limit = 10) => {
     firstName: r.first_name,
     age: r.age,
     city: r.city,
-    distance:
-      callerLat && callerLon && r.latitude && r.longitude
-        ? Math.round(haversineKm(callerLat, callerLon, r.latitude, r.longitude) * 10) / 10
-        : null,
+    distance: r.distance_km != null ? Math.round(r.distance_km * 10) / 10 : null,
+    sharedSports: Number(r.shared_sports) || 0,
     sports: r.sports,
     bio: r.bio || "",
     reliabilityScore: r.reliability_score ?? 0,
@@ -105,7 +120,27 @@ export const recordSwipe = async (swiperId, swipeeId, direction) => {
   const [existing] = await sql`
     SELECT id FROM player_connections WHERE user1_id = ${u1}::uuid AND user2_id = ${u2}::uuid
   `;
-  return { matched: true, connectionId: existing.id };
+  // `existing` is essentially always present here (we just saw the conflict), but
+  // guard against a concurrent delete so we never throw on `.id`.
+  return { matched: true, connectionId: existing?.id ?? null };
+};
+
+/**
+ * Undo a swipe: remove the swipe row so the player returns to the caller's feed,
+ * and drop any connection that swipe had formed (the match is no longer mutual).
+ * Idempotent — deleting a non-existent swipe/connection is a no-op.
+ */
+export const removeSwipe = async (swiperId, swipeeId) => {
+  await sql`
+    DELETE FROM player_swipes
+    WHERE swiper_id = ${swiperId}::uuid AND swipee_id = ${swipeeId}::uuid
+  `;
+  const [u1, u2] = [swiperId, swipeeId].sort();
+  await sql`
+    DELETE FROM player_connections
+    WHERE user1_id = ${u1}::uuid AND user2_id = ${u2}::uuid
+  `;
+  return { removed: true };
 };
 
 export const getUserConnections = async (userId) => {

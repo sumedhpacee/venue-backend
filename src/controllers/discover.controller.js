@@ -1,9 +1,11 @@
 import {
   getDiscoverPlayers,
   recordSwipe,
+  removeSwipe,
   getUserConnections,
 } from "../services/discover.service.js";
 import { notifyUser } from "../utils/notify.js";
+import { validateSwipeInput, validateSwipeTarget } from "../utils/discoverValidation.js";
 
 export const listPlayers = async (req, res) => {
   try {
@@ -17,8 +19,9 @@ export const listPlayers = async (req, res) => {
 
 export const swipe = async (req, res) => {
   const { swipeeId, direction } = req.body;
-  if (!swipeeId || !["like", "pass", "superlike"].includes(direction)) {
-    return res.status(400).json({ error: "swipeeId and direction (like/pass/superlike) required" });
+  const inputError = validateSwipeInput(req.userId, swipeeId, direction);
+  if (inputError) {
+    return res.status(400).json({ error: inputError });
   }
   try {
     const result = await recordSwipe(req.userId, swipeeId, direction);
@@ -40,6 +43,21 @@ export const swipe = async (req, res) => {
   } catch (err) {
     console.error("swipe error:", err);
     res.status(500).json({ error: "Failed to record swipe" });
+  }
+};
+
+export const unswipe = async (req, res) => {
+  const { swipeeId } = req.params;
+  const targetError = validateSwipeTarget(req.userId, swipeeId);
+  if (targetError) {
+    return res.status(400).json({ error: targetError });
+  }
+  try {
+    const result = await removeSwipe(req.userId, swipeeId);
+    res.json(result);
+  } catch (err) {
+    console.error("unswipe error:", err);
+    res.status(500).json({ error: "Failed to undo swipe" });
   }
 };
 
