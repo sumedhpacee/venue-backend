@@ -135,7 +135,7 @@ export const getMatchById = async (matchId) => {
  */
 export const getMatchesFeed = async (
   userId,
-  { sport, skillLevel, matchType, limit = 10, page = 1 },
+  { sport, skillLevel, matchType, visibility, limit = 10, page = 1 },
 ) => {
   const offset = (page - 1) * limit;
 
@@ -172,17 +172,25 @@ export const getMatchesFeed = async (
     conditions = sql`${conditions} AND m.match_type = ${matchType}`;
   }
 
+  // Optional visibility filter (public / group_only)
+  if (visibility) {
+    conditions = sql`${conditions} AND m.visibility = ${visibility}`;
+  }
+
   const rows = await sql`
     SELECT
       m.*,
       s.name AS sport_name,
       COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS creator_display_name,
       u.photo_url AS creator_photo_url,
-      p.skill_level AS creator_skill_level
+      p.skill_level AS creator_skill_level,
+      g.name  AS group_name,
+      (SELECT COUNT(*)::int FROM group_members gm WHERE gm.group_id = m.group_id) AS group_member_count
     FROM matches m
     JOIN sports s ON s.id = m.sport_id
     JOIN users u ON u.id = m.creator_id
     LEFT JOIN profiles p ON p.user_id = m.creator_id
+    LEFT JOIN groups g ON g.id = m.group_id
     WHERE ${conditions}
     ORDER BY m.match_date ASC, m.start_time ASC
     LIMIT ${limit} OFFSET ${offset}
@@ -200,6 +208,8 @@ export const getMatchesFeed = async (
   const matches = rows.map((row) => ({
     ...formatMatch(row),
     sport: row.sport_name,
+    groupName: row.group_name ?? null,
+    groupMemberCount: row.group_member_count ?? null,
     creator: {
       id: row.creator_id,
       displayName: row.creator_display_name,
@@ -226,10 +236,13 @@ export const getMatchesFeed = async (
 export const getMyCreatedMatches = async (userId) => {
   const rows = await sql`
     SELECT m.*, s.name AS sport_name,
-           c.id AS chat_conversation_id
+           c.id AS chat_conversation_id,
+           g.name AS group_name,
+           (SELECT COUNT(*)::int FROM group_members gm WHERE gm.group_id = m.group_id) AS group_member_count
     FROM matches m
     JOIN sports s ON s.id = m.sport_id
     LEFT JOIN conversations c ON c.match_id = m.id
+    LEFT JOIN groups g ON g.id = m.group_id
     WHERE m.creator_id = ${userId}
     ORDER BY m.created_at DESC
   `;
@@ -237,6 +250,8 @@ export const getMyCreatedMatches = async (userId) => {
     ...formatMatch(r),
     sport: r.sport_name,
     chatConversationId: r.chat_conversation_id ?? null,
+    groupName: r.group_name ?? null,
+    groupMemberCount: r.group_member_count ?? null,
   }));
 };
 
@@ -252,18 +267,19 @@ export const getMyJoinedMatches = async (userId) => {
       m.*, s.name AS sport_name,
       COALESCE(NULLIF(TRIM(COALESCE(creator_p.first_name, '') || ' ' || COALESCE(creator_p.last_name, '')), ''), u.display_name) AS creator_display_name,
       u.photo_url AS creator_photo_url,
-      c.id AS chat_conversation_id
+      c.id AS chat_conversation_id,
+      g.name AS group_name,
+      (SELECT COUNT(*)::int FROM group_members gm WHERE gm.group_id = m.group_id) AS group_member_count
     FROM matches m
     JOIN sports s ON s.id = m.sport_id
     JOIN users u ON u.id = m.creator_id
     LEFT JOIN profiles creator_p ON creator_p.user_id = m.creator_id
     JOIN match_join_requests jr ON jr.match_id = m.id
-    -- Only include conversation if this user is actually a participant
     LEFT JOIN conversations c ON c.match_id = m.id
     LEFT JOIN conversation_participants cp
       ON cp.conversation_id = c.id AND cp.user_id = ${userId}::uuid
+    LEFT JOIN groups g ON g.id = m.group_id
     WHERE jr.requester_id = ${userId} AND jr.status = 'accepted'
-    -- Exclude rows where the conversation exists but the user isn't in it yet
     AND (c.id IS NULL OR cp.user_id IS NOT NULL)
     ORDER BY m.match_date ASC, m.start_time ASC
   `;
@@ -276,6 +292,8 @@ export const getMyJoinedMatches = async (userId) => {
       photoUrl: r.creator_photo_url,
     },
     chatConversationId: r.chat_conversation_id ?? null,
+    groupName: r.group_name ?? null,
+    groupMemberCount: r.group_member_count ?? null,
   }));
 };
 
