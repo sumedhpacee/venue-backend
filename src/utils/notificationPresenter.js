@@ -115,6 +115,11 @@ const computeTap = (type, referenceId, actorId) => {
       // Takes the requester to My Connections → My Matches tab (sent requests)
       return { screen: "my-connections", params: { tab: "my-matches", subTab: "sent" } };
 
+    case "connection_accepted":
+    case "connection_request":
+      // "It's a match!" / new connection — tap opens the other player's profile.
+      return actorId ? { screen: "user-profile", params: { userId: actorId } } : null;
+
     case "match_cancelled":
     case "match_updated":
     case "match_full":

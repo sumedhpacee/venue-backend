@@ -1,4 +1,5 @@
-import { verifyFirebaseIdToken } from "../config/firebase-admin.js";
+import { verifyFirebaseIdToken, createCustomToken } from "../config/firebase-admin.js";
+import { verifyEmailPassword } from "../utils/firebaseAuthRest.js";
 import {
   upsertUser,
   lookupEmailByPhone,
@@ -34,6 +35,7 @@ export const syncUser = async (req, res) => {
       photoURL: photoURL || decoded.picture || null,
       provider:
         provider || (decoded.firebase?.sign_in_provider === "google.com" ? "google" : "email"),
+      emailVerified: decoded.email_verified ?? false,
     });
 
     return res.json({
@@ -57,34 +59,42 @@ export const syncUser = async (req, res) => {
 };
 
 /**
- * POST /auth/lookup-email
- * Returns the email associated with a phone number.
- * Used for phone+password login: frontend looks up email, then signs in via Firebase.
+ * POST /auth/login-phone
+ * Phone + password login. Resolves the phone to an account internally, verifies
+ * the password against Firebase, and returns a custom token the client exchanges
+ * via signInWithCustomToken().
+ *
+ * Security: the email is never returned, and "no such account" and "wrong
+ * password" return the SAME generic 401 — so this endpoint cannot be used to
+ * enumerate which phone numbers / emails are registered.
  */
-export const lookupEmail = async (req, res) => {
-  const { phone } = req.body;
+export const loginPhone = async (req, res) => {
+  const { phone, password } = req.body;
 
-  if (!phone) {
-    return res.status(400).json({ error: "Phone number is required" });
+  if (!phone || !password) {
+    return res.status(400).json({ error: "Phone number and password are required" });
   }
+
+  // Single generic failure response — do not reveal which factor was wrong.
+  const invalidCredentials = () =>
+    res.status(401).json({ error: "Invalid phone number or password" });
 
   try {
     const user = await lookupEmailByPhone(phone);
-
-    if (!user) {
-      return res
-        .status(404)
-        .json({ error: "No account found with this phone number. Please register first." });
+    if (!user || !user.email) {
+      return invalidCredentials();
     }
 
-    if (!user.email) {
-      return res.status(400).json({ error: "No email linked to this phone number." });
+    const uid = await verifyEmailPassword(user.email, password);
+    if (!uid) {
+      return invalidCredentials();
     }
 
-    return res.json({ email: user.email });
+    const customToken = await createCustomToken(user.firebase_uid || uid);
+    return res.json({ customToken });
   } catch (err) {
-    console.error("Lookup email error:", err);
-    return res.status(500).json({ error: "Failed to look up email" });
+    console.error("Phone login error:", err);
+    return res.status(500).json({ error: "Login failed. Please try again." });
   }
 };
 

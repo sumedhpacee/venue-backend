@@ -60,10 +60,14 @@ router.get("/me", requireAuth, getMyProfile);
  *           schema:
  *             type: object
  *             properties:
- *               name:
+ *               firstName:
+ *                 type: string
+ *               lastName:
  *                 type: string
  *               age:
  *                 type: integer
+ *               gender:
+ *                 type: string
  *               city:
  *                 type: string
  *               bio:
@@ -74,8 +78,8 @@ router.get("/me", requireAuth, getMyProfile);
  *               sports:
  *                 type: array
  *                 items:
- *                   type: integer
- *                 description: Array of sport IDs
+ *                   type: string
+ *                 description: Array of sport names
  *     responses:
  *       200:
  *         description: Profile updated
@@ -90,7 +94,7 @@ router.put("/me", requireAuth, updateMyProfile);
  * @swagger
  * /api/v1/profile/basic:
  *   post:
- *     summary: Update basic info (name, age) during onboarding
+ *     summary: Update basic info (name, age, gender) during onboarding
  *     tags: [Profile]
  *     security:
  *       - bearerAuth: []
@@ -100,12 +104,16 @@ router.put("/me", requireAuth, updateMyProfile);
  *         application/json:
  *           schema:
  *             type: object
- *             required: [name, age]
+ *             required: [firstName, lastName, age, gender]
  *             properties:
- *               name:
+ *               firstName:
+ *                 type: string
+ *               lastName:
  *                 type: string
  *               age:
  *                 type: integer
+ *               gender:
+ *                 type: string
  *     responses:
  *       200:
  *         description: Basic info saved
@@ -137,8 +145,8 @@ router.post("/basic", requireAuth, updateBasicInfo);
  *               sports:
  *                 type: array
  *                 items:
- *                   type: integer
- *                 description: Array of sport IDs
+ *                   type: string
+ *                 description: Array of sport names (e.g. ["Football", "Tennis"])
  *     responses:
  *       200:
  *         description: Sports saved
