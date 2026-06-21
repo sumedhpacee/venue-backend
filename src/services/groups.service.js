@@ -57,10 +57,15 @@ export const createGroup = async ({ creatorId, name, sportName, description, ava
 };
 
 /**
- * List squads the user belongs to, with member count, role, color, and linked chat.
+ * List all groups the user belongs to or admins:
+ *  1. Squad groups — via group_members table (groups.mine)
+ *  2. Standalone chat groups — conversations of type 'group' with no match_id
+ *     where the user is the creator (created_by) — these are groups created from
+ *     the chat/new.jsx flow that don't have a corresponding row in the groups table
  */
 export const getMyGroups = async (userId) => {
-  const rows = await sql`
+  // ── 1. Squad groups (groups table) ─────────────────────────────────────────
+  const squadRows = await sql`
     SELECT
       g.id,
       g.name,
@@ -69,7 +74,8 @@ export const getMyGroups = async (userId) => {
       gm.role AS my_role,
       (SELECT COUNT(*)::int FROM group_members WHERE group_id = g.id) AS member_count,
       conv.id AS conversation_id,
-      conv.avatar_color
+      conv.avatar_color,
+      'squad' AS source
     FROM groups g
     JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ${userId}::uuid
     LEFT JOIN sports s ON s.id = g.sport_id
@@ -80,15 +86,52 @@ export const getMyGroups = async (userId) => {
     ORDER BY g.created_at DESC
   `;
 
-  return rows.map((r) => ({
+  // ── 2. Standalone chat groups (conversations table) ─────────────────────────
+  // These are groups created via POST /chat/conversations/group where created_by = userId
+  // and they have no linked groups.id row. Fall back to checking created_by column.
+  let chatGroupRows = [];
+  try {
+    chatGroupRows = await sql`
+      SELECT
+        c.id             AS id,
+        c.name           AS name,
+        NULL             AS description,
+        NULL             AS sport_name,
+        'admin'          AS my_role,
+        (SELECT COUNT(*)::int FROM conversation_participants WHERE conversation_id = c.id) AS member_count,
+        c.id             AS conversation_id,
+        c.avatar_color,
+        'chat'           AS source
+      FROM conversations c
+      WHERE c.type = 'group'
+        AND c.match_id IS NULL
+        AND c.group_id IS NULL
+        AND c.created_by = ${userId}::uuid
+      ORDER BY c.created_at DESC
+    `;
+  } catch {
+    // created_by column may not exist yet (pre-migration) — skip chat groups gracefully
+    chatGroupRows = [];
+  }
+
+  const squadIds = new Set(squadRows.map((r) => r.id));
+
+  const allRows = [
+    ...squadRows,
+    // Only include chat groups that aren't already represented as squad groups
+    ...chatGroupRows.filter((r) => !squadIds.has(r.id)),
+  ];
+
+  return allRows.map((r) => ({
     id: r.id,
-    name: r.name,
+    name: r.name || "Unnamed Group",
     description: r.description || null,
     sportName: r.sport_name || null,
     memberCount: r.member_count,
     role: r.my_role,
     avatarColor: r.avatar_color || DEFAULT_AVATAR_COLOR,
     conversationId: r.conversation_id || null,
+    source: r.source, // 'squad' | 'chat' — used by merge to know which group type
   }));
 };
 

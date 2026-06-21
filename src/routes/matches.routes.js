@@ -442,4 +442,94 @@ router.get("/:matchId/join-requests", requireAuth, getJoinRequestsForMatch);
  */
 router.post("/:matchId/dismiss", requireAuth, dismissMatch);
 
+// ─── Group merge requests ──────────────────────────────────────────────────────
+import {
+  requestMerge,
+  listMergeRequests,
+  respondMerge,
+} from "../controllers/matchMerge.controller.js";
+
+/**
+ * @swagger
+ * /api/v1/matches/{matchId}/merge-requests:
+ *   post:
+ *     summary: Request to merge a group into a match
+ *     description: A group admin asks the match creator to allow their group members to find and join the match. Members still need to swipe and be approved individually.
+ *     tags: [Matches]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: matchId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [groupId]
+ *             properties:
+ *               groupId: { type: string, format: uuid }
+ *               message: { type: string, description: Optional message to the creator }
+ *     responses:
+ *       201: { description: Merge request created }
+ *       400: { description: Invalid request (not enough slots, already merged, etc.) }
+ *       403: { description: Not a group admin }
+ *       404: { description: Match or group not found }
+ */
+router.post("/:matchId/merge-requests", requireAuth, requestMerge);
+
+/**
+ * @swagger
+ * /api/v1/matches/{matchId}/merge-requests:
+ *   get:
+ *     summary: Get merge requests for a match
+ *     description: Returns all merge requests. Creator sees actionable buttons; others see read-only.
+ *     tags: [Matches]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: matchId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: List of merge requests with canRespond flag }
+ */
+router.get("/:matchId/merge-requests", requireAuth, listMergeRequests);
+
+/**
+ * @swagger
+ * /api/v1/matches/{matchId}/merge-requests/{requestId}:
+ *   patch:
+ *     summary: Accept or decline a merge request (creator only)
+ *     tags: [Matches]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: matchId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *       - in: path
+ *         name: requestId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [action]
+ *             properties:
+ *               action: { type: string, enum: [accept, decline] }
+ *     responses:
+ *       200: { description: Merge request updated }
+ *       403: { description: Only match creator can respond }
+ */
+router.patch("/:matchId/merge-requests/:requestId", requireAuth, respondMerge);
+
 export default router;

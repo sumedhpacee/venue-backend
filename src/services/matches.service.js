@@ -36,49 +36,102 @@ export const createMatch = async ({
 
   const title = `${sportName} pickup`;
 
-  // Validate group exists if groupId is provided (regardless of visibility)
-  // Also explicitly null out empty/falsy groupId to avoid FK violations
+  // Validate group exists if groupId is provided
   let validGroupId = null;
+  let groupMemberCount = 1; // default: just the creator
   if (groupId) {
-    const groupRows = await sql`SELECT id FROM groups WHERE id = ${groupId} LIMIT 1`;
+    const groupRows = await sql`
+      SELECT g.id,
+        (SELECT COUNT(*)::int FROM group_members gm WHERE gm.group_id = g.id) AS member_count
+      FROM groups g
+      WHERE g.id = ${groupId}
+      LIMIT 1
+    `;
     if (groupRows.length === 0) throw new Error("GROUP_NOT_FOUND");
     validGroupId = groupId;
+    // Use group member count as current_players (all members count from the start)
+    groupMemberCount = groupRows[0].member_count || 1;
   }
 
-  // Atomic: insert the match, the companion group conversation (linked via
-  // conversations.match_id), and the creator as the conversation's first
-  // participant — all in one round-trip so the chat is guaranteed to exist
-  // for every match the moment the match exists.
-  const rows = await sql`
-    WITH new_match AS (
-      INSERT INTO matches (
-        creator_id, sport_id, title, match_type,
-        match_date, start_time, end_time, time_flexible,
-        max_players, current_players, skill_level, deposit_amount,
-        visibility, location_text, latitude, longitude, group_id
+  // Validate group member count doesn't exceed maxPlayers
+  if (groupMemberCount > maxPlayers) throw new Error("GROUP_TOO_LARGE");
+
+  // Atomic: insert match + match conversation + add creator + add all group members
+  // Split into two queries when no group is selected to avoid the group_members CROSS JOIN
+  let rows;
+  if (validGroupId) {
+    rows = await sql`
+      WITH new_match AS (
+        INSERT INTO matches (
+          creator_id, sport_id, title, match_type,
+          match_date, start_time, end_time, time_flexible,
+          max_players, current_players, skill_level, deposit_amount,
+          visibility, location_text, latitude, longitude, group_id
+        )
+        VALUES (
+          ${creatorId}, ${sportId}, ${title}, ${matchType},
+          ${matchDate}, ${startTime}, ${endTime}, ${timeFlexible},
+          ${maxPlayers}, ${groupMemberCount}, ${skillLevel}, ${depositAmount},
+          ${visibility}, ${locationText}, ${latitude}, ${longitude}, ${validGroupId}
+        )
+        RETURNING *
+      ),
+      new_conv AS (
+        INSERT INTO conversations (type, name, avatar_color, match_id, created_by)
+        SELECT 'group', title, '#6366f1', id, ${creatorId}::uuid FROM new_match
+        RETURNING id, match_id
+      ),
+      creator_part AS (
+        INSERT INTO conversation_participants (conversation_id, user_id)
+        SELECT new_conv.id, ${creatorId}::uuid FROM new_conv
+        ON CONFLICT DO NOTHING
+        RETURNING conversation_id
+      ),
+      group_parts AS (
+        INSERT INTO conversation_participants (conversation_id, user_id)
+        SELECT new_conv.id, gm.user_id
+        FROM new_conv
+        CROSS JOIN group_members gm
+        WHERE gm.group_id = ${validGroupId}::uuid
+          AND gm.user_id != ${creatorId}::uuid
+        ON CONFLICT DO NOTHING
       )
-      VALUES (
-        ${creatorId}, ${sportId}, ${title}, ${matchType},
-        ${matchDate}, ${startTime}, ${endTime}, ${timeFlexible},
-        ${maxPlayers}, 1, ${skillLevel}, ${depositAmount},
-        ${visibility}, ${locationText}, ${latitude}, ${longitude}, ${validGroupId}
+      SELECT m.*, c.id AS chat_conversation_id
+      FROM new_match m
+      CROSS JOIN new_conv c
+    `;
+  } else {
+    rows = await sql`
+      WITH new_match AS (
+        INSERT INTO matches (
+          creator_id, sport_id, title, match_type,
+          match_date, start_time, end_time, time_flexible,
+          max_players, current_players, skill_level, deposit_amount,
+          visibility, location_text, latitude, longitude, group_id
+        )
+        VALUES (
+          ${creatorId}, ${sportId}, ${title}, ${matchType},
+          ${matchDate}, ${startTime}, ${endTime}, ${timeFlexible},
+          ${maxPlayers}, 1, ${skillLevel}, ${depositAmount},
+          ${visibility}, ${locationText}, ${latitude}, ${longitude}, ${null}
+        )
+        RETURNING *
+      ),
+      new_conv AS (
+        INSERT INTO conversations (type, name, avatar_color, match_id, created_by)
+        SELECT 'group', title, '#6366f1', id, ${creatorId}::uuid FROM new_match
+        RETURNING id, match_id
+      ),
+      new_part AS (
+        INSERT INTO conversation_participants (conversation_id, user_id)
+        SELECT new_conv.id, ${creatorId}::uuid FROM new_conv
+        ON CONFLICT DO NOTHING
       )
-      RETURNING *
-    ),
-    new_conv AS (
-      INSERT INTO conversations (type, name, avatar_color, match_id, created_by)
-      SELECT 'group', title, '#6366f1', id, ${creatorId}::uuid FROM new_match
-      RETURNING id, match_id
-    ),
-    new_part AS (
-      INSERT INTO conversation_participants (conversation_id, user_id)
-      SELECT new_conv.id, ${creatorId}::uuid FROM new_conv
-      RETURNING conversation_id
-    )
-    SELECT m.*, c.id AS chat_conversation_id
-    FROM new_match m
-    CROSS JOIN new_conv c
-  `;
+      SELECT m.*, c.id AS chat_conversation_id
+      FROM new_match m
+      CROSS JOIN new_conv c
+    `;
+  }
 
   return {
     ...formatMatch(rows[0]),
@@ -148,9 +201,20 @@ export const getMatchesFeed = async (
     AND m.id NOT IN (SELECT match_id FROM match_join_requests WHERE requester_id = ${userId})
     AND (
       m.visibility = 'public'
-      OR (m.visibility = 'group_only' AND m.group_id IN (
-        SELECT group_id FROM group_members WHERE user_id = ${userId}
-      ))
+      OR (
+        m.visibility = 'group_only'
+        AND (
+          -- Member of the match's own group
+          m.group_id IN (SELECT group_id FROM group_members WHERE user_id = ${userId})
+          OR
+          -- Member of a group whose merge request was accepted for this match
+          m.id IN (
+            SELECT mmr.match_id FROM match_merge_requests mmr
+            JOIN conversation_participants cp ON cp.conversation_id = mmr.conversation_id
+            WHERE cp.user_id = ${userId} AND mmr.status = 'accepted'
+          )
+        )
+      )
     )
   `;
 
