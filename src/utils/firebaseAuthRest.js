@@ -26,7 +26,7 @@ const SIGN_IN_URL = "https://identitytoolkit.googleapis.com/v1/accounts:signInWi
 export const verifyEmailPassword = async (
   email,
   password,
-  { apiKey = process.env.FIREBASE_WEB_API_KEY, fetchImpl = fetch } = {}
+  { apiKey = process.env.FIREBASE_WEB_API_KEY, fetchImpl = fetch } = {},
 ) => {
   if (!apiKey) {
     throw new Error("FIREBASE_WEB_API_KEY is not configured");

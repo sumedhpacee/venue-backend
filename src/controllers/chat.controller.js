@@ -1,6 +1,7 @@
 import {
   getOrCreateDmConversation,
   getUserConversationsEnhanced,
+  searchUserConversations,
   getConversationMessages,
   isConversationParticipant,
   sendMessage,
@@ -12,6 +13,7 @@ import {
   createGroupConversation as createGroupConversationService,
   removeParticipantFromConversation as removeParticipantService,
 } from "../services/chat.service.js";
+import { parseSearchParams } from "../utils/chatSearchParams.js";
 import { getIO } from "../config/socket.js";
 
 export const getOrCreateConversation = async (req, res) => {
@@ -36,6 +38,20 @@ export const listConversations = async (req, res) => {
   } catch (err) {
     console.error("listConversations error:", err);
     return res.status(500).json({ error: err.message || "Failed to list conversations" });
+  }
+};
+
+export const searchConversations = async (req, res) => {
+  try {
+    const { q, limit, offset, tooShort } = parseSearchParams(req.query);
+    if (tooShort) {
+      return res.json({ conversations: [], pagination: { hasMore: false } });
+    }
+    const { conversations, hasMore } = await searchUserConversations(req.userId, q, limit, offset);
+    return res.json({ conversations, pagination: { hasMore } });
+  } catch (err) {
+    console.error("searchConversations error:", err);
+    return res.status(500).json({ error: err.message || "Failed to search conversations" });
   }
 };
 
@@ -144,8 +160,10 @@ export const getConversationDetails = async (req, res) => {
     const details = await getConversationDetailsService(conversationId, req.userId);
     return res.json({ conversation: details });
   } catch (err) {
-    if (err.message === "NOT_A_PARTICIPANT") return res.status(403).json({ error: "Not a participant" });
-    if (err.message === "CONVERSATION_NOT_FOUND") return res.status(404).json({ error: "Conversation not found" });
+    if (err.message === "NOT_A_PARTICIPANT")
+      return res.status(403).json({ error: "Not a participant" });
+    if (err.message === "CONVERSATION_NOT_FOUND")
+      return res.status(404).json({ error: "Conversation not found" });
     console.error("getConversationDetails error:", err);
     return res.status(500).json({ error: "Failed to fetch conversation details" });
   }
@@ -165,7 +183,10 @@ export const updateConversation = async (req, res) => {
   }
 
   try {
-    const updated = await updateConversationService(conversationId, req.userId, { name, avatarColor });
+    const updated = await updateConversationService(conversationId, req.userId, {
+      name,
+      avatarColor,
+    });
     return res.json({ conversation: updated });
   } catch (err) {
     const map = {
@@ -200,7 +221,7 @@ export const createGroupConversation = async (req, res) => {
       name.trim(),
       avatarColor || "#6366f1",
       req.userId,
-      participantIds
+      participantIds,
     );
     return res.status(201).json({ conversation: { id: conversationId } });
   } catch (err) {
@@ -224,11 +245,11 @@ export const removeParticipant = async (req, res) => {
     return res.json({ ok: true });
   } catch (err) {
     const map = {
-      CONVERSATION_NOT_FOUND:   { status: 404, message: "Conversation not found" },
-      NOT_GROUP_CONVERSATION:   { status: 400, message: "Only group conversations support this" },
-      NOT_CREATOR:              { status: 403, message: "Only the group creator can remove others" },
-      CREATOR_CANNOT_LEAVE:     { status: 400, message: "Transfer admin before leaving" },
-      NOT_A_PARTICIPANT:        { status: 403, message: "You are not a participant" },
+      CONVERSATION_NOT_FOUND: { status: 404, message: "Conversation not found" },
+      NOT_GROUP_CONVERSATION: { status: 400, message: "Only group conversations support this" },
+      NOT_CREATOR: { status: 403, message: "Only the group creator can remove others" },
+      CREATOR_CANNOT_LEAVE: { status: 400, message: "Transfer admin before leaving" },
+      NOT_A_PARTICIPANT: { status: 403, message: "You are not a participant" },
       TARGET_NOT_A_PARTICIPANT: { status: 404, message: "User is not in this group" },
     };
     const mapped = map[err.message];

@@ -61,6 +61,9 @@ const computeActions = (type, actionStatus) => {
     case "connection_request":
       return [action("accept", "Accept", "positive"), action("decline", "Decline", "destructive")];
 
+    case "connection_accepted":
+      return [action("chat", "Chat", "neutral")];
+
     case "merge_request":
       return [action("accept", "Accept Merge", "positive"), action("decline", "Decline", "destructive")];
 

@@ -9,12 +9,12 @@ import {
 
 const ERROR_MAP = {
   NOT_FOUND_OR_NOT_PARTICIPANT: { status: 404, message: "Group not found or you are not a member" },
-  CONVERSATION_NOT_FOUND:       { status: 404, message: "Conversation not found" },
-  NOT_CREATOR:                  { status: 403, message: "Only the group admin can manage invite links" },
-  INVALID_LINK:                 { status: 404, message: "Invalid invite link" },
-  LINK_REVOKED:                 { status: 410, message: "This invite link has been revoked" },
-  LINK_EXPIRED:                 { status: 410, message: "This invite link has expired" },
-  LINK_MAXED:                   { status: 410, message: "This invite link has reached its usage limit" },
+  CONVERSATION_NOT_FOUND: { status: 404, message: "Conversation not found" },
+  NOT_CREATOR: { status: 403, message: "Only the group admin can manage invite links" },
+  INVALID_LINK: { status: 404, message: "Invalid invite link" },
+  LINK_REVOKED: { status: 410, message: "This invite link has been revoked" },
+  LINK_EXPIRED: { status: 410, message: "This invite link has expired" },
+  LINK_MAXED: { status: 410, message: "This invite link has reached its usage limit" },
 };
 
 const handleError = (res, err, label) => {

@@ -8,10 +8,7 @@ import {
   updateActionStatus,
 } from "../services/notifications.service.js";
 import { respondToJoinRequest as respondToJoinRequestService } from "../services/matches.service.js";
-import {
-  acceptConnectionRequest,
-  declineConnectionRequest,
-} from "../services/discover.service.js";
+import { acceptConnectionRequest, declineConnectionRequest } from "../services/discover.service.js";
 import { notifyUser } from "../utils/notify.js";
 /**
  * GET /notifications
