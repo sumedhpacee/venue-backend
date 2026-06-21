@@ -1,13 +1,19 @@
 import {
   getOrCreateDmConversation,
   getUserConversationsEnhanced,
+  searchUserConversations,
   getConversationMessages,
   isConversationParticipant,
   sendMessage,
   markConversationRead,
   searchConnections as searchConnectionsService,
   addParticipantToConversation as addParticipantService,
+  getConversationDetails as getConversationDetailsService,
+  updateConversation as updateConversationService,
+  createGroupConversation as createGroupConversationService,
+  removeParticipantFromConversation as removeParticipantService,
 } from "../services/chat.service.js";
+import { parseSearchParams } from "../utils/chatSearchParams.js";
 import { getIO } from "../config/socket.js";
 
 export const getOrCreateConversation = async (req, res) => {
@@ -32,6 +38,20 @@ export const listConversations = async (req, res) => {
   } catch (err) {
     console.error("listConversations error:", err);
     return res.status(500).json({ error: err.message || "Failed to list conversations" });
+  }
+};
+
+export const searchConversations = async (req, res) => {
+  try {
+    const { q, limit, offset, tooShort } = parseSearchParams(req.query);
+    if (tooShort) {
+      return res.json({ conversations: [], pagination: { hasMore: false } });
+    }
+    const { conversations, hasMore } = await searchUserConversations(req.userId, q, limit, offset);
+    return res.json({ conversations, pagination: { hasMore } });
+  } catch (err) {
+    console.error("searchConversations error:", err);
+    return res.status(500).json({ error: err.message || "Failed to search conversations" });
   }
 };
 
@@ -126,5 +146,115 @@ export const addParticipant = async (req, res) => {
     if (mapped) return res.status(mapped.status).json({ error: mapped.message });
     console.error("addParticipant error:", err);
     return res.status(500).json({ error: "Failed to add participant" });
+  }
+};
+
+/**
+ * GET /conversations/:conversationId/details
+ * Returns conversation metadata + full participant list.
+ * Only accessible by participants.
+ */
+export const getConversationDetails = async (req, res) => {
+  const { conversationId } = req.params;
+  try {
+    const details = await getConversationDetailsService(conversationId, req.userId);
+    return res.json({ conversation: details });
+  } catch (err) {
+    if (err.message === "NOT_A_PARTICIPANT")
+      return res.status(403).json({ error: "Not a participant" });
+    if (err.message === "CONVERSATION_NOT_FOUND")
+      return res.status(404).json({ error: "Conversation not found" });
+    console.error("getConversationDetails error:", err);
+    return res.status(500).json({ error: "Failed to fetch conversation details" });
+  }
+};
+
+/**
+ * PATCH /conversations/:conversationId
+ * Update group name and/or avatar colour. Creator only.
+ * Body: { name?, avatarColor? }
+ */
+export const updateConversation = async (req, res) => {
+  const { conversationId } = req.params;
+  const { name, avatarColor } = req.body;
+
+  if (!name && !avatarColor) {
+    return res.status(400).json({ error: "Provide at least one of: name, avatarColor" });
+  }
+
+  try {
+    const updated = await updateConversationService(conversationId, req.userId, {
+      name,
+      avatarColor,
+    });
+    return res.json({ conversation: updated });
+  } catch (err) {
+    const map = {
+      CONVERSATION_NOT_FOUND: { status: 404, message: "Conversation not found" },
+      NOT_GROUP_CONVERSATION: { status: 400, message: "Only group conversations can be updated" },
+      NOT_CREATOR: { status: 403, message: "Only the group creator can edit group details" },
+    };
+    const mapped = map[err.message];
+    if (mapped) return res.status(mapped.status).json({ error: mapped.message });
+    console.error("updateConversation error:", err);
+    return res.status(500).json({ error: "Failed to update conversation" });
+  }
+};
+
+/**
+ * POST /conversations/group
+ * Create a named group conversation with initial members.
+ * Body: { name, participantIds[], avatarColor? }
+ */
+export const createGroupConversation = async (req, res) => {
+  const { name, participantIds, avatarColor } = req.body;
+
+  if (!name?.trim()) {
+    return res.status(400).json({ error: "name is required" });
+  }
+  if (!Array.isArray(participantIds) || participantIds.length === 0) {
+    return res.status(400).json({ error: "participantIds must be a non-empty array" });
+  }
+
+  try {
+    const conversationId = await createGroupConversationService(
+      name.trim(),
+      avatarColor || "#6366f1",
+      req.userId,
+      participantIds,
+    );
+    return res.status(201).json({ conversation: { id: conversationId } });
+  } catch (err) {
+    console.error("createGroupConversation error:", err);
+    return res.status(500).json({ error: err.message || "Failed to create group" });
+  }
+};
+
+/**
+ * DELETE /conversations/:conversationId/participants/:userId
+ *
+ * Two modes:
+ *  - userId === caller  → leave group (any participant)
+ *  - userId !== caller  → remove participant (creator only)
+ */
+export const removeParticipant = async (req, res) => {
+  const { conversationId, userId: targetUserId } = req.params;
+
+  try {
+    await removeParticipantService(conversationId, req.userId, targetUserId);
+    return res.json({ ok: true });
+  } catch (err) {
+    const map = {
+      CONVERSATION_NOT_FOUND: { status: 404, message: "Conversation not found" },
+      NOT_GROUP_CONVERSATION: { status: 400, message: "Only group conversations support this" },
+      NOT_CREATOR: { status: 403, message: "Only the group creator can remove others" },
+      CREATOR_CANNOT_LEAVE: { status: 400, message: "Transfer admin before leaving" },
+      NOT_A_PARTICIPANT: { status: 403, message: "You are not a participant" },
+      TARGET_NOT_A_PARTICIPANT: { status: 404, message: "User is not in this group" },
+    };
+    const mapped = map[err.message];
+    if (mapped) return res.status(mapped.status).json({ error: mapped.message });
+    console.error("removeParticipant error:", err);
+    return res.status(500).json({ error: "Failed to remove participant" });
   }
 };

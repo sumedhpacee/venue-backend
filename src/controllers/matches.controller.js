@@ -102,13 +102,14 @@ export const createMatch = async (req, res) => {
  * Get matches for the user's home feed (swipe discovery).
  */
 export const getMatchesFeed = async (req, res) => {
-  const { sport, skill_level, match_type, page = 1, limit = 10 } = req.query;
+  const { sport, skill_level, match_type, visibility, page = 1, limit = 10 } = req.query;
 
   try {
     const result = await getMatchesFeedService(req.userId, {
       sport: sport || null,
       skillLevel: skill_level || null,
       matchType: match_type || null,
+      visibility: visibility || null,
       page: Math.max(1, parseInt(page, 10) || 1),
       limit: Math.min(50, Math.max(1, parseInt(limit, 10) || 10)),
     });

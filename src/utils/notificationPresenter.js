@@ -46,15 +46,35 @@ const action = (actionKey, label, style) => ({ actionKey, label, style });
  * Returns [] when the notification has already been acted upon.
  */
 const computeActions = (type, actionStatus) => {
-  // Already handled — no buttons
-  if (actionStatus && actionStatus !== "pending") return [];
+  // Already handled — show chat button for accepted connections
+  if (actionStatus && actionStatus !== "pending") {
+    if (type === "connection_accepted" || (type === "connection_request" && actionStatus === "accepted")) {
+      return [action("chat", "Chat", "neutral")];
+    }
+    return [];
+  }
 
   switch (type) {
     case "match_join_request":
       return [action("accept", "Accept", "positive"), action("decline", "Decline", "destructive")];
 
+    case "connection_request":
+      return [action("accept", "Accept", "positive"), action("decline", "Decline", "destructive")];
+
+    case "connection_accepted":
+      return [action("chat", "Chat", "neutral")];
+
+    case "merge_request":
+      return [action("accept", "Accept Merge", "positive"), action("decline", "Decline", "destructive")];
+
+    // Accepted connection — show chat icon
+    case "connection_accepted":
+      return [action("chat", "Chat", "neutral")];
+
     case "match_request_accepted":
     case "match_request_rejected":
+    case "merge_accepted":
+    case "merge_declined":
     case "match_cancelled":
     case "match_updated":
     case "match_full":
@@ -77,18 +97,23 @@ const computeIconType = (type) => {
     case "match_cancelled":
     case "match_updated":
     case "match_full":
+    case "merge_request":
+    case "merge_accepted":
+    case "merge_declined":
       return "match";
+
+    case "new_message":
+      return "chat";
 
     case "booking_confirmed":
     case "booking_cancelled":
       return "venue";
 
-    case "new_message":
-      return "chat";
-
     case "connection_request":
-    case "connection_accepted":
       return "connection";
+
+    case "connection_accepted":
+      return "chat";   // show chat icon since they can now message
 
     default:
       return "system";
@@ -104,16 +129,21 @@ const computeIconType = (type) => {
  * screen values are route names the mobile app understands.
  * params are passed as query params / route params.
  */
-const computeTap = (type, referenceId) => {
+const computeTap = (type, referenceId, actorId) => {
   switch (type) {
     case "match_join_request":
-      // Takes the match creator to My Connections → My Matches tab (received requests)
-      return { screen: "my-connections", params: { tab: "my-matches", subTab: "received" } };
+      // Tapping a join-request opens the requester's public profile
+      return actorId ? { screen: "user-profile", params: { userId: actorId } } : null;
 
     case "match_request_accepted":
     case "match_request_rejected":
       // Takes the requester to My Connections → My Matches tab (sent requests)
       return { screen: "my-connections", params: { tab: "my-matches", subTab: "sent" } };
+
+    case "connection_accepted":
+    case "connection_request":
+      // "It's a match!" / new connection — tap opens the other player's profile.
+      return actorId ? { screen: "user-profile", params: { userId: actorId } } : null;
 
     case "match_cancelled":
     case "match_updated":
@@ -147,18 +177,8 @@ const computeTap = (type, referenceId) => {
  * @returns {object} Presentation-ready notification
  */
 export const presentNotification = (notification, actor = null) => {
-  const {
-    id,
-    type,
-    title,
-    message,
-    isRead,
-    actionStatus,
-    referenceId,
-    referenceType,
-    actorId,
-    createdAt,
-  } = notification;
+  const { id, type, title, message, isRead, actionStatus, referenceId, actorId, createdAt } =
+    notification;
 
   return {
     id,
@@ -173,7 +193,7 @@ export const presentNotification = (notification, actor = null) => {
     // Presentation computed fields
     iconType: computeIconType(type),
     actions: computeActions(type, actionStatus),
-    tap: computeTap(type, referenceId, referenceType),
+    tap: computeTap(type, referenceId, actorId),
 
     // Actor (who triggered the notification)
     actor: actor

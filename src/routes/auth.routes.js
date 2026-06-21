@@ -1,7 +1,7 @@
 import express from "express";
 import {
   syncUser,
-  lookupEmail,
+  loginPhone,
   checkPhone,
   updateStep,
   completeOnboarding,
@@ -42,9 +42,14 @@ router.post("/sync", syncUser);
 
 /**
  * @swagger
- * /api/v1/auth/lookup-email:
+ * /api/v1/auth/login-phone:
  *   post:
- *     summary: Check whether an email is already registered
+ *     summary: Log in with phone number + password
+ *     description: >
+ *       Resolves the phone number to an account internally and verifies the
+ *       password against Firebase, returning a custom token the client exchanges
+ *       via signInWithCustomToken(). The email is never returned, and invalid
+ *       phone / invalid password are indistinguishable (no enumeration).
  *     tags: [Auth]
  *     requestBody:
  *       required: true
@@ -52,20 +57,31 @@ router.post("/sync", syncUser);
  *         application/json:
  *           schema:
  *             type: object
- *             required: [email]
+ *             required: [phone, password]
  *             properties:
- *               email:
+ *               phone:
  *                 type: string
- *                 format: email
+ *               password:
+ *                 type: string
+ *                 format: password
  *     responses:
  *       200:
- *         description: Lookup result
+ *         description: Returns a Firebase custom token
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 customToken:
+ *                   type: string
  *       400:
- *         description: Missing email
+ *         description: Missing phone or password
+ *       401:
+ *         description: Invalid phone number or password
  *       500:
  *         description: Server error
  */
-router.post("/lookup-email", lookupEmail);
+router.post("/login-phone", loginPhone);
 
 /**
  * @swagger

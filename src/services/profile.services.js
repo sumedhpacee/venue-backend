@@ -1,4 +1,5 @@
 import { sql } from "../config/db.js";
+import { toPublicProfile } from "../utils/profilePresenter.js";
 
 /**
  * Get full profile for a user by their users.id (UUID).
@@ -142,6 +143,44 @@ export const updateProfileFields = async (userId, fields) => {
 
   // Return updated full profile
   return getFullProfile(userId);
+};
+
+/**
+ * Get a public-safe profile for any user by their users.id (UUID).
+ * Returns only fields safe to show to other users. null if not found.
+ */
+export const getPublicProfile = async (userId) => {
+  const userRows = await sql`
+    SELECT
+      u.id AS user_id,
+      u.display_name,
+      u.photo_url,
+      p.first_name,
+      p.last_name,
+      p.age,
+      p.city,
+      p.bio,
+      p.skill_level,
+      p.reliability_score,
+      p.respect_score,
+      p.matches_played
+    FROM users u
+    LEFT JOIN profiles p ON p.user_id = u.id
+    WHERE u.id = ${userId}
+    LIMIT 1;
+  `;
+
+  if (userRows.length === 0) return null;
+
+  const sportsRows = await sql`
+    SELECT s.name
+    FROM user_sports us
+    JOIN sports s ON s.id = us.sport_id
+    WHERE us.user_id = ${userId}
+    ORDER BY s.name;
+  `;
+
+  return toPublicProfile(userRows[0], sportsRows);
 };
 
 export const getProfilePhotoUrl = async (userId) => {
