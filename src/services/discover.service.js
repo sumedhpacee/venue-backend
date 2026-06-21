@@ -280,7 +280,7 @@ export const acceptConnectionRequest = async (requestId, recipientId) => {
   if (reqRow.status !== "pending") throw new Error("ALREADY_HANDLED");
 
   await sql`UPDATE connection_requests SET status = 'accepted', updated_at = NOW() WHERE id = ${requestId}::uuid`;
-  const connectionId = await createConnection(
+  const { id: connectionId } = await createConnection(
     reqRow.requester_id,
     reqRow.recipient_id,
     reqRow.requester_id,
