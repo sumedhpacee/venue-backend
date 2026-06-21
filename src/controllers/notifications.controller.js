@@ -119,7 +119,27 @@ export const handleNotificationAction = async (req, res) => {
     }
 
     if (notification.actionStatus && notification.actionStatus !== "pending") {
+      // "chat" actionKey is always allowed — it's just a navigation hint, not a state change
+      if (actionKey === "chat") {
+        // Return the actorId so the frontend can open/create a DM
+        return res.json({
+          actionKey: "chat",
+          actorId: notification.actorId,
+          referenceId: notification.referenceId,
+          referenceType: notification.referenceType,
+        });
+      }
       return res.status(400).json({ error: "This notification has already been acted upon" });
+    }
+
+    // Also handle "chat" for pending notifications (e.g. connection_accepted which is never "pending")
+    if (actionKey === "chat") {
+      return res.json({
+        actionKey: "chat",
+        actorId: notification.actorId,
+        referenceId: notification.referenceId,
+        referenceType: notification.referenceType,
+      });
     }
 
     // ── Route to the right handler based on type ──────────────────────────────
