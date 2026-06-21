@@ -46,21 +46,32 @@ const action = (actionKey, label, style) => ({ actionKey, label, style });
  * Returns [] when the notification has already been acted upon.
  */
 const computeActions = (type, actionStatus) => {
-  // Already handled — no buttons
-  if (actionStatus && actionStatus !== "pending") return [];
+  // Already handled — show chat button for accepted connections
+  if (actionStatus && actionStatus !== "pending") {
+    if (type === "connection_accepted" || (type === "connection_request" && actionStatus === "accepted")) {
+      return [action("chat", "Chat", "neutral")];
+    }
+    return [];
+  }
 
   switch (type) {
     case "match_join_request":
+      return [action("accept", "Accept", "positive"), action("decline", "Decline", "destructive")];
+
     case "connection_request":
       return [action("accept", "Accept", "positive"), action("decline", "Decline", "destructive")];
 
     case "merge_request":
       return [action("accept", "Accept Merge", "positive"), action("decline", "Decline", "destructive")];
 
-    case "merge_accepted":
-    case "merge_declined":
+    // Accepted connection — show chat icon
+    case "connection_accepted":
+      return [action("chat", "Chat", "neutral")];
+
     case "match_request_accepted":
     case "match_request_rejected":
+    case "merge_accepted":
+    case "merge_declined":
     case "match_cancelled":
     case "match_updated":
     case "match_full":
@@ -83,18 +94,23 @@ const computeIconType = (type) => {
     case "match_cancelled":
     case "match_updated":
     case "match_full":
+    case "merge_request":
+    case "merge_accepted":
+    case "merge_declined":
       return "match";
+
+    case "new_message":
+      return "chat";
 
     case "booking_confirmed":
     case "booking_cancelled":
       return "venue";
 
-    case "new_message":
-      return "chat";
-
     case "connection_request":
-    case "connection_accepted":
       return "connection";
+
+    case "connection_accepted":
+      return "chat";   // show chat icon since they can now message
 
     default:
       return "system";
