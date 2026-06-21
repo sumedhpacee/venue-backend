@@ -64,10 +64,10 @@ export const getActiveInviteLink = async (conversationId, requesterId) => {
 export const createInviteLink = async (
   conversationId,
   requesterId,
-  { expiresAt = null, maxUses = null } = {}
+  { expiresAt = null, maxUses = null } = {},
 ) => {
   // Verify participant + group
-  const conv = await verifyGroupParticipant(conversationId, requesterId);
+  await verifyGroupParticipant(conversationId, requesterId);
   // Only creator can generate (or fall back for legacy groups)
   await verifyCreator(conversationId, requesterId);
 

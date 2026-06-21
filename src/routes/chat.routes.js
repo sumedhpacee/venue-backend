@@ -3,6 +3,7 @@ import { requireAuth } from "../middleware/auth.middleware.js";
 import {
   getOrCreateConversation,
   listConversations,
+  searchConversations,
   getMessages,
   sendMessageRest,
   markRead,
@@ -204,6 +205,29 @@ router.post("/conversations", getOrCreateConversation);
  *         description: Server error
  */
 router.get("/conversations", listConversations);
+
+/**
+ * @swagger
+ * /api/v1/chat/conversations/search:
+ *   get:
+ *     summary: Search the caller's conversations by participant or group name
+ *     tags: [Chat]
+ *     parameters:
+ *       - in: query
+ *         name: q
+ *         schema: { type: string }
+ *         description: Search term (min 2 chars; shorter returns empty)
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, default: 20 }
+ *       - in: query
+ *         name: offset
+ *         schema: { type: integer, default: 0 }
+ *     responses:
+ *       200:
+ *         description: Matching conversations (same shape as the list) + pagination
+ */
+router.get("/conversations/search", searchConversations);
 
 /**
  * @swagger

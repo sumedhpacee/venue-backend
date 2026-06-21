@@ -46,13 +46,23 @@ const action = (actionKey, label, style) => ({ actionKey, label, style });
  * Returns [] when the notification has already been acted upon.
  */
 const computeActions = (type, actionStatus) => {
-  // Already handled — no buttons
+  // connection_request is the one type whose buttons CHANGE after it's handled:
+  // pending → accept/decline, accepted → chat (open the new DM), declined → none.
+  if (type === "connection_request") {
+    if (actionStatus === "accepted") return [action("chat", "Chat", "neutral")];
+    if (actionStatus === "declined") return [];
+    return [action("accept", "Accept", "positive"), action("decline", "Decline", "destructive")];
+  }
+
+  // Every other actionable type hides its buttons once handled.
   if (actionStatus && actionStatus !== "pending") return [];
 
   switch (type) {
     case "match_join_request":
-    case "connection_request":
       return [action("accept", "Accept", "positive"), action("decline", "Decline", "destructive")];
+
+    case "connection_accepted":
+      return [action("chat", "Chat", "neutral")];
 
     case "match_request_accepted":
     case "match_request_rejected":
