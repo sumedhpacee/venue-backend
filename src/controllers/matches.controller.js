@@ -21,6 +21,7 @@ import { notifyUser } from "../utils/notify.js";
 export const createMatch = async (req, res) => {
   const {
     sportName,
+    title,
     matchType,
     matchDate,
     startTime,
@@ -69,6 +70,7 @@ export const createMatch = async (req, res) => {
     const match = await createMatchService({
       creatorId: req.userId,
       sportName,
+      title: title || null,
       matchType,
       matchDate,
       startTime: startTime || null,
