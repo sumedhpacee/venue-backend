@@ -17,6 +17,7 @@ const resolveSportId = async (sportName) => {
 export const createMatch = async ({
   creatorId,
   sportName,
+  title: customTitle = null,
   matchType = "casual",
   matchDate,
   startTime = null,
@@ -34,7 +35,7 @@ export const createMatch = async ({
   const sportId = await resolveSportId(sportName);
   if (!sportId) throw new Error("SPORT_NOT_FOUND");
 
-  const title = `${sportName} pickup`;
+  const title = customTitle?.trim() || `${sportName} pickup`;
 
   // Validate group exists if groupId is provided
   let validGroupId = null;
@@ -149,11 +150,13 @@ export const getMatchById = async (matchId) => {
       s.name AS sport_name,
       COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS creator_display_name,
       u.photo_url AS creator_photo_url,
-      p.skill_level AS creator_skill_level
+      p.skill_level AS creator_skill_level,
+      c.id AS chat_conversation_id
     FROM matches m
     JOIN sports s ON s.id = m.sport_id
     JOIN users u ON u.id = m.creator_id
     LEFT JOIN profiles p ON p.user_id = m.creator_id
+    LEFT JOIN conversations c ON c.match_id = m.id
     WHERE m.id = ${matchId}
     LIMIT 1
   `;
@@ -164,6 +167,7 @@ export const getMatchById = async (matchId) => {
   return {
     ...formatMatch(row),
     sport: row.sport_name,
+    chatConversationId: row.chat_conversation_id ?? null,
     creator: {
       id: row.creator_id,
       displayName: row.creator_display_name,

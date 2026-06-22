@@ -10,6 +10,7 @@ import {
 import { respondToJoinRequest as respondToJoinRequestService } from "../services/matches.service.js";
 import { acceptConnectionRequest, declineConnectionRequest } from "../services/discover.service.js";
 import { notifyUser } from "../utils/notify.js";
+import { sql } from "../config/db.js";
 /**
  * GET /notifications
  * Paginated notification list.
@@ -121,25 +122,14 @@ export const handleNotificationAction = async (req, res) => {
     if (notification.actionStatus && notification.actionStatus !== "pending") {
       // "chat" actionKey is always allowed — it's just a navigation hint, not a state change
       if (actionKey === "chat") {
-        // Return the actorId so the frontend can open/create a DM
-        return res.json({
-          actionKey: "chat",
-          actorId: notification.actorId,
-          referenceId: notification.referenceId,
-          referenceType: notification.referenceType,
-        });
+        return res.json(await _resolveChatTarget(notification));
       }
       return res.status(400).json({ error: "This notification has already been acted upon" });
     }
 
     // Also handle "chat" for pending notifications (e.g. connection_accepted which is never "pending")
     if (actionKey === "chat") {
-      return res.json({
-        actionKey: "chat",
-        actorId: notification.actorId,
-        referenceId: notification.referenceId,
-        referenceType: notification.referenceType,
-      });
+      return res.json(await _resolveChatTarget(notification));
     }
 
     // ── Route to the right handler based on type ──────────────────────────────
@@ -266,4 +256,35 @@ async function _handleMatchJoinRequest(req, res, notification, actionKey) {
     if (mapped) return res.status(mapped.status).json({ error: mapped.message });
     throw err;
   }
+}
+
+
+// ─── Resolve which chat to open for a "chat" actionKey ────────────────────────
+
+/**
+ * Given a notification, resolve the right chat target:
+ * - connection types → actorId (frontend opens a DM)
+ * - match_join_request → look up matchId from the join request, return as referenceType: "match"
+ * - match/merge types → referenceId IS the matchId
+ */
+async function _resolveChatTarget(notification) {
+  const { type, actorId, referenceId, referenceType } = notification;
+
+  // Match join request: referenceId = join_request UUID, need to resolve to matchId
+  if (type === "match_join_request" && referenceType === "join_request") {
+    try {
+      const rows = await sql`SELECT match_id FROM match_join_requests WHERE id = ${referenceId}::uuid LIMIT 1`;
+      if (rows.length > 0) {
+        return { actionKey: "chat", actorId, referenceId: rows[0].match_id, referenceType: "match" };
+      }
+    } catch { /* fall through */ }
+  }
+
+  // Match/merge types: referenceId is already the matchId
+  if (referenceType === "match") {
+    return { actionKey: "chat", actorId, referenceId, referenceType: "match" };
+  }
+
+  // Connection types: just return actorId for DM creation
+  return { actionKey: "chat", actorId, referenceId, referenceType };
 }

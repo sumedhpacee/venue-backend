@@ -46,12 +46,25 @@ const action = (actionKey, label, style) => ({ actionKey, label, style });
  * Returns [] when the notification has already been acted upon.
  */
 const computeActions = (type, actionStatus) => {
-  // Already handled — show chat button for accepted connections
+  // Already handled — show chat button for notifications that have a chat destination
   if (actionStatus && actionStatus !== "pending") {
-    if (type === "connection_accepted" || (type === "connection_request" && actionStatus === "accepted")) {
-      return [action("chat", "Chat", "neutral")];
+    switch (type) {
+      // Connection — opens personal DM
+      case "connection_accepted":
+      case "connection_request": // after you accept → chat with them
+        return actionStatus === "accepted" || type === "connection_accepted"
+          ? [action("chat", "Chat", "neutral")]
+          : [];
+
+      // Match/merge — opens the match group chat
+      case "match_join_request":  // after creator accepts → group chat
+      case "match_request_accepted": // your request was accepted → group chat
+      case "merge_accepted":     // merge approved → group chat
+        return [action("chat", "Chat", "neutral")];
+
+      default:
+        return [];
     }
-    return [];
   }
 
   switch (type) {
@@ -67,13 +80,15 @@ const computeActions = (type, actionStatus) => {
     case "merge_request":
       return [action("accept", "Accept Merge", "positive"), action("decline", "Decline", "destructive")];
 
-    // Accepted connection — show chat icon
+    // Informational with chat shortcut
     case "connection_accepted":
       return [action("chat", "Chat", "neutral")];
 
     case "match_request_accepted":
-    case "match_request_rejected":
     case "merge_accepted":
+      return [action("chat", "Chat", "neutral")];
+
+    case "match_request_rejected":
     case "merge_declined":
     case "match_cancelled":
     case "match_updated":
