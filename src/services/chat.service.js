@@ -345,6 +345,106 @@ export const getUserConversationsEnhanced = async (userId) => {
   }));
 };
 
+/**
+ * Search the caller's conversations by name (DM partner name or group/match name),
+ * newest-activity first, paginated. Bounded to the caller's conversations by the
+ * participant join, so it stays fast even for users with very many conversations.
+ * Returns the same shape as getUserConversationsEnhanced.
+ */
+export const searchUserConversations = async (userId, q, limit = 20, offset = 0) => {
+  // Escape ILIKE wildcards so a query like "100%" matches literally (default
+  // ESCAPE is backslash). Keeps search predictable.
+  const term = q.replace(/[\\%_]/g, "\\$&");
+  const rows = await sql`
+    WITH matched AS (
+      SELECT
+        c.id, c.type, c.name AS group_name, c.avatar_color, c.match_id, c.created_at,
+        other_u.id        AS other_user_id,
+        COALESCE(NULLIF(TRIM(COALESCE(other_p.first_name, '') || ' ' || COALESCE(other_p.last_name, '')), ''), other_u.display_name) AS other_user_name,
+        other_u.photo_url AS other_user_photo
+      FROM conversations c
+      JOIN conversation_participants cp
+        ON cp.conversation_id = c.id AND cp.user_id = ${userId}::uuid
+      LEFT JOIN conversation_participants other_cp
+        ON other_cp.conversation_id = c.id AND other_cp.user_id != ${userId}::uuid AND c.type = 'dm'
+      LEFT JOIN users other_u ON other_u.id = other_cp.user_id
+      LEFT JOIN profiles other_p ON other_p.user_id = other_u.id
+      WHERE
+        c.name ILIKE '%' || ${term} || '%'
+        OR (
+          c.type = 'dm'
+          AND COALESCE(NULLIF(TRIM(COALESCE(other_p.first_name, '') || ' ' || COALESCE(other_p.last_name, '')), ''), other_u.display_name)
+              ILIKE '%' || ${term} || '%'
+        )
+    ),
+    page AS (
+      -- Order + paginate first (only the last-message lookup is needed for ordering),
+      -- so the heavier per-row enrichment below runs only for the returned page.
+      -- The id tiebreaker makes OFFSET pagination deterministic across pages.
+      SELECT
+        m.*,
+        last_msg.content     AS last_message,
+        last_msg.created_at  AS last_message_at,
+        last_msg.sender_name AS last_message_sender
+      FROM matched m
+      LEFT JOIN LATERAL (
+        SELECT msg.content, msg.created_at,
+               COALESCE(NULLIF(TRIM(COALESCE(sp.first_name, '') || ' ' || COALESCE(sp.last_name, '')), ''), su.display_name) AS sender_name
+        FROM messages msg
+        JOIN users su ON su.id = msg.sender_id
+        LEFT JOIN profiles sp ON sp.user_id = msg.sender_id
+        WHERE msg.conversation_id = m.id
+        ORDER BY msg.created_at DESC
+        LIMIT 1
+      ) last_msg ON true
+      ORDER BY last_msg.created_at DESC NULLS LAST, m.id
+      LIMIT ${limit + 1} OFFSET ${offset}
+    )
+    SELECT
+      page.id, page.type, page.group_name, page.avatar_color, page.match_id, page.created_at,
+      page.other_user_id, page.other_user_name, page.other_user_photo,
+      page.last_message, page.last_message_at, page.last_message_sender,
+      member_count.cnt AS member_count,
+      COALESCE(unread.cnt, 0)::int AS unread_count
+    FROM page
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::int AS cnt FROM conversation_participants WHERE conversation_id = page.id
+    ) member_count ON true
+    LEFT JOIN LATERAL (
+      SELECT COUNT(msg.id)::int AS cnt
+      FROM messages msg
+      LEFT JOIN read_receipts rr ON rr.conversation_id = page.id AND rr.user_id = ${userId}::uuid
+      WHERE msg.conversation_id = page.id
+        AND msg.sender_id != ${userId}::uuid
+        AND (rr.last_read_at IS NULL OR msg.created_at > rr.last_read_at)
+    ) unread ON true
+    ORDER BY page.last_message_at DESC NULLS LAST, page.id
+  `;
+
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+
+  return {
+    conversations: page.map((r) => ({
+      id: r.id,
+      type: r.type,
+      name: r.group_name || null,
+      avatarColor: r.avatar_color || "#6366f1",
+      matchId: r.match_id || null,
+      createdAt: r.created_at,
+      otherUser: r.other_user_id
+        ? { id: r.other_user_id, displayName: r.other_user_name, photoUrl: r.other_user_photo }
+        : null,
+      lastMessage: r.last_message || null,
+      lastMessageSender: r.last_message_sender || null,
+      lastMessageAt: r.last_message_at || null,
+      memberCount: r.member_count || 1,
+      unreadCount: r.unread_count || 0,
+    })),
+    hasMore,
+  };
+};
+
 // ─── Get conversation details + participants ──────────────────────────────────
 
 export const getConversationDetails = async (conversationId, requesterId) => {
@@ -428,8 +528,7 @@ export const updateConversation = async (conversationId, requesterId, { name, av
   // Try to read created_by (migration 012). If the column doesn't exist yet,
   // fall back gracefully — the inner CONVERSATION_NOT_FOUND / NOT_GROUP_CONVERSATION
   // errors are re-thrown directly so they reach the controller unchanged.
-  let creator = null;
-  let convType = null;
+  let creator;
 
   try {
     const convRows = await sql`
@@ -437,7 +536,7 @@ export const updateConversation = async (conversationId, requesterId, { name, av
       WHERE id = ${conversationId}::uuid LIMIT 1
     `;
     if (convRows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
-    convType = convRows[0].type;
+    const convType = convRows[0].type;
     if (convType !== "group") throw new Error("NOT_GROUP_CONVERSATION");
     creator = convRows[0].created_by ?? null;
   } catch (err) {
@@ -451,8 +550,8 @@ export const updateConversation = async (conversationId, requesterId, { name, av
         SELECT id, type FROM conversations
         WHERE id = ${conversationId}::uuid LIMIT 1
       `;
-      if (convRows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
-      if (convRows[0].type !== "group") throw new Error("NOT_GROUP_CONVERSATION");
+      if (convRows.length === 0) throw new Error("CONVERSATION_NOT_FOUND", { cause: err });
+      if (convRows[0].type !== "group") throw new Error("NOT_GROUP_CONVERSATION", { cause: err });
       creator = null; // column not migrated yet — allow any participant to edit
     } else {
       throw err;
@@ -540,10 +639,10 @@ export const addParticipantToConversation = async (conversationId, requesterId, 
 export const removeParticipantFromConversation = async (
   conversationId,
   requesterId,
-  targetUserId
+  targetUserId,
 ) => {
   // 1. Verify conversation exists, is a group, get creator
-  let creator = null;
+  let creator;
   try {
     const convRows = await sql`
       SELECT id, type, created_by FROM conversations
@@ -563,8 +662,8 @@ export const removeParticipantFromConversation = async (
         SELECT id, type FROM conversations
         WHERE id = ${conversationId}::uuid LIMIT 1
       `;
-      if (convRows.length === 0) throw new Error("CONVERSATION_NOT_FOUND");
-      if (convRows[0].type !== "group") throw new Error("NOT_GROUP_CONVERSATION");
+      if (convRows.length === 0) throw new Error("CONVERSATION_NOT_FOUND", { cause: err });
+      if (convRows[0].type !== "group") throw new Error("NOT_GROUP_CONVERSATION", { cause: err });
       creator = null;
     } else {
       throw err;

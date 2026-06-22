@@ -130,14 +130,30 @@ export const markAllAsRead = async (userId) => {
  * Update the action_status of a notification (e.g. accepted/declined).
  */
 export const updateActionStatus = async (notificationId, userId, status) => {
+  // Re-join the actor so the returned (presented) notification is complete — its
+  // `actor` powers, e.g., the post-accept "Chat" action. Without this the actor
+  // is null and the chat target is lost.
   const rows = await sql`
-    UPDATE notifications
-    SET action_status = ${status}, is_read = TRUE
-    WHERE id = ${notificationId} AND user_id = ${userId}
-    RETURNING *
+    WITH updated AS (
+      UPDATE notifications
+      SET action_status = ${status}, is_read = TRUE
+      WHERE id = ${notificationId} AND user_id = ${userId}
+      RETURNING *
+    )
+    SELECT
+      n.*,
+      COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS actor_display_name,
+      u.photo_url AS actor_photo_url
+    FROM updated n
+    LEFT JOIN users u ON u.id = n.actor_id
+    LEFT JOIN profiles p ON p.user_id = u.id
   `;
   if (rows.length === 0) return null;
-  return presentNotification(formatNotification(rows[0]));
+  const row = rows[0];
+  const actor = row.actor_id
+    ? { id: row.actor_id, displayName: row.actor_display_name, photoUrl: row.actor_photo_url }
+    : null;
+  return presentNotification(formatNotification(row), actor);
 };
 
 /**
