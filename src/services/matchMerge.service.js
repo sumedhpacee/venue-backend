@@ -196,7 +196,8 @@ export const respondToMergeRequest = async (requestId, creatorId, action) => {
 
   const rows = await sql`
     SELECT mmr.*, m.creator_id AS match_creator_id, m.title AS match_title,
-           mmr.group_name
+           m.current_players, m.max_players,
+           mmr.group_name, mmr.conversation_id AS group_conversation_id
     FROM match_merge_requests mmr
     JOIN matches m ON m.id = mmr.match_id
     WHERE mmr.id = ${requestId}::uuid
@@ -210,6 +211,66 @@ export const respondToMergeRequest = async (requestId, creatorId, action) => {
 
   const newStatus = action === "accept" ? "accepted" : "declined";
 
+  if (action === "accept" && req.group_conversation_id) {
+    // Get the group's members (from conversation_participants of the group chat)
+    const memberRows = await sql`
+      SELECT user_id FROM conversation_participants
+      WHERE conversation_id = ${req.group_conversation_id}::uuid
+        AND user_id != ${creatorId}::uuid
+    `;
+    const memberIds = memberRows.map((r) => r.user_id);
+    const memberCount = memberIds.length;
+
+    // Check there are enough slots
+    const available = req.max_players - req.current_players;
+    if (memberCount > available) throw new Error("NOT_ENOUGH_SLOTS");
+
+    // Get the match's conversation for adding participants to chat
+    const matchConvRows = await sql`
+      SELECT id FROM conversations WHERE match_id = ${req.match_id}::uuid LIMIT 1
+    `;
+    const matchConvId = matchConvRows[0]?.id;
+
+    // Atomic: update merge status + add all members as accepted join requests +
+    // add to match conversation + bump current_players
+    const newPlayerCount = req.current_players + memberCount;
+    const newMatchStatus = newPlayerCount >= req.max_players ? "full" : "open";
+
+    await sql`
+      WITH update_merge AS (
+        UPDATE match_merge_requests
+        SET status = 'accepted', updated_at = NOW()
+        WHERE id = ${requestId}::uuid
+      ),
+      add_join_requests AS (
+        INSERT INTO match_join_requests (match_id, requester_id, status)
+        SELECT ${req.match_id}::uuid, unnest(${memberIds}::uuid[]), 'accepted'
+        ON CONFLICT (match_id, requester_id) DO UPDATE SET status = 'accepted', updated_at = NOW()
+      ),
+      add_to_chat AS (
+        INSERT INTO conversation_participants (conversation_id, user_id)
+        SELECT ${matchConvId}::uuid, unnest(${memberIds}::uuid[])
+        WHERE ${matchConvId}::uuid IS NOT NULL
+        ON CONFLICT DO NOTHING
+      )
+      UPDATE matches
+      SET current_players = ${newPlayerCount}, status = ${newMatchStatus}, updated_at = NOW()
+      WHERE id = ${req.match_id}::uuid
+    `;
+
+    return {
+      status: newStatus,
+      matchId: req.match_id,
+      matchTitle: req.match_title,
+      conversationId: req.group_conversation_id,
+      groupName: req.group_name,
+      requesterId: req.requester_id,
+      addedMembers: memberCount,
+      matchFull: newPlayerCount >= req.max_players,
+    };
+  }
+
+  // Decline — just update status
   await sql`
     UPDATE match_merge_requests
     SET status = ${newStatus}, updated_at = NOW()
@@ -220,8 +281,10 @@ export const respondToMergeRequest = async (requestId, creatorId, action) => {
     status: newStatus,
     matchId: req.match_id,
     matchTitle: req.match_title,
-    conversationId: req.conversation_id,
+    conversationId: req.group_conversation_id,
     groupName: req.group_name,
     requesterId: req.requester_id,
+    addedMembers: 0,
+    matchFull: false,
   };
 };

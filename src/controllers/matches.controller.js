@@ -95,6 +95,9 @@ export const createMatch = async (req, res) => {
     if (err.message === "GROUP_NOT_FOUND" || err.code === "23503") {
       return res.status(400).json({ error: "Invalid group ID — group does not exist" });
     }
+    if (err.message === "GROUP_TOO_LARGE") {
+      return res.status(400).json({ error: "Group has more members than the max players allowed" });
+    }
     return res.status(500).json({ error: err.message || "Failed to create match" });
   }
 };
