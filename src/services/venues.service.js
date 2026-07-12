@@ -1,12 +1,17 @@
 import { sql } from "../config/db.js";
 
+// Business timezone for "today"/"now" comparisons (venue open hours, bookings).
+const BUSINESS_TZ = "Asia/Kolkata";
+
 /**
- * @param {string | undefined} city       - optional; exact match on venues.city
- * @param {string | undefined} sport      - optional; e.g. "Badminton", "Cricket"
- * @param {string | undefined} priceRange - optional; "budget" | "mid" | "premium"
- * @param {string | undefined} minRating  - optional; "3.5" | "4.0" | "4.5"
+ * @param {object} filters
+ * @param {string} [filters.city]
+ * @param {string} [filters.sport]
+ * @param {string} [filters.priceRange] - "budget" | "mid" | "premium"
+ * @param {string} [filters.minRating]  - "3.5" | "4.0" | "4.5"
  */
-export const listVenues = async (city, sport, priceRange, minRating) => {
+export const listVenues = async (filters = {}) => {
+  const { city, sport, priceRange, minRating } = filters;
   const trimmedCity = typeof city === "string" && city.trim() ? city.trim() : null;
   const trimmedSport = typeof sport === "string" && sport.trim() ? sport.trim() : null;
 
@@ -18,6 +23,24 @@ export const listVenues = async (city, sport, priceRange, minRating) => {
 
   const minRatingVal = minRating ? parseFloat(minRating) : null;
 
+  // Empty / whitespace-only / nullish coords are "absent", but a real 0 (equator /
+  // prime meridian) is valid.
+  const parseCoord = (v) => {
+    if (v === undefined || v === null || String(v).trim() === "") return NaN;
+    return Number(v);
+  };
+  const latNum = parseCoord(filters.lat);
+  const lngNum = parseCoord(filters.lng);
+  const inLatRange = Number.isFinite(latNum) && latNum >= -90 && latNum <= 90;
+  const inLngRange = Number.isFinite(lngNum) && lngNum >= -180 && lngNum <= 180;
+  const hasCoords = inLatRange && inLngRange;
+  // Radius is an opt-in filter: with coords we always sort by distance, but we only
+  // restrict by radius when the client explicitly asks for one (clamped to 500km).
+  // So "Any distance" (no radius) returns all venues nearest-first, uncapped.
+  const radiusNum = Number(filters.radius);
+  const radiusKm =
+    hasCoords && Number.isFinite(radiusNum) && radiusNum > 0 ? Math.min(radiusNum, 500) : null;
+
   const rows = await sql`
     SELECT * FROM (
       SELECT
@@ -26,21 +49,62 @@ export const listVenues = async (city, sport, priceRange, minRating) => {
         v.address,
         COALESCE(STRING_AGG(DISTINCT s.name, ', '), '') AS sport,
         COALESCE(ROUND(AVG(vf.rating), 1), 0)::double precision AS rating,
-        12 AS available_slots,
+        v.images,
+        v.city,
+        -- Informational venue-level count of free bookable hours today: priced
+        -- hourly slots within open/close, minus hours already booked. bookings are
+        -- per-sport, so we count DISTINCT booked hours (an hour booked by two sports
+        -- is one taken hour, not two) to avoid over-subtracting from the venue-wide
+        -- pricing pool. This is an approximation, not a per-court guarantee.
+        GREATEST(
+          (
+            SELECT COUNT(*)::int
+            FROM generate_series(0, 23) AS g(h)
+            WHERE make_time(g.h, 0, 0) >= v.open_time
+              AND make_time(g.h + 1, 0, 0) <= v.close_time
+              AND EXISTS (
+                SELECT 1 FROM venue_pricing vp
+                WHERE vp.venue_id = v.id
+                  AND make_time(g.h, 0, 0) >= vp.start_time
+                  AND make_time(g.h, 0, 0) < vp.end_time
+              )
+          )
+          -
+          (
+            SELECT COUNT(DISTINCT b.start_time)::int FROM bookings b
+            WHERE b.venue_id = v.id
+              AND b.booking_date = (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+              AND b.status != 'cancelled'
+          ),
+          0
+        ) AS available_slots,
         COALESCE(
           (SELECT vp.price FROM venue_pricing vp
            WHERE vp.venue_id = v.id
-             AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time >= vp.start_time
-             AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time < vp.end_time
+             AND (NOW() AT TIME ZONE ${BUSINESS_TZ})::time >= vp.start_time
+             AND (NOW() AT TIME ZONE ${BUSINESS_TZ})::time < vp.end_time
            ORDER BY vp.start_time ASC
            LIMIT 1),
           (SELECT MIN(vp2.price) FROM venue_pricing vp2 WHERE vp2.venue_id = v.id)
         ) AS price
+        ${
+          hasCoords
+            ? // Haversine (km). location is POINT(longitude, latitude): [0]=lng, [1]=lat.
+              // If seed/production data uses POINT(lat, lng), swap the [0]/[1] indices.
+              sql`, ROUND((6371 * acos(
+                LEAST(1, GREATEST(-1,
+                  cos(radians(${latNum})) * cos(radians(v.location[1]))
+                    * cos(radians(v.location[0]) - radians(${lngNum}))
+                  + sin(radians(${latNum})) * sin(radians(v.location[1]))
+                ))
+              ))::numeric, 1) AS distance`
+            : sql`, NULL::numeric AS distance`
+        }
       FROM venues v
       LEFT JOIN venue_sports vs ON vs.venue_id = v.id
       LEFT JOIN sports s ON s.id = vs.sport_id
       LEFT JOIN venue_feedback vf ON vf.venue_id = v.id
-      WHERE 1 = 1
+      WHERE v.deleted_at IS NULL
         ${trimmedCity ? sql`AND v.city = ${trimmedCity}` : sql``}
         ${
           trimmedSport
@@ -59,23 +123,27 @@ export const listVenues = async (city, sport, priceRange, minRating) => {
       ${minRatingVal !== null ? sql`AND sub.rating >= ${minRatingVal}` : sql``}
       ${maxPrice !== null ? sql`AND sub.price <= ${maxPrice}` : sql``}
       ${minPrice !== null ? sql`AND sub.price > ${minPrice}` : sql``}
-    ORDER BY sub.name;
+      ${radiusKm !== null ? sql`AND sub.distance <= ${radiusKm}` : sql``}
+    ORDER BY ${hasCoords ? sql`sub.distance ASC` : sql`sub.name`};
   `;
 
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
     address: r.address,
+    city: r.city,
+    images: r.images ?? [],
     sport: r.sport,
     rating: Number(r.rating),
     availableSlots: Number(r.available_slots),
     price: r.price == null ? null : Number(r.price),
+    distance: r.distance == null ? null : Number(r.distance),
   }));
 };
 
 export const getSlotsForVenue = async (venueId, sportId, date) => {
   const venueRows = await sql`
-    SELECT open_time, close_time FROM venues WHERE id = ${venueId}
+    SELECT open_time, close_time FROM venues WHERE id = ${venueId} AND deleted_at IS NULL
   `;
   if (!venueRows[0]) return null;
 
@@ -136,11 +204,13 @@ export const getSlotsForVenue = async (venueId, sportId, date) => {
  * @returns {Promise<object | null>}
  */
 export const getVenueById = async (id) => {
-  const [rows, sportsRows] = await Promise.all([
+  const [rows, sportsRows, pricingRows] = await Promise.all([
     sql`
       SELECT
         v.name,
+        v.images,
         v.address,
+        v.city,
         v.location,
         v.description,
         v.open_time,
@@ -156,14 +226,14 @@ export const getVenueById = async (id) => {
           (SELECT vp.price
            FROM venue_pricing vp
            WHERE vp.venue_id = v.id
-             AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time >= vp.start_time
-             AND (NOW() AT TIME ZONE 'Asia/Kolkata')::time < vp.end_time
+             AND (NOW() AT TIME ZONE ${BUSINESS_TZ})::time >= vp.start_time
+             AND (NOW() AT TIME ZONE ${BUSINESS_TZ})::time < vp.end_time
            ORDER BY vp.start_time ASC
            LIMIT 1),
           (SELECT MIN(vp2.price) FROM venue_pricing vp2 WHERE vp2.venue_id = v.id)
         ) AS price
       FROM venues v
-      WHERE v.id = ${id}
+      WHERE v.id = ${id} AND v.deleted_at IS NULL
     `,
     sql`
       SELECT s.id, s.name
@@ -172,6 +242,12 @@ export const getVenueById = async (id) => {
       WHERE vs.venue_id = ${id}
       ORDER BY s.name
     `,
+    sql`
+      SELECT start_time, end_time, price
+      FROM venue_pricing
+      WHERE venue_id = ${id}
+      ORDER BY start_time ASC
+    `,
   ]);
 
   const r = rows[0];
@@ -179,7 +255,9 @@ export const getVenueById = async (id) => {
 
   return {
     name: r.name,
+    images: r.images ?? [],
     address: r.address,
+    city: r.city,
     location: r.location,
     description: r.description,
     openTime: r.open_time,
@@ -188,5 +266,108 @@ export const getVenueById = async (id) => {
     averageFeedback: Number(r.average_feedback),
     price: r.price != null ? Number(r.price) : null,
     sports: sportsRows.map((s) => ({ id: s.id, name: s.name })),
+    pricing: pricingRows.map((p) => ({
+      startTime: String(p.start_time).slice(0, 5),
+      endTime: String(p.end_time).slice(0, 5),
+      price: Number(p.price),
+    })),
   };
+};
+
+/**
+ * Atomically insert a venue + its sports + pricing in one CTE statement.
+ * location is written POINT(lng, lat). Returns the full created venue.
+ * @param {object} data - { name, address, city, lat, lng, openTime, closeTime,
+ *   description, imageUrls: string[], sportIds: number[],
+ *   pricing: {startTime,endTime,price}[] }
+ */
+// Splits pricing rows into the three parallel arrays the `unnest(...)` bulk-insert
+// consumes. Shared by createVenue and updateVenue.
+const pricingColumns = (pricing) => ({
+  starts: pricing.map((p) => p.startTime),
+  ends: pricing.map((p) => p.endTime),
+  prices: pricing.map((p) => p.price),
+});
+
+export const createVenue = async (data) => {
+  const { starts, ends, prices } = pricingColumns(data.pricing);
+
+  const rows = await sql`
+    WITH v AS (
+      INSERT INTO venues (name, address, city, location, open_time, close_time, description, images)
+      VALUES (${data.name}, ${data.address}, ${data.city}, POINT(${data.lng}, ${data.lat}),
+              ${data.openTime}, ${data.closeTime}, ${data.description}, ${data.imageUrls})
+      RETURNING id
+    ),
+    s AS (
+      INSERT INTO venue_sports (venue_id, sport_id)
+      SELECT v.id, sid FROM v, unnest(${data.sportIds}::int[]) AS sid
+    ),
+    p AS (
+      INSERT INTO venue_pricing (venue_id, start_time, end_time, price)
+      SELECT v.id, st, et, pr
+      FROM v, unnest(${starts}::time[], ${ends}::time[], ${prices}::numeric[]) AS t(st, et, pr)
+    )
+    SELECT id FROM v;
+  `;
+  return getVenueById(rows[0].id);
+};
+
+/**
+ * Current image URLs of an ACTIVE venue, or null if it doesn't exist / is
+ * soft-deleted. Doubles as the existence check for updates and lets the caller
+ * clean up removed images from Cloudinary.
+ * @returns {Promise<string[] | null>}
+ */
+export const getVenueImages = async (id) => {
+  const rows = await sql`SELECT images FROM venues WHERE id = ${id} AND deleted_at IS NULL`;
+  return rows[0] ? (rows[0].images ?? []) : null;
+};
+
+/**
+ * Update a venue's base fields, replace its sports + pricing, and set images.
+ * Atomic via sql.transaction. The UPDATE is guarded by `deleted_at IS NULL`.
+ * Assumes the caller has already confirmed the venue exists (see getVenueImages).
+ */
+export const updateVenue = async (id, data) => {
+  const { starts, ends, prices } = pricingColumns(data.pricing);
+
+  // Every statement is gated on the venue still being active (deleted_at IS NULL),
+  // so if it is soft-deleted between the caller's precheck and this transaction the
+  // whole update no-ops instead of rewriting a deleted venue's sports/pricing.
+  await sql.transaction([
+    sql`UPDATE venues SET name = ${data.name}, address = ${data.address}, city = ${data.city},
+          location = POINT(${data.lng}, ${data.lat}), open_time = ${data.openTime},
+          close_time = ${data.closeTime}, description = ${data.description}, images = ${data.imageUrls}
+        WHERE id = ${id} AND deleted_at IS NULL`,
+    sql`DELETE FROM venue_sports
+        WHERE venue_id = ${id}
+          AND EXISTS (SELECT 1 FROM venues WHERE id = ${id} AND deleted_at IS NULL)`,
+    sql`INSERT INTO venue_sports (venue_id, sport_id)
+        SELECT v.id, sid
+        FROM (SELECT id FROM venues WHERE id = ${id} AND deleted_at IS NULL) v,
+             unnest(${data.sportIds}::int[]) AS sid`,
+    sql`DELETE FROM venue_pricing
+        WHERE venue_id = ${id}
+          AND EXISTS (SELECT 1 FROM venues WHERE id = ${id} AND deleted_at IS NULL)`,
+    sql`INSERT INTO venue_pricing (venue_id, start_time, end_time, price)
+        SELECT v.id, st, et, pr
+        FROM (SELECT id FROM venues WHERE id = ${id} AND deleted_at IS NULL) v,
+             unnest(${starts}::time[], ${ends}::time[], ${prices}::numeric[]) AS t(st, et, pr)`,
+  ]);
+
+  return getVenueById(id);
+};
+
+/**
+ * Soft delete: mark the venue deleted (idempotent — only affects an active row).
+ * Returns { id } if a row was deleted, else null. Images/history are retained.
+ */
+export const softDeleteVenue = async (id) => {
+  const rows = await sql`
+    UPDATE venues SET deleted_at = NOW()
+    WHERE id = ${id} AND deleted_at IS NULL
+    RETURNING id
+  `;
+  return rows[0] || null;
 };

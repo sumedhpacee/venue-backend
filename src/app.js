@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import multer from "multer";
 import swaggerUi from "swagger-ui-express";
 import { swaggerSpec } from "./config/swagger.js";
 
@@ -12,6 +13,7 @@ import matchesRoutes from "./routes/matches.routes.js";
 import notificationsRoutes from "./routes/notifications.routes.js";
 import discoverRoutes from "./routes/discover.routes.js";
 import groupsRoutes from "./routes/groups.routes.js";
+import sportsRoutes from "./routes/sports.routes.js";
 import { sql } from "./config/db.js";
 
 const app = express();
@@ -61,5 +63,17 @@ app.use("/api/v1/notifications", notificationsRoutes);
 
 app.use("/api/v1/discover", discoverRoutes);
 app.use("/api/v1/groups", groupsRoutes);
+app.use("/api/v1/sports", sportsRoutes);
+
+// Terminal error handler — turn multer/upload rejections (file too large, wrong
+// type, too many files) into JSON 400s instead of Express's default HTML 500.
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  if (err instanceof multer.MulterError || err?.message === "Only image uploads are allowed") {
+    return res.status(400).json({ error: err.message });
+  }
+  console.error("Unhandled error:", err);
+  return res.status(500).json({ error: "Internal server error" });
+});
 
 export default app;
