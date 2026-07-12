@@ -717,6 +717,52 @@ export const getMyJoinRequests = async (userId) => {
 };
 
 /**
+ * Get ALL incoming join requests across all matches the user created.
+ * Used by the "My Connections" screen to show received requests in one list.
+ */
+export const getAllIncomingJoinRequests = async (userId) => {
+  const rows = await sql`
+    SELECT
+      jr.*,
+      m.title AS match_title,
+      m.match_date,
+      m.start_time,
+      m.end_time,
+      m.status AS match_status,
+      s.name AS sport_name,
+      COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS requester_display_name,
+      u.photo_url AS requester_photo_url,
+      p.skill_level AS requester_skill_level
+    FROM match_join_requests jr
+    JOIN matches m ON m.id = jr.match_id
+    JOIN sports s ON s.id = m.sport_id
+    JOIN users u ON u.id = jr.requester_id
+    LEFT JOIN profiles p ON p.user_id = jr.requester_id
+    WHERE m.creator_id = ${userId}
+    ORDER BY jr.created_at DESC
+  `;
+
+  return rows.map((r) => ({
+    ...formatJoinRequest(r),
+    match: {
+      id: r.match_id,
+      title: r.match_title,
+      matchDate: r.match_date,
+      startTime: r.start_time,
+      endTime: r.end_time,
+      status: r.match_status,
+      sport: r.sport_name,
+    },
+    requester: {
+      id: r.requester_id,
+      displayName: r.requester_display_name,
+      photoUrl: r.requester_photo_url,
+      skillLevel: r.requester_skill_level,
+    },
+  }));
+};
+
+/**
  * Dismiss a match from user's feed (swipe left).
  */
 export const dismissMatch = async (userId, matchId) => {

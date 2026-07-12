@@ -11,6 +11,7 @@ import {
   respondToJoinRequest,
   getJoinRequestsForMatch,
   getMyJoinRequests,
+  getAllIncomingJoinRequests,
   dismissMatch,
 } from "../controllers/matches.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
@@ -192,6 +193,24 @@ router.get("/my/joined", requireAuth, getMyJoinedMatches);
  *         description: Server error
  */
 router.get("/my/join-requests", requireAuth, getMyJoinRequests);
+
+/**
+ * @swagger
+ * /api/v1/matches/my/incoming-requests:
+ *   get:
+ *     summary: Get all join requests received across all matches created by the user
+ *     tags: [Matches]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: List of incoming join requests with match + requester details
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.get("/my/incoming-requests", requireAuth, getAllIncomingJoinRequests);
 
 /**
  * @swagger
