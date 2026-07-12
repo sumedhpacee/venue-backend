@@ -10,6 +10,7 @@ import {
   respondToJoinRequest as respondToJoinRequestService,
   getJoinRequestsForMatch as getJoinRequestsForMatchService,
   getMyJoinRequests as getMyJoinRequestsService,
+  getAllIncomingJoinRequests as getAllIncomingJoinRequestsService,
   dismissMatch as dismissMatchService,
 } from "../services/matches.service.js";
 import { notifyUser } from "../utils/notify.js";
@@ -360,6 +361,20 @@ export const getMyJoinRequests = async (req, res) => {
   } catch (err) {
     console.error("Get my join requests error:", err);
     return res.status(500).json({ error: "Failed to fetch your join requests" });
+  }
+};
+
+/**
+ * GET /matches/my/incoming-requests
+ * Get all join requests received across all matches the user created.
+ */
+export const getAllIncomingJoinRequests = async (req, res) => {
+  try {
+    const requests = await getAllIncomingJoinRequestsService(req.userId);
+    return res.json({ joinRequests: requests });
+  } catch (err) {
+    console.error("Get all incoming join requests error:", err);
+    return res.status(500).json({ error: "Failed to fetch incoming requests" });
   }
 };
 
