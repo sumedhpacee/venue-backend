@@ -6,6 +6,7 @@ import {
   joinViaInviteLink,
   formatInviteLink,
 } from "../services/inviteLink.service.js";
+import { notifyUser } from "../utils/notify.js";
 
 const ERROR_MAP = {
   NOT_FOUND_OR_NOT_PARTICIPANT: { status: 404, message: "Group not found or you are not a member" },
@@ -92,11 +93,29 @@ export const previewLink = async (req, res) => {
 /**
  * POST /invite/:token/join
  * Join the group. Requires auth.
+ * Sends a notification to the user to trigger inbox reload via socket.
  */
 export const joinViaLink = async (req, res) => {
   const { token } = req.params;
+  const userId = req.userId;
   try {
-    const result = await joinViaInviteLink(token, req.userId);
+    const result = await joinViaInviteLink(token, userId);
+
+    // Only send notification if user was not already a member
+    if (!result.alreadyMember) {
+      // Notify the user so their inbox reloads to show the new group
+      await notifyUser(userId, {
+        type: "group_joined_via_invite",
+        title: "You joined a group!",
+        message: "Check your inbox for the new chat",
+        referenceId: result.conversationId,
+        referenceType: "conversation",
+      }).catch((err) => {
+        // Log but don't fail the request if notification fails
+        console.error("Failed to send group_joined_via_invite notification:", err.message);
+      });
+    }
+
     return res.json(result);
   } catch (err) {
     return handleError(res, err, "joinViaLink");

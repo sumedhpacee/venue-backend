@@ -96,6 +96,7 @@ const computeActions = (type, actionStatus) => {
     case "booking_confirmed":
     case "booking_cancelled":
     case "new_message":
+    case "group_joined_via_invite":
     case "system":
     default:
       return [];
@@ -128,6 +129,7 @@ const computeIconType = (type) => {
       return "connection";
 
     case "connection_accepted":
+    case "group_joined_via_invite":
       return "chat";   // show chat icon since they can now message
 
     default:
@@ -171,6 +173,7 @@ const computeTap = (type, referenceId, actorId) => {
       return referenceId ? { screen: "booking-detail", params: { bookingId: referenceId } } : null;
 
     case "new_message":
+    case "group_joined_via_invite":
       // referenceId is the conversationId
       return referenceId
         ? { screen: "conversation", params: { conversationId: referenceId } }
