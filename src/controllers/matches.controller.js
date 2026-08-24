@@ -322,6 +322,7 @@ export const respondToJoinRequest = async (req, res) => {
       REQUEST_NOT_FOUND: { status: 404, message: "Join request not found" },
       NOT_MATCH_CREATOR: { status: 403, message: "Only the match creator can respond to requests" },
       REQUEST_ALREADY_HANDLED: { status: 400, message: "This request has already been handled" },
+      MATCH_FULL: { status: 400, message: "Match is already full" },
     };
 
     const mapped = errorMap[err.message];

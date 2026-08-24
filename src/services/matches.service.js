@@ -588,38 +588,43 @@ export const respondToJoinRequest = async (requestId, creatorId, action) => {
   let matchFull = false;
 
   if (action === "accept") {
-    const newCount = req.current_players + 1;
-    const newMatchStatus = newCount >= req.max_players ? "full" : "open";
-    matchFull = newCount >= req.max_players;
-
-    // Atomic: flip the request to accepted, bump the match's player count,
-    // and add the requester to the match's group chat — in one round-trip.
+    // Atomic: guard capacity, flip the request to accepted, bump the match's
+    // player count, and add the requester to the match's group chat — in one
+    // round-trip. If a concurrent accept already filled the match,
+    // current_players < max_players is false, guarded_match returns no rows,
+    // and updated_request / the participant insert no-op instead of overfilling.
     // If the match has no companion conversation (legacy match created before
     // the chat-link migration), the match_conv CTE is empty and the participant
     // insert is a no-op; acceptance still succeeds.
-    await sql`
-      WITH updated_request AS (
-        UPDATE match_join_requests SET status = 'accepted', updated_at = NOW()
-        WHERE id = ${requestId}
-        RETURNING requester_id
-      ),
-      updated_match AS (
+    const guardRows = await sql`
+      WITH guarded_match AS (
         UPDATE matches SET
-          current_players = ${newCount},
-          status = ${newMatchStatus},
+          current_players = current_players + 1,
+          status = CASE WHEN current_players + 1 >= max_players THEN 'full' ELSE 'open' END,
           updated_at = NOW()
-        WHERE id = ${req.match_id}
-        RETURNING id
+        WHERE id = ${req.match_id} AND current_players < max_players
+        RETURNING current_players, max_players
+      ),
+      updated_request AS (
+        UPDATE match_join_requests SET status = 'accepted', updated_at = NOW()
+        WHERE id = ${requestId} AND EXISTS (SELECT 1 FROM guarded_match)
+        RETURNING requester_id
       ),
       match_conv AS (
         SELECT id FROM conversations WHERE match_id = ${req.match_id} LIMIT 1
+      ),
+      inserted_participant AS (
+        INSERT INTO conversation_participants (conversation_id, user_id)
+        SELECT mc.id, ur.requester_id
+        FROM match_conv mc
+        CROSS JOIN updated_request ur
+        ON CONFLICT DO NOTHING
       )
-      INSERT INTO conversation_participants (conversation_id, user_id)
-      SELECT mc.id, ur.requester_id
-      FROM match_conv mc
-      CROSS JOIN updated_request ur
-      ON CONFLICT DO NOTHING
+      SELECT current_players, max_players FROM guarded_match
     `;
+
+    if (guardRows.length === 0) throw new Error("MATCH_FULL");
+    matchFull = guardRows[0].current_players >= guardRows[0].max_players;
   } else {
     await sql`
       UPDATE match_join_requests SET status = ${newStatus}, updated_at = NOW()

@@ -221,42 +221,48 @@ export const respondToMergeRequest = async (requestId, creatorId, action) => {
     const memberIds = memberRows.map((r) => r.user_id);
     const memberCount = memberIds.length;
 
-    // Check there are enough slots
-    const available = req.max_players - req.current_players;
-    if (memberCount > available) throw new Error("NOT_ENOUGH_SLOTS");
-
     // Get the match's conversation for adding participants to chat
     const matchConvRows = await sql`
       SELECT id FROM conversations WHERE match_id = ${req.match_id}::uuid LIMIT 1
     `;
     const matchConvId = matchConvRows[0]?.id;
 
-    // Atomic: update merge status + add all members as accepted join requests +
-    // add to match conversation + bump current_players
-    const newPlayerCount = req.current_players + memberCount;
-    const newMatchStatus = newPlayerCount >= req.max_players ? "full" : "open";
-
-    await sql`
-      WITH update_merge AS (
+    // Atomic: guard capacity, bump current_players, update merge status, add
+    // all members as accepted join requests, and add them to the match
+    // conversation — in one round-trip. If a concurrent accept already used
+    // up the remaining slots, current_players + memberCount <= max_players is
+    // false, guarded_match returns no rows, and every dependent write below
+    // no-ops instead of overfilling the match.
+    const guardRows = await sql`
+      WITH guarded_match AS (
+        UPDATE matches
+        SET current_players = current_players + ${memberCount},
+            status = CASE WHEN current_players + ${memberCount} >= max_players THEN 'full' ELSE 'open' END,
+            updated_at = NOW()
+        WHERE id = ${req.match_id}::uuid AND current_players + ${memberCount} <= max_players
+        RETURNING current_players, max_players
+      ),
+      update_merge AS (
         UPDATE match_merge_requests
         SET status = 'accepted', updated_at = NOW()
-        WHERE id = ${requestId}::uuid
+        WHERE id = ${requestId}::uuid AND EXISTS (SELECT 1 FROM guarded_match)
       ),
       add_join_requests AS (
         INSERT INTO match_join_requests (match_id, requester_id, status)
         SELECT ${req.match_id}::uuid, unnest(${memberIds}::uuid[]), 'accepted'
+        WHERE EXISTS (SELECT 1 FROM guarded_match)
         ON CONFLICT (match_id, requester_id) DO UPDATE SET status = 'accepted', updated_at = NOW()
       ),
       add_to_chat AS (
         INSERT INTO conversation_participants (conversation_id, user_id)
         SELECT ${matchConvId}::uuid, unnest(${memberIds}::uuid[])
-        WHERE ${matchConvId}::uuid IS NOT NULL
+        WHERE ${matchConvId}::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM guarded_match)
         ON CONFLICT DO NOTHING
       )
-      UPDATE matches
-      SET current_players = ${newPlayerCount}, status = ${newMatchStatus}, updated_at = NOW()
-      WHERE id = ${req.match_id}::uuid
+      SELECT current_players, max_players FROM guarded_match
     `;
+
+    if (guardRows.length === 0) throw new Error("NOT_ENOUGH_SLOTS");
 
     return {
       status: newStatus,
@@ -266,7 +272,7 @@ export const respondToMergeRequest = async (requestId, creatorId, action) => {
       groupName: req.group_name,
       requesterId: req.requester_id,
       addedMembers: memberCount,
-      matchFull: newPlayerCount >= req.max_players,
+      matchFull: guardRows[0].current_players >= guardRows[0].max_players,
     };
   }
 
