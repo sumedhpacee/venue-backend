@@ -1,4 +1,8 @@
-export const ALLOWED_ORIGINS = ["https://pacee.in", "https://www.pacee.in", "http://localhost:3000"];
+export const ALLOWED_ORIGINS = [
+  "https://pacee.in",
+  "https://www.pacee.in",
+  "http://localhost:3000",
+];
 
 /**
  * Shared origin check for both the REST `cors` middleware and the Socket.IO
