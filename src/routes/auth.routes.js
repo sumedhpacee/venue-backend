@@ -8,6 +8,7 @@ import {
   savePhone,
 } from "../controllers/auth.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
+import { loginPhoneLimiter, authLenientLimiter } from "../middleware/rateLimit.middleware.js";
 
 const router = express.Router();
 
@@ -38,7 +39,7 @@ const router = express.Router();
  *       500:
  *         description: Server error
  */
-router.post("/sync", syncUser);
+router.post("/sync", authLenientLimiter, syncUser);
 
 /**
  * @swagger
@@ -81,7 +82,7 @@ router.post("/sync", syncUser);
  *       500:
  *         description: Server error
  */
-router.post("/login-phone", loginPhone);
+router.post("/login-phone", loginPhoneLimiter, loginPhone);
 
 /**
  * @swagger
@@ -107,7 +108,7 @@ router.post("/login-phone", loginPhone);
  *       500:
  *         description: Server error
  */
-router.post("/check-phone", checkPhone);
+router.post("/check-phone", authLenientLimiter, checkPhone);
 
 /**
  * @swagger

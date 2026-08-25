@@ -1,8 +1,10 @@
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
 import multer from "multer";
 import swaggerUi from "swagger-ui-express";
 import { swaggerSpec } from "./config/swagger.js";
+import { checkOrigin } from "./config/corsOrigins.js";
 
 import authRoutes from "./routes/auth.routes.js";
 import profileRoutes from "./routes/profile.routes.js";
@@ -18,9 +20,11 @@ import { sql } from "./config/db.js";
 
 const app = express();
 
+app.use(helmet());
+
 app.use(
   cors({
-    origin: true, // allow all origins (mobile apps connect from device IP)
+    origin: checkOrigin,
     credentials: true,
   }),
 );
@@ -71,6 +75,9 @@ app.use("/api/v1/sports", sportsRoutes);
 app.use((err, req, res, next) => {
   if (err instanceof multer.MulterError || err?.message === "Only image uploads are allowed") {
     return res.status(400).json({ error: err.message });
+  }
+  if (err?.message === "Not allowed by CORS") {
+    return res.status(403).json({ error: err.message });
   }
   console.error("Unhandled error:", err);
   return res.status(500).json({ error: "Internal server error" });
