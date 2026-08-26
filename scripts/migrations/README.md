@@ -36,3 +36,4 @@ psql $DATABASE_URL < scripts/migrations/006_chat.sql
 | `004_venues.sql`   | Venues   | `venues`, `venue_sports`, `venue_pricing`, `venue_feedback`      |
 | `005_bookings.sql` | Bookings | `bookings`                                                       |
 | `006_chat.sql`     | Chat     | `conversations`, `conversation_participants`, `messages`         |
+| `020_payments.sql` | Payments | `payments` (+ `bookings.payment_status` column)                  |
