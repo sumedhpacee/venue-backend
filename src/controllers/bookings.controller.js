@@ -1,5 +1,7 @@
 import { createBooking, cancelBooking, getMyBookings } from "../services/bookings.service.js";
 
+const BOOKING_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export const postBooking = async (req, res) => {
   try {
     const userId = req.userId;
@@ -78,12 +80,11 @@ export const deleteBooking = async (req, res) => {
     if (!userId) return res.status(401).json({ error: "Unauthorized" });
 
     const { id } = req.params;
-    const bookingId = parseInt(id, 10);
-    if (!Number.isFinite(bookingId) || bookingId < 1) {
+    if (!BOOKING_ID_RE.test(id)) {
       return res.status(400).json({ error: "Invalid booking ID" });
     }
 
-    const booking = await cancelBooking(bookingId, userId);
+    const booking = await cancelBooking(id, userId);
     if (!booking) {
       return res.status(404).json({ error: "Booking not found" });
     }
