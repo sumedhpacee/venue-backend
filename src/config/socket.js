@@ -3,13 +3,14 @@ import { registerChatHandlers } from "../socket/chat.handler.js";
 import { registerMatchHandlers } from "../socket/match.handler.js";
 import { verifyFirebaseIdToken } from "./firebase-admin.js";
 import { getUserIdByFirebaseUid } from "../services/auth.service.js";
+import { checkOrigin } from "./corsOrigins.js";
 
 let io;
 
 export const initSocket = (httpServer) => {
   io = new Server(httpServer, {
     cors: {
-      origin: true,
+      origin: checkOrigin,
       credentials: true,
     },
   });

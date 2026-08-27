@@ -28,3 +28,32 @@ httpServer.listen(PORT, "0.0.0.0", () => {
     }
   }
 });
+
+// ─── Graceful shutdown ──────────────────────────────────────────────────────
+// Neon's serverless driver (src/config/db.js) is a stateless HTTP client with
+// no persistent connection or pool (its only methods are query/unsafe/transaction,
+// no close/end) — there is nothing to close on the DB side.
+const SHUTDOWN_TIMEOUT_MS = 10_000;
+
+const shutdown = (signal) => {
+  console.log(`${signal} received, draining connections...`);
+
+  const forceExit = setTimeout(() => {
+    console.error(`Shutdown timed out after ${SHUTDOWN_TIMEOUT_MS}ms, forcing exit.`);
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+
+  httpServer.close((err) => {
+    clearTimeout(forceExit);
+    if (err) {
+      console.error("Error while closing server:", err);
+      process.exit(1);
+      return;
+    }
+    console.log("Server closed cleanly.");
+    process.exit(0);
+  });
+};
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));

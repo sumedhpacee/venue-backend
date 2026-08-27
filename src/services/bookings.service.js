@@ -33,7 +33,7 @@ export const createBooking = async ({
     throw new Error("No pricing available for this venue at the selected time");
   }
 
-  await sql`
+  const rows = await sql`
     INSERT INTO bookings (user_id, venue_id, sport_id, booking_date, start_time, end_time, price)
     VALUES (
       ${userId},
@@ -44,9 +44,10 @@ export const createBooking = async ({
       ${endTime}::time,
       ${price}
     )
+    RETURNING id
   `;
 
-  return { status: "Booking Confirmed Successfully" };
+  return { id: rows[0].id, status: "Booking Confirmed Successfully" };
 };
 
 export const getMyBookings = async (userId) => {
@@ -58,6 +59,7 @@ export const getMyBookings = async (userId) => {
       b.end_time,
       b.price,
       b.status,
+      b.payment_status,
       b.created_at,
       v.name    AS venue_name,
       v.address AS venue_address,
@@ -76,6 +78,7 @@ export const getMyBookings = async (userId) => {
     endTime: r.end_time,
     price: Number(r.price),
     status: r.status,
+    paymentStatus: r.payment_status,
     createdAt: r.created_at,
     venueName: r.venue_name,
     venueAddress: r.venue_address,

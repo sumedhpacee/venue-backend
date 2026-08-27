@@ -28,6 +28,7 @@ const options = {
     "./src/routes/profile.routes.js",
     "./src/routes/venues.routes.js",
     "./src/routes/bookings.routes.js",
+    "./src/routes/payments.routes.js",
     "./src/routes/chat.routes.js",
     "./src/routes/matches.routes.js",
     "./src/routes/notifications.routes.js",

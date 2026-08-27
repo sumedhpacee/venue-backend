@@ -1,13 +1,16 @@
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
 import multer from "multer";
 import swaggerUi from "swagger-ui-express";
 import { swaggerSpec } from "./config/swagger.js";
+import { checkOrigin } from "./config/corsOrigins.js";
 
 import authRoutes from "./routes/auth.routes.js";
 import profileRoutes from "./routes/profile.routes.js";
 import venuesRoutes from "./routes/venues.routes.js";
 import bookingsRoutes from "./routes/bookings.routes.js";
+import paymentsRoutes from "./routes/payments.routes.js";
 import chatRoutes from "./routes/chat.routes.js";
 import matchesRoutes from "./routes/matches.routes.js";
 import notificationsRoutes from "./routes/notifications.routes.js";
@@ -18,14 +21,26 @@ import { sql } from "./config/db.js";
 
 const app = express();
 
+app.use(helmet());
+
 app.use(
   cors({
-    origin: true, // allow all origins (mobile apps connect from device IP)
+    origin: checkOrigin,
     credentials: true,
   }),
 );
 
-app.use(express.json());
+// `verify` stashes the raw request bytes on req.rawBody alongside the usual
+// parsed req.body — needed by the Razorpay webhook route to HMAC the exact
+// bytes Razorpay signed (JSON.stringify(req.body) is not guaranteed to
+// reproduce the original byte sequence). Negligible cost for every other route.
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  }),
+);
 
 app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.get("/api/docs.json", (_req, res) => res.json(swaggerSpec));
@@ -57,6 +72,9 @@ app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/profile", profileRoutes);
 app.use("/api/v1/venues", venuesRoutes);
 app.use("/api/v1/bookings", bookingsRoutes);
+// paymentsRoutes defines its own full paths (/bookings/:id/..., /payments/webhook)
+// so it's mounted at the bare /api/v1 root — see payments.routes.js.
+app.use("/api/v1", paymentsRoutes);
 app.use("/api/v1/chat", chatRoutes);
 app.use("/api/v1/matches", matchesRoutes);
 app.use("/api/v1/notifications", notificationsRoutes);
@@ -71,6 +89,9 @@ app.use("/api/v1/sports", sportsRoutes);
 app.use((err, req, res, next) => {
   if (err instanceof multer.MulterError || err?.message === "Only image uploads are allowed") {
     return res.status(400).json({ error: err.message });
+  }
+  if (err?.message === "Not allowed by CORS") {
+    return res.status(403).json({ error: err.message });
   }
   console.error("Unhandled error:", err);
   return res.status(500).json({ error: "Internal server error" });
