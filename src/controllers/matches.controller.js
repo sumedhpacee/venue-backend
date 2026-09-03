@@ -135,7 +135,7 @@ export const getMatchById = async (req, res) => {
   const { matchId } = req.params;
 
   try {
-    const match = await getMatchByIdService(matchId);
+    const match = await getMatchByIdService(matchId, req.userId);
     if (!match) return res.status(404).json({ error: "Match not found" });
     return res.json({ match });
   } catch (err) {

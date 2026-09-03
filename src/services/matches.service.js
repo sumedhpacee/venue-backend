@@ -231,8 +231,18 @@ export const createMatch = async ({
 
 /**
  * Get a single match by ID with creator info.
+ *
+ * Visibility: same public/group_only inclusion rule as getMatchesFeed
+ * (group_only is not yet actually membership-checked there either — see
+ * that function's doc comment), plus the creator can always see their own
+ * match regardless of visibility. Anything else (private, and not the
+ * requester's own) is treated as not found, matching this codebase's
+ * existing convention of returning null rather than a separate 403 for an
+ * unauthorized by-ID lookup (see bookings.service.js, updateMatch/
+ * cancelMatch below) — this also avoids letting the response confirm
+ * whether a private match with that ID exists.
  */
-export const getMatchById = async (matchId) => {
+export const getMatchById = async (matchId, requesterId) => {
   const rows = await sql`
     SELECT
       m.*,
@@ -247,6 +257,11 @@ export const getMatchById = async (matchId) => {
     LEFT JOIN profiles p ON p.user_id = m.creator_id
     LEFT JOIN conversations c ON c.match_id = m.id
     WHERE m.id = ${matchId}
+      AND (
+        m.visibility = 'public'
+        OR m.visibility = 'group_only'
+        OR m.creator_id = ${requesterId}
+      )
     LIMIT 1
   `;
 
