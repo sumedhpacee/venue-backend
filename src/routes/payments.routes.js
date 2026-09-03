@@ -5,6 +5,11 @@ import {
   postRazorpayWebhook,
 } from "../controllers/payments.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
+import {
+  createPaymentOrderLimiter,
+  verifyPaymentLimiter,
+  webhookLimiter,
+} from "../middleware/rateLimit.middleware.js";
 
 const router = express.Router();
 
@@ -43,7 +48,12 @@ const router = express.Router();
  *       500:
  *         description: Server error
  */
-router.post("/bookings/:id/create-payment-order", requireAuth, postCreatePaymentOrder);
+router.post(
+  "/bookings/:id/create-payment-order",
+  requireAuth,
+  createPaymentOrderLimiter,
+  postCreatePaymentOrder
+);
 
 /**
  * @swagger
@@ -87,7 +97,7 @@ router.post("/bookings/:id/create-payment-order", requireAuth, postCreatePayment
  *       500:
  *         description: Server error
  */
-router.post("/bookings/:id/verify-payment", requireAuth, postVerifyPayment);
+router.post("/bookings/:id/verify-payment", requireAuth, verifyPaymentLimiter, postVerifyPayment);
 
 /**
  * @swagger
@@ -110,6 +120,6 @@ router.post("/bookings/:id/verify-payment", requireAuth, postVerifyPayment);
  *       500:
  *         description: Server error or webhook not configured
  */
-router.post("/payments/webhook", postRazorpayWebhook);
+router.post("/payments/webhook", webhookLimiter, postRazorpayWebhook);
 
 export default router;

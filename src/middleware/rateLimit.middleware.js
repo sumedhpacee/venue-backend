@@ -27,3 +27,59 @@ export const authLenientLimiter = rateLimit({
     res.status(429).json({ error: "Too many requests. Please try again later." });
   },
 });
+
+/**
+ * create-payment-order is auth-gated and user-facing. Legitimate use can
+ * retry a few times (switching venue/time before paying, abandoned
+ * checkout), so this stays loose enough not to interfere with that.
+ */
+export const createPaymentOrderLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many payment order requests. Please try again in 15 minutes." });
+  },
+});
+
+/**
+ * verify-payment accepts a client-supplied razorpay_signature. A legitimate
+ * checkout only calls this once per successful payment, so it gets a
+ * tighter cap than create-payment-order. This bounds request volume, not
+ * brute-force risk — the HMAC signature itself isn't guessable at any rate
+ * this limiter would ever allow.
+ */
+export const verifyPaymentLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 8,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many payment verification attempts. Please try again in 15 minutes." });
+  },
+});
+
+/**
+ * The Razorpay webhook is public (authenticated only by HMAC signature, not
+ * a bearer token) and is called by Razorpay's own servers on behalf of the
+ * whole platform, not by any single end user — so it can't be keyed per-user
+ * and its legitimate volume isn't bounded by one user's activity.
+ *
+ * Assumption, not verified against Razorpay's current docs from inside this
+ * change: a failed delivery is retried repeatedly by Razorpay over an
+ * extended window (on the order of hours), not a tight rapid loop. This
+ * limit is set generously (well above any single event's retry volume) to
+ * absorb that plus concurrent events across all users, while still
+ * rejecting an actual flood. Revisit the exact number once real webhook
+ * volume in production is known.
+ */
+export const webhookLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many requests." });
+  },
+});
