@@ -200,10 +200,10 @@ return res.status(400).json({ error: "Descriptive error message" });
 return res.status(401).json({ error: "..." });
 return res.status(404).json({ error: "Resource not found" });
 return res.status(409).json({ error: "Conflict description" });
-return res.status(500).json({ error: err.message || "Fallback message" });
+return sendUnexpectedError(res, "Descriptive context", err, "Fallback message");
 ```
 
-**Never expose raw stack traces or internal error objects to the client.**
+**Never expose raw stack traces or internal error objects to the client — this is why the unexpected/fallback branch uses `sendUnexpectedError` (`src/utils/errorResponse.js`) instead of `err.message`.** It logs full error context server-side and always returns a fixed, caller-supplied message. Known/expected errors (`err.message === "BOOKING_NOT_FOUND"`, an `ERROR_MAP` lookup, etc.) are unaffected — keep handling those with their own specific status/message before falling through to `sendUnexpectedError`.
 
 ### Status Codes
 
@@ -286,17 +286,27 @@ const result = await sql(`SELECT * FROM users WHERE id = '${userId}'`);
 
 ### Error Handling (Controllers)
 
-Every controller must wrap its logic in `try/catch`:
+Every controller must wrap its logic in `try/catch`. Handle known/expected errors
+(`err.message === "BOOKING_NOT_FOUND"`, an `ERROR_MAP` lookup, etc.) with their own
+specific status/message first; the final fallback branch — for anything
+unexpected — must go through `sendUnexpectedError` (`src/utils/errorResponse.js`),
+never `res.status(500).json({ error: err.message })`. It logs full error context
+server-side and always returns a fixed message, so an unexpected error (e.g. a raw
+Postgres error) never leaks internal details to the client:
 
 ```js
+import { sendUnexpectedError } from "../utils/errorResponse.js";
+
 export const myHandler = async (req, res) => {
   try {
     // 1. validate input
     // 2. call service
     // 3. return response
   } catch (err) {
-    console.error("Descriptive context:", err);
-    return res.status(500).json({ error: err.message || "Fallback message" });
+    if (err.message === "SOME_KNOWN_ERROR") {
+      return res.status(400).json({ error: "Descriptive error message" });
+    }
+    return sendUnexpectedError(res, "Descriptive context", err, "Fallback message");
   }
 };
 ```

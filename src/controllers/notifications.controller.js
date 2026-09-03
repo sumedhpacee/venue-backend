@@ -11,6 +11,7 @@ import { respondToJoinRequest as respondToJoinRequestService } from "../services
 import { acceptConnectionRequest, declineConnectionRequest } from "../services/discover.service.js";
 import { notifyUser } from "../utils/notify.js";
 import { sql } from "../config/db.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 /**
  * GET /notifications
  * Paginated notification list.
@@ -34,8 +35,7 @@ export const getNotifications = async (req, res) => {
 
     return res.json(result);
   } catch (err) {
-    console.error("Get notifications error:", err);
-    return res.status(500).json({ error: "Failed to fetch notifications" });
+    return sendUnexpectedError(res, "Get notifications error", err, "Failed to fetch notifications");
   }
 };
 
@@ -47,8 +47,7 @@ export const getUnreadCount = async (req, res) => {
     const count = await getUnreadCountService(req.userId);
     return res.json({ unreadCount: count });
   } catch (err) {
-    console.error("Get unread count error:", err);
-    return res.status(500).json({ error: "Failed to fetch unread count" });
+    return sendUnexpectedError(res, "Get unread count error", err, "Failed to fetch unread count");
   }
 };
 
@@ -63,8 +62,7 @@ export const markAsRead = async (req, res) => {
     if (!success) return res.status(404).json({ error: "Notification not found" });
     return res.json({ ok: true });
   } catch (err) {
-    console.error("Mark as read error:", err);
-    return res.status(500).json({ error: "Failed to mark notification as read" });
+    return sendUnexpectedError(res, "Mark as read error", err, "Failed to mark notification as read");
   }
 };
 
@@ -76,8 +74,7 @@ export const markAllAsRead = async (req, res) => {
     const count = await markAllAsReadService(req.userId);
     return res.json({ markedRead: count });
   } catch (err) {
-    console.error("Mark all as read error:", err);
-    return res.status(500).json({ error: "Failed to mark notifications as read" });
+    return sendUnexpectedError(res, "Mark all as read error", err, "Failed to mark notifications as read");
   }
 };
 
@@ -92,8 +89,7 @@ export const deleteNotification = async (req, res) => {
     if (!success) return res.status(404).json({ error: "Notification not found" });
     return res.json({ ok: true });
   } catch (err) {
-    console.error("Delete notification error:", err);
-    return res.status(500).json({ error: "Failed to delete notification" });
+    return sendUnexpectedError(res, "Delete notification error", err, "Failed to delete notification");
   }
 };
 
@@ -152,8 +148,7 @@ export const handleNotificationAction = async (req, res) => {
       }
     }
   } catch (err) {
-    console.error("Handle notification action error:", err);
-    return res.status(500).json({ error: "Failed to perform action" });
+    return sendUnexpectedError(res, "Handle notification action error", err, "Failed to perform action");
   }
 };
 

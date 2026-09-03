@@ -4,6 +4,7 @@ import {
   getMyBookings,
   getBookingById,
 } from "../services/bookings.service.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 const BOOKING_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -61,8 +62,7 @@ export const postBooking = async (req, res) => {
     if (err.code === "23505") {
       return res.status(409).json({ error: "This slot is already booked" });
     }
-    console.error("Create booking error:", err);
-    return res.status(500).json({ error: "Internal server error" });
+    return sendUnexpectedError(res, "Create booking error", err);
   }
 };
 
@@ -74,8 +74,7 @@ export const getBookings = async (req, res) => {
     const bookings = await getMyBookings(userId);
     return res.json({ bookings });
   } catch (err) {
-    console.error("Get bookings error:", err);
-    return res.status(500).json({ error: err.message || "Failed to fetch bookings" });
+    return sendUnexpectedError(res, "Get bookings error", err, "Failed to fetch bookings");
   }
 };
 
@@ -95,8 +94,7 @@ export const getBooking = async (req, res) => {
     }
     return res.json({ booking });
   } catch (err) {
-    console.error("Get booking error:", err);
-    return res.status(500).json({ error: "Failed to fetch booking" });
+    return sendUnexpectedError(res, "Get booking error", err, "Failed to fetch booking");
   }
 };
 
@@ -116,7 +114,6 @@ export const deleteBooking = async (req, res) => {
     }
     return res.json({ booking });
   } catch (err) {
-    console.error("Cancel booking error:", err);
-    return res.status(500).json({ error: err.message || "Failed to cancel booking" });
+    return sendUnexpectedError(res, "Cancel booking error", err, "Failed to cancel booking");
   }
 };

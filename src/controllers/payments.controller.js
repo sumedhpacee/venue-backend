@@ -4,6 +4,7 @@ import {
   verifyWebhookSignature,
   markOrderPaidFromWebhook,
 } from "../services/payments.service.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 const BOOKING_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -33,8 +34,7 @@ export const postCreatePaymentOrder = async (req, res) => {
       console.error("Create payment order error: Razorpay is not configured");
       return res.status(500).json({ error: "Payment gateway is not configured" });
     }
-    console.error("Create payment order error:", err);
-    return res.status(500).json({ error: err.message || "Failed to create payment order" });
+    return sendUnexpectedError(res, "Create payment order error", err, "Failed to create payment order");
   }
 };
 
@@ -76,8 +76,7 @@ export const postVerifyPayment = async (req, res) => {
       console.error("Verify payment error: Razorpay is not configured");
       return res.status(500).json({ error: "Payment gateway is not configured" });
     }
-    console.error("Verify payment error:", err);
-    return res.status(500).json({ error: err.message || "Failed to verify payment" });
+    return sendUnexpectedError(res, "Verify payment error", err, "Failed to verify payment");
   }
 };
 
@@ -137,7 +136,6 @@ export const postRazorpayWebhook = async (req, res) => {
 
     return res.status(200).json({ received: true });
   } catch (err) {
-    console.error("Razorpay webhook error:", err);
-    return res.status(500).json({ error: "Webhook processing failed" });
+    return sendUnexpectedError(res, "Razorpay webhook error", err, "Webhook processing failed");
   }
 };

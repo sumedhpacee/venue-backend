@@ -11,6 +11,7 @@ import {
   uploadBufferToCloudinary,
   destroyCloudinaryUrls,
 } from "../utils/cloudinary.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 /**
  * GET /api/v1/venues?city=...
@@ -36,8 +37,7 @@ export const getVenues = async (req, res) => {
     const venues = await listVenues({ city, sport, priceRange, minRating, ...coords });
     return res.json({ venues });
   } catch (err) {
-    console.error("Get venues error:", err);
-    return res.status(500).json({ error: err.message || "Failed to fetch venues" });
+    return sendUnexpectedError(res, "Get venues error", err, "Failed to fetch venues");
   }
 };
 
@@ -56,8 +56,7 @@ export const getVenue = async (req, res) => {
     }
     return res.json(venue);
   } catch (err) {
-    console.error("Get venue error:", err);
-    return res.status(500).json({ error: err.message || "Failed to fetch venue" });
+    return sendUnexpectedError(res, "Get venue error", err, "Failed to fetch venue");
   }
 };
 
@@ -92,8 +91,7 @@ export const getVenueSlots = async (req, res) => {
     if (err.message === "SPORT_NOT_AVAILABLE") {
       return res.status(400).json({ error: "Given sport is not available at this venue" });
     }
-    console.error("Get venue slots error:", err);
-    return res.status(500).json({ error: err.message || "Failed to fetch slots" });
+    return sendUnexpectedError(res, "Get venue slots error", err, "Failed to fetch slots");
   }
 };
 
@@ -191,8 +189,7 @@ export const postVenue = async (req, res) => {
     // The DB insert failed after images were uploaded — clean them up so they
     // don't orphan in Cloudinary.
     await destroyCloudinaryUrls(uploaded);
-    console.error("Create venue error:", err);
-    return res.status(500).json({ error: err.message || "Failed to create venue" });
+    return sendUnexpectedError(res, "Create venue error", err, "Failed to create venue");
   }
 };
 
@@ -235,8 +232,7 @@ export const putVenue = async (req, res) => {
     return res.json(venue);
   } catch (err) {
     await destroyCloudinaryUrls(uploaded);
-    console.error("Update venue error:", err);
-    return res.status(500).json({ error: err.message || "Failed to update venue" });
+    return sendUnexpectedError(res, "Update venue error", err, "Failed to update venue");
   }
 };
 
@@ -251,7 +247,6 @@ export const deleteVenue = async (req, res) => {
     if (!deleted) return res.status(404).json({ error: "Venue not found" });
     return res.status(204).end();
   } catch (err) {
-    console.error("Delete venue error:", err);
-    return res.status(500).json({ error: err.message || "Failed to delete venue" });
+    return sendUnexpectedError(res, "Delete venue error", err, "Failed to delete venue");
   }
 };

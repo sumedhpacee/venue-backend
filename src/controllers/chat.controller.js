@@ -15,6 +15,7 @@ import {
 } from "../services/chat.service.js";
 import { parseSearchParams } from "../utils/chatSearchParams.js";
 import { getIO } from "../config/socket.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 export const getOrCreateConversation = async (req, res) => {
   try {
@@ -25,8 +26,7 @@ export const getOrCreateConversation = async (req, res) => {
     const conversationId = await getOrCreateDmConversation(userId, recipientId);
     return res.status(201).json({ conversation: { id: conversationId } });
   } catch (err) {
-    console.error("getOrCreateConversation error:", err);
-    return res.status(500).json({ error: err.message || "Failed to get or create conversation" });
+    return sendUnexpectedError(res, "getOrCreateConversation error", err, "Failed to get or create conversation");
   }
 };
 
@@ -36,8 +36,7 @@ export const listConversations = async (req, res) => {
     const conversations = await getUserConversationsEnhanced(userId);
     return res.json({ conversations });
   } catch (err) {
-    console.error("listConversations error:", err);
-    return res.status(500).json({ error: err.message || "Failed to list conversations" });
+    return sendUnexpectedError(res, "listConversations error", err, "Failed to list conversations");
   }
 };
 
@@ -50,8 +49,7 @@ export const searchConversations = async (req, res) => {
     const { conversations, hasMore } = await searchUserConversations(req.userId, q, limit, offset);
     return res.json({ conversations, pagination: { hasMore } });
   } catch (err) {
-    console.error("searchConversations error:", err);
-    return res.status(500).json({ error: err.message || "Failed to search conversations" });
+    return sendUnexpectedError(res, "searchConversations error", err, "Failed to search conversations");
   }
 };
 
@@ -69,8 +67,7 @@ export const getMessages = async (req, res) => {
     const messages = await getConversationMessages(conversationId, parsedLimit, before || null);
     return res.json({ messages });
   } catch (err) {
-    console.error("getMessages error:", err);
-    return res.status(500).json({ error: err.message || "Failed to fetch messages" });
+    return sendUnexpectedError(res, "getMessages error", err, "Failed to fetch messages");
   }
 };
 
@@ -90,8 +87,7 @@ export const sendMessageRest = async (req, res) => {
     }
     return res.status(201).json({ message: result.message });
   } catch (err) {
-    console.error("sendMessageRest error:", err);
-    return res.status(500).json({ error: err.message || "Failed to send message" });
+    return sendUnexpectedError(res, "sendMessageRest error", err, "Failed to send message");
   }
 };
 
@@ -102,8 +98,7 @@ export const markRead = async (req, res) => {
     await markConversationRead(conversationId, userId);
     return res.json({ ok: true });
   } catch (err) {
-    console.error("markRead error:", err);
-    return res.status(500).json({ error: err.message || "Failed to mark as read" });
+    return sendUnexpectedError(res, "markRead error", err, "Failed to mark as read");
   }
 };
 
@@ -113,8 +108,7 @@ export const searchUsers = async (req, res) => {
     const users = await searchConnectionsService(req.userId, q, 20);
     res.json({ users });
   } catch (err) {
-    console.error("Search connections error:", err);
-    res.status(500).json({ error: "Failed to search connections" });
+    sendUnexpectedError(res, "Search connections error", err, "Failed to search connections");
   }
 };
 
@@ -144,8 +138,7 @@ export const addParticipant = async (req, res) => {
   } catch (err) {
     const mapped = ADD_PARTICIPANT_ERROR_MAP[err.message];
     if (mapped) return res.status(mapped.status).json({ error: mapped.message });
-    console.error("addParticipant error:", err);
-    return res.status(500).json({ error: "Failed to add participant" });
+    return sendUnexpectedError(res, "addParticipant error", err, "Failed to add participant");
   }
 };
 
@@ -164,8 +157,7 @@ export const getConversationDetails = async (req, res) => {
       return res.status(403).json({ error: "Not a participant" });
     if (err.message === "CONVERSATION_NOT_FOUND")
       return res.status(404).json({ error: "Conversation not found" });
-    console.error("getConversationDetails error:", err);
-    return res.status(500).json({ error: "Failed to fetch conversation details" });
+    return sendUnexpectedError(res, "getConversationDetails error", err, "Failed to fetch conversation details");
   }
 };
 
@@ -196,8 +188,7 @@ export const updateConversation = async (req, res) => {
     };
     const mapped = map[err.message];
     if (mapped) return res.status(mapped.status).json({ error: mapped.message });
-    console.error("updateConversation error:", err);
-    return res.status(500).json({ error: "Failed to update conversation" });
+    return sendUnexpectedError(res, "updateConversation error", err, "Failed to update conversation");
   }
 };
 
@@ -225,8 +216,7 @@ export const createGroupConversation = async (req, res) => {
     );
     return res.status(201).json({ conversation: { id: conversationId } });
   } catch (err) {
-    console.error("createGroupConversation error:", err);
-    return res.status(500).json({ error: err.message || "Failed to create group" });
+    return sendUnexpectedError(res, "createGroupConversation error", err, "Failed to create group");
   }
 };
 
@@ -254,7 +244,6 @@ export const removeParticipant = async (req, res) => {
     };
     const mapped = map[err.message];
     if (mapped) return res.status(mapped.status).json({ error: mapped.message });
-    console.error("removeParticipant error:", err);
-    return res.status(500).json({ error: "Failed to remove participant" });
+    return sendUnexpectedError(res, "removeParticipant error", err, "Failed to remove participant");
   }
 };

@@ -6,14 +6,14 @@ import {
 } from "../services/discover.service.js";
 import { notifyUser } from "../utils/notify.js";
 import { validateSwipeInput, validateSwipeTarget } from "../utils/discoverValidation.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 export const listPlayers = async (req, res) => {
   try {
     const players = await getDiscoverPlayers(req.userId);
     res.json({ players });
   } catch (err) {
-    console.error("listPlayers error:", err);
-    res.status(500).json({ error: "Failed to fetch players" });
+    sendUnexpectedError(res, "listPlayers error", err, "Failed to fetch players");
   }
 };
 
@@ -38,8 +38,7 @@ export const swipe = async (req, res) => {
     const { notify: _notify, ...clientResult } = result;
     res.json(clientResult);
   } catch (err) {
-    console.error("swipe error:", err);
-    res.status(500).json({ error: "Failed to record swipe" });
+    sendUnexpectedError(res, "swipe error", err, "Failed to record swipe");
   }
 };
 
@@ -53,8 +52,7 @@ export const unswipe = async (req, res) => {
     const result = await removeSwipe(req.userId, swipeeId);
     res.json(result);
   } catch (err) {
-    console.error("unswipe error:", err);
-    res.status(500).json({ error: "Failed to undo swipe" });
+    sendUnexpectedError(res, "unswipe error", err, "Failed to undo swipe");
   }
 };
 
@@ -63,7 +61,6 @@ export const listConnections = async (req, res) => {
     const connections = await getUserConnections(req.userId);
     res.json({ connections });
   } catch (err) {
-    console.error("listConnections error:", err);
-    res.status(500).json({ error: "Failed to fetch connections" });
+    sendUnexpectedError(res, "listConnections error", err, "Failed to fetch connections");
   }
 };

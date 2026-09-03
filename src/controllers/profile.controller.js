@@ -8,6 +8,7 @@ import {
   removeProfilePhotoUrl,
 } from "../services/profile.services.js";
 import cloudinary from "../config/cloudinary.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 /**
  * GET /profile/me
@@ -30,8 +31,7 @@ export const getMyProfile = async (req, res) => {
 
     return res.json({ profile });
   } catch (err) {
-    console.error("Get profile error:", err);
-    return res.status(500).json({ error: err.message || "Failed to fetch profile" });
+    return sendUnexpectedError(res, "Get profile error", err, "Failed to fetch profile");
   }
 };
 
@@ -66,8 +66,7 @@ export const updateMyProfile = async (req, res) => {
 
     return res.json({ profile: updatedProfile });
   } catch (err) {
-    console.error("Update profile error:", err);
-    return res.status(500).json({ error: err.message || "Failed to update profile" });
+    return sendUnexpectedError(res, "Update profile error", err, "Failed to update profile");
   }
 };
 
@@ -94,8 +93,7 @@ export const updateBasicInfo = async (req, res) => {
     `;
     res.json({ message: "Basic info saved" });
   } catch (err) {
-    console.error("Update basic info error:", err);
-    res.status(500).json({ error: err.message || "Unknown error" });
+    sendUnexpectedError(res, "Update basic info error", err, "Unknown error");
   }
 };
 
@@ -116,8 +114,7 @@ export const updateSkill = async (req, res) => {
     `;
     res.json({ message: "Skill updated" });
   } catch (err) {
-    console.error("Update skill error:", err);
-    res.status(500).json({ error: err.message });
+    sendUnexpectedError(res, "Update skill error", err, "Failed to update skill");
   }
 };
 
@@ -145,8 +142,7 @@ export const updateSports = async (req, res) => {
 
     res.json({ message: "Sports updated" });
   } catch (err) {
-    console.error("Update sports error:", err);
-    res.status(500).json({ error: err.message });
+    sendUnexpectedError(res, "Update sports error", err, "Failed to update sports");
   }
 };
 
@@ -167,8 +163,7 @@ export const updateLocation = async (req, res) => {
     `;
     res.json({ message: "Location updated" });
   } catch (err) {
-    console.error("Update location error:", err);
-    res.status(500).json({ error: err.message });
+    sendUnexpectedError(res, "Update location error", err, "Failed to update location");
   }
 };
 
@@ -201,8 +196,7 @@ export const uploadProfilePhoto = async (req, res) => {
     const photoUrl = await updateProfilePhotoUrl(userId, result.secure_url);
     return res.json({ photoUrl });
   } catch (err) {
-    console.error("Upload profile photo error:", err);
-    return res.status(500).json({ error: err.message || "Failed to upload photo" });
+    return sendUnexpectedError(res, "Upload profile photo error", err, "Failed to upload photo");
   }
 };
 
@@ -222,8 +216,7 @@ export const deleteProfilePhoto = async (req, res) => {
 
     return res.json({ message: "Profile photo removed" });
   } catch (err) {
-    console.error("Delete profile photo error:", err);
-    return res.status(500).json({ error: err.message || "Failed to remove photo" });
+    return sendUnexpectedError(res, "Delete profile photo error", err, "Failed to remove photo");
   }
 };
 
@@ -244,8 +237,7 @@ export const updateBio = async (req, res) => {
     `;
     res.json({ message: "Bio updated" });
   } catch (err) {
-    console.error("Update bio error:", err);
-    res.status(500).json({ error: err.message });
+    sendUnexpectedError(res, "Update bio error", err, "Failed to update bio");
   }
 };
 
@@ -261,7 +253,6 @@ export const getProfileById = async (req, res) => {
     if (!profile) return res.status(404).json({ error: "Profile not found" });
     return res.json({ profile });
   } catch (err) {
-    console.error("Get profile by id error:", err);
-    return res.status(500).json({ error: "Failed to fetch profile" });
+    return sendUnexpectedError(res, "Get profile by id error", err, "Failed to fetch profile");
   }
 };
