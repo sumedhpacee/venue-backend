@@ -1,4 +1,9 @@
-import { createBooking, cancelBooking, getMyBookings } from "../services/bookings.service.js";
+import {
+  createBooking,
+  cancelBooking,
+  getMyBookings,
+  getBookingById,
+} from "../services/bookings.service.js";
 
 const BOOKING_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -71,6 +76,27 @@ export const getBookings = async (req, res) => {
   } catch (err) {
     console.error("Get bookings error:", err);
     return res.status(500).json({ error: err.message || "Failed to fetch bookings" });
+  }
+};
+
+export const getBooking = async (req, res) => {
+  try {
+    const userId = req.userId;
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
+
+    const { id } = req.params;
+    if (!BOOKING_ID_RE.test(id)) {
+      return res.status(400).json({ error: "Invalid booking ID" });
+    }
+
+    const booking = await getBookingById(id, userId);
+    if (!booking) {
+      return res.status(404).json({ error: "Booking not found" });
+    }
+    return res.json({ booking });
+  } catch (err) {
+    console.error("Get booking error:", err);
+    return res.status(500).json({ error: "Failed to fetch booking" });
   }
 };
 

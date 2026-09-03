@@ -50,6 +50,22 @@ export const createBooking = async ({
   return { id: rows[0].id, status: "Booking Confirmed Successfully" };
 };
 
+// Shared by getMyBookings and getBookingById so the list and single-booking
+// response shapes can't drift apart from each other.
+const mapBookingRow = (r) => ({
+  id: r.id,
+  bookingDate: r.booking_date,
+  startTime: r.start_time,
+  endTime: r.end_time,
+  price: Number(r.price),
+  status: r.status,
+  paymentStatus: r.payment_status,
+  createdAt: r.created_at,
+  venueName: r.venue_name,
+  venueAddress: r.venue_address,
+  sportName: r.sport_name,
+});
+
 export const getMyBookings = async (userId) => {
   const rows = await sql`
     SELECT
@@ -71,19 +87,34 @@ export const getMyBookings = async (userId) => {
     ORDER BY b.booking_date DESC, b.start_time DESC
   `;
 
-  return rows.map((r) => ({
-    id: r.id,
-    bookingDate: r.booking_date,
-    startTime: r.start_time,
-    endTime: r.end_time,
-    price: Number(r.price),
-    status: r.status,
-    paymentStatus: r.payment_status,
-    createdAt: r.created_at,
-    venueName: r.venue_name,
-    venueAddress: r.venue_address,
-    sportName: r.sport_name,
-  }));
+  return rows.map(mapBookingRow);
+};
+
+/**
+ * Single booking, ownership-scoped — same 404-for-not-found-or-not-yours
+ * pattern as the rest of this file (no separate 403; see cancelBooking).
+ */
+export const getBookingById = async (bookingId, userId) => {
+  const rows = await sql`
+    SELECT
+      b.id,
+      b.booking_date,
+      b.start_time,
+      b.end_time,
+      b.price,
+      b.status,
+      b.payment_status,
+      b.created_at,
+      v.name    AS venue_name,
+      v.address AS venue_address,
+      s.name    AS sport_name
+    FROM bookings b
+    JOIN venues v ON v.id = b.venue_id
+    JOIN sports s ON s.id = b.sport_id
+    WHERE b.id = ${bookingId} AND b.user_id = ${userId}
+  `;
+
+  return rows[0] ? mapBookingRow(rows[0]) : null;
 };
 
 export const cancelBooking = async (bookingId, userId) => {

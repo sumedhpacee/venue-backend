@@ -1,5 +1,10 @@
 import express from "express";
-import { postBooking, getBookings, deleteBooking } from "../controllers/bookings.controller.js";
+import {
+  postBooking,
+  getBookings,
+  getBooking,
+  deleteBooking,
+} from "../controllers/bookings.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 
 const router = express.Router();
@@ -65,6 +70,36 @@ router.get("/me", getBookings);
  *         description: Server error
  */
 router.post("/", postBooking);
+
+/**
+ * @swagger
+ * /api/v1/bookings/{id}:
+ *   get:
+ *     summary: Get a single booking by ID (ownership-scoped)
+ *     tags: [Bookings]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: Booking ID
+ *     responses:
+ *       200:
+ *         description: Booking object
+ *       400:
+ *         description: Invalid booking ID
+ *       401:
+ *         description: Missing or invalid token
+ *       404:
+ *         description: Booking not found (or not owned by the authenticated user)
+ *       500:
+ *         description: Server error
+ */
+router.get("/:id", getBooking);
 
 /**
  * @swagger
