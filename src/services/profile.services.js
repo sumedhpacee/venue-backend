@@ -30,7 +30,9 @@ export const getFullProfile = async (userId) => {
       p.skill_level,
       p.photo_url AS profile_photo_url,
       p.latitude,
-      p.longitude
+      p.longitude,
+      p.consent_given,
+      p.consent_given_at
     FROM users u
     LEFT JOIN profiles p ON p.user_id = u.id
     WHERE u.id = ${userId}
@@ -74,6 +76,8 @@ export const getFullProfile = async (userId) => {
     profilePhotoUrl: row.profile_photo_url || null,
     latitude: row.latitude ?? null,
     longitude: row.longitude ?? null,
+    consentGiven: row.consent_given || false,
+    consentGivenAt: row.consent_given_at || null,
     sports,
   };
 };

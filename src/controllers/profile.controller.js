@@ -77,18 +77,28 @@ export const updateBasicInfo = async (req, res) => {
     return res.status(400).json({ error: "User not found. Complete registration first." });
   }
 
-  const { firstName, lastName, age, gender } = req.body;
+  const { firstName, lastName, age, gender, consentGiven } = req.body;
+
+  // Not just a client-side gate: this step collects age and gender, so the
+  // endpoint that persists them independently requires real consent rather
+  // than trusting the mobile app's own "Continue" button to have blocked an
+  // unconsented submission — a direct API call could otherwise skip it.
+  if (consentGiven !== true) {
+    return res.status(400).json({ error: "consentGiven must be true to save basic info" });
+  }
 
   try {
     await sql`
-      INSERT INTO profiles (user_id, first_name, last_name, age, gender)
-      VALUES (${userId}, ${firstName}, ${lastName}, ${age}, ${gender})
+      INSERT INTO profiles (user_id, first_name, last_name, age, gender, consent_given, consent_given_at)
+      VALUES (${userId}, ${firstName}, ${lastName}, ${age}, ${gender}, true, NOW())
       ON CONFLICT (user_id)
       DO UPDATE SET
         first_name = ${firstName},
         last_name = ${lastName},
         age = ${age},
         gender = ${gender},
+        consent_given = true,
+        consent_given_at = NOW(),
         updated_at = NOW();
     `;
     res.json({ message: "Basic info saved" });
