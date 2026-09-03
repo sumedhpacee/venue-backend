@@ -2,6 +2,8 @@
 
 Tracked gaps that were deliberately deferred rather than fixed in place. Each entry should stay here until it's actually resolved — closing one means removing it, not letting it go stale.
 
+Note: this is a plain markdown file because no real issue tracker exists yet. When one is adopted (Linear/Jira/GitHub Issues), migrate these entries into it rather than maintaining both.
+
 ## Open
 
 ### No real refund/wallet system exists on the backend
