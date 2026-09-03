@@ -1,5 +1,12 @@
 import { sql } from "../config/db.js";
 
+// A booking that's still payment_status='pending' this long after creation is
+// treated as abandoned: the slot it holds becomes bookable again. Read path
+// (venues.service.js getSlotsForVenue) and write path (createBooking below)
+// must both use this exact value, or the UI could show a slot as available
+// that then still 409s, or vice versa — imported there, not duplicated.
+export const STALE_PENDING_GRACE_MINUTES = 30;
+
 export const createBooking = async ({
   userId,
   venueId,
@@ -32,6 +39,25 @@ export const createBooking = async ({
   if (price == null) {
     throw new Error("No pricing available for this venue at the selected time");
   }
+
+  // Lazy expiry: if this exact slot is currently held by a booking that was
+  // never paid and has sat past the grace period, release it so this request
+  // can claim the slot instead of bouncing off the partial unique index
+  // below. A genuinely-conflicting slot (paid, or still within its grace
+  // window) is untouched here and still protected by that same index — this
+  // step only ever clears out an abandoned hold, it isn't itself the
+  // exclusivity guarantee.
+  await sql`
+    UPDATE bookings
+    SET status = 'cancelled', updated_at = NOW()
+    WHERE venue_id = ${venueId}
+      AND sport_id = ${sportId}
+      AND booking_date = ${bookingDate}
+      AND start_time = ${startTime}::time
+      AND status != 'cancelled'
+      AND payment_status = 'pending'
+      AND created_at < NOW() - (${STALE_PENDING_GRACE_MINUTES} * INTERVAL '1 minute')
+  `;
 
   const rows = await sql`
     INSERT INTO bookings (user_id, venue_id, sport_id, booking_date, start_time, end_time, price)
