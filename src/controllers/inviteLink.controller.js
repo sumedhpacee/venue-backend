@@ -7,6 +7,7 @@ import {
   formatInviteLink,
 } from "../services/inviteLink.service.js";
 import { notifyUser } from "../utils/notify.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 const ERROR_MAP = {
   NOT_FOUND_OR_NOT_PARTICIPANT: { status: 404, message: "Group not found or you are not a member" },
@@ -21,8 +22,7 @@ const ERROR_MAP = {
 const handleError = (res, err, label) => {
   const mapped = ERROR_MAP[err.message];
   if (mapped) return res.status(mapped.status).json({ error: mapped.message });
-  console.error(`${label} error:`, err);
-  return res.status(500).json({ error: "Internal server error" });
+  return sendUnexpectedError(res, `${label} error`, err);
 };
 
 /**

@@ -7,6 +7,7 @@ import {
   updateOnboardingStep,
   updateUserPhone,
 } from "../services/auth.service.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 /**
  * POST /auth/sync
@@ -53,8 +54,7 @@ export const syncUser = async (req, res) => {
       isNewUser: result.isNewUser,
     });
   } catch (err) {
-    console.error("Sync user error:", err);
-    return res.status(500).json({ error: err.message || "Failed to sync user" });
+    return sendUnexpectedError(res, "Sync user error", err, "Failed to sync user");
   }
 };
 
@@ -93,8 +93,7 @@ export const loginPhone = async (req, res) => {
     const customToken = await createCustomToken(user.firebase_uid || uid);
     return res.json({ customToken });
   } catch (err) {
-    console.error("Phone login error:", err);
-    return res.status(500).json({ error: "Login failed. Please try again." });
+    return sendUnexpectedError(res, "Phone login error", err, "Login failed. Please try again.");
   }
 };
 
@@ -113,8 +112,7 @@ export const checkPhone = async (req, res) => {
     const exists = await checkPhoneExists(phone, excludeFirebaseUid || null);
     return res.json({ exists });
   } catch (err) {
-    console.error("Check phone error:", err);
-    return res.status(500).json({ error: "Failed to check phone" });
+    return sendUnexpectedError(res, "Check phone error", err, "Failed to check phone");
   }
 };
 
@@ -133,8 +131,7 @@ export const updateStep = async (req, res) => {
     await updateOnboardingStep(req.firebaseUid, step);
     return res.json({ message: "Step updated", step });
   } catch (err) {
-    console.error("Update step error:", err);
-    return res.status(500).json({ error: "Failed to update step" });
+    return sendUnexpectedError(res, "Update step error", err, "Failed to update step");
   }
 };
 
@@ -147,8 +144,7 @@ export const completeOnboarding = async (req, res) => {
     await updateOnboardingStep(req.firebaseUid, 9);
     return res.json({ message: "Onboarding complete" });
   } catch (err) {
-    console.error("Complete onboarding error:", err);
-    return res.status(500).json({ error: "Failed to complete onboarding" });
+    return sendUnexpectedError(res, "Complete onboarding error", err, "Failed to complete onboarding");
   }
 };
 
@@ -174,7 +170,6 @@ export const savePhone = async (req, res) => {
     await updateUserPhone(req.firebaseUid, phone);
     return res.json({ message: "Phone saved" });
   } catch (err) {
-    console.error("Save phone error:", err);
-    return res.status(500).json({ error: err.message || "Failed to save phone" });
+    return sendUnexpectedError(res, "Save phone error", err, "Failed to save phone");
   }
 };

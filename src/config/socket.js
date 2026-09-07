@@ -38,9 +38,18 @@ export const initSocket = (httpServer) => {
   });
 
   io.on("connection", (socket) => {
-    socket.join(`user:${socket.userId}`);
-    registerChatHandlers(io, socket);
-    registerMatchHandlers(io, socket);
+    // Scoped to this one connection, not the whole process: a setup failure
+    // here is isolated to this socket, so we log and drop only it rather
+    // than letting an unhandled throw take down the server for every other
+    // connected client.
+    try {
+      socket.join(`user:${socket.userId}`);
+      registerChatHandlers(io, socket);
+      registerMatchHandlers(io, socket);
+    } catch (err) {
+      console.error(`Socket connection setup error (user ${socket.userId}):`, err.message);
+      socket.disconnect(true);
+    }
   });
 
   return io;

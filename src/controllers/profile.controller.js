@@ -8,6 +8,7 @@ import {
   removeProfilePhotoUrl,
 } from "../services/profile.services.js";
 import cloudinary from "../config/cloudinary.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 /**
  * GET /profile/me
@@ -30,8 +31,7 @@ export const getMyProfile = async (req, res) => {
 
     return res.json({ profile });
   } catch (err) {
-    console.error("Get profile error:", err);
-    return res.status(500).json({ error: err.message || "Failed to fetch profile" });
+    return sendUnexpectedError(res, "Get profile error", err, "Failed to fetch profile");
   }
 };
 
@@ -66,8 +66,7 @@ export const updateMyProfile = async (req, res) => {
 
     return res.json({ profile: updatedProfile });
   } catch (err) {
-    console.error("Update profile error:", err);
-    return res.status(500).json({ error: err.message || "Failed to update profile" });
+    return sendUnexpectedError(res, "Update profile error", err, "Failed to update profile");
   }
 };
 
@@ -78,24 +77,33 @@ export const updateBasicInfo = async (req, res) => {
     return res.status(400).json({ error: "User not found. Complete registration first." });
   }
 
-  const { firstName, lastName, age, gender } = req.body;
+  const { firstName, lastName, age, gender, consentGiven } = req.body;
+
+  // Not just a client-side gate: this step collects age and gender, so the
+  // endpoint that persists them independently requires real consent rather
+  // than trusting the mobile app's own "Continue" button to have blocked an
+  // unconsented submission — a direct API call could otherwise skip it.
+  if (consentGiven !== true) {
+    return res.status(400).json({ error: "consentGiven must be true to save basic info" });
+  }
 
   try {
     await sql`
-      INSERT INTO profiles (user_id, first_name, last_name, age, gender)
-      VALUES (${userId}, ${firstName}, ${lastName}, ${age}, ${gender})
+      INSERT INTO profiles (user_id, first_name, last_name, age, gender, consent_given, consent_given_at)
+      VALUES (${userId}, ${firstName}, ${lastName}, ${age}, ${gender}, true, NOW())
       ON CONFLICT (user_id)
       DO UPDATE SET
         first_name = ${firstName},
         last_name = ${lastName},
         age = ${age},
         gender = ${gender},
+        consent_given = true,
+        consent_given_at = NOW(),
         updated_at = NOW();
     `;
     res.json({ message: "Basic info saved" });
   } catch (err) {
-    console.error("Update basic info error:", err);
-    res.status(500).json({ error: err.message || "Unknown error" });
+    sendUnexpectedError(res, "Update basic info error", err, "Unknown error");
   }
 };
 
@@ -116,8 +124,7 @@ export const updateSkill = async (req, res) => {
     `;
     res.json({ message: "Skill updated" });
   } catch (err) {
-    console.error("Update skill error:", err);
-    res.status(500).json({ error: err.message });
+    sendUnexpectedError(res, "Update skill error", err, "Failed to update skill");
   }
 };
 
@@ -145,8 +152,7 @@ export const updateSports = async (req, res) => {
 
     res.json({ message: "Sports updated" });
   } catch (err) {
-    console.error("Update sports error:", err);
-    res.status(500).json({ error: err.message });
+    sendUnexpectedError(res, "Update sports error", err, "Failed to update sports");
   }
 };
 
@@ -167,8 +173,7 @@ export const updateLocation = async (req, res) => {
     `;
     res.json({ message: "Location updated" });
   } catch (err) {
-    console.error("Update location error:", err);
-    res.status(500).json({ error: err.message });
+    sendUnexpectedError(res, "Update location error", err, "Failed to update location");
   }
 };
 
@@ -201,8 +206,7 @@ export const uploadProfilePhoto = async (req, res) => {
     const photoUrl = await updateProfilePhotoUrl(userId, result.secure_url);
     return res.json({ photoUrl });
   } catch (err) {
-    console.error("Upload profile photo error:", err);
-    return res.status(500).json({ error: err.message || "Failed to upload photo" });
+    return sendUnexpectedError(res, "Upload profile photo error", err, "Failed to upload photo");
   }
 };
 
@@ -222,8 +226,7 @@ export const deleteProfilePhoto = async (req, res) => {
 
     return res.json({ message: "Profile photo removed" });
   } catch (err) {
-    console.error("Delete profile photo error:", err);
-    return res.status(500).json({ error: err.message || "Failed to remove photo" });
+    return sendUnexpectedError(res, "Delete profile photo error", err, "Failed to remove photo");
   }
 };
 
@@ -244,8 +247,7 @@ export const updateBio = async (req, res) => {
     `;
     res.json({ message: "Bio updated" });
   } catch (err) {
-    console.error("Update bio error:", err);
-    res.status(500).json({ error: err.message });
+    sendUnexpectedError(res, "Update bio error", err, "Failed to update bio");
   }
 };
 
@@ -261,7 +263,6 @@ export const getProfileById = async (req, res) => {
     if (!profile) return res.status(404).json({ error: "Profile not found" });
     return res.json({ profile });
   } catch (err) {
-    console.error("Get profile by id error:", err);
-    return res.status(500).json({ error: "Failed to fetch profile" });
+    return sendUnexpectedError(res, "Get profile by id error", err, "Failed to fetch profile");
   }
 };

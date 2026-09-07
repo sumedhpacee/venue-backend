@@ -95,6 +95,7 @@ router.put("/me", requireAuth, updateMyProfile);
  * /api/v1/profile/basic:
  *   post:
  *     summary: Update basic info (name, age, gender) during onboarding
+ *     description: Requires consentGiven to be true — this step collects age and gender, so the endpoint independently enforces consent rather than trusting client-side gating alone.
  *     tags: [Profile]
  *     security:
  *       - bearerAuth: []
@@ -104,7 +105,7 @@ router.put("/me", requireAuth, updateMyProfile);
  *         application/json:
  *           schema:
  *             type: object
- *             required: [firstName, lastName, age, gender]
+ *             required: [firstName, lastName, age, gender, consentGiven]
  *             properties:
  *               firstName:
  *                 type: string
@@ -114,11 +115,14 @@ router.put("/me", requireAuth, updateMyProfile);
  *                 type: integer
  *               gender:
  *                 type: string
+ *               consentGiven:
+ *                 type: boolean
+ *                 description: Must be true — the request is rejected otherwise
  *     responses:
  *       200:
  *         description: Basic info saved
  *       400:
- *         description: Missing or invalid fields
+ *         description: Missing/invalid fields, or consentGiven was not true
  *       401:
  *         description: Missing or invalid token
  *       500:

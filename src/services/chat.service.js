@@ -14,9 +14,15 @@ export const findDmConversation = async (userIdA, userIdB) => {
 };
 
 export const createDmConversation = async (userIdA, userIdB) => {
+  // Canonical pair order (smaller UUID first) — matches the migration's
+  // LEAST/GREATEST backfill and the same [a, b].sort() convention already
+  // used for player_connections in discover.service.js's createConnection.
+  const [u1, u2] = [userIdA, userIdB].sort();
   const result = await sql`
     WITH new_conv AS (
-      INSERT INTO conversations (type) VALUES ('dm') RETURNING id
+      INSERT INTO conversations (type, dm_user1_id, dm_user2_id)
+      VALUES ('dm', ${u1}::uuid, ${u2}::uuid)
+      RETURNING id
     ),
     inserted AS (
       INSERT INTO conversation_participants (conversation_id, user_id)
@@ -32,7 +38,19 @@ export const createDmConversation = async (userIdA, userIdB) => {
 export const getOrCreateDmConversation = async (userIdA, userIdB) => {
   const existing = await findDmConversation(userIdA, userIdB);
   if (existing) return existing;
-  return createDmConversation(userIdA, userIdB);
+  try {
+    return await createDmConversation(userIdA, userIdB);
+  } catch (err) {
+    if (err.code === "23505") {
+      // Lost the race — a concurrent call for the same pair (e.g. both users
+      // tapping "Message" on their own match overlay at once) created it
+      // first. Fetch and return the one that won, rather than surfacing a
+      // raw constraint-violation error to the client.
+      const nowExisting = await findDmConversation(userIdA, userIdB);
+      if (nowExisting) return nowExisting;
+    }
+    throw err;
+  }
 };
 
 export const isConversationParticipant = async (conversationId, userId) => {

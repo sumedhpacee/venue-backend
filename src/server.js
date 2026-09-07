@@ -35,7 +35,20 @@ httpServer.listen(PORT, "0.0.0.0", () => {
 // no close/end) — there is nothing to close on the DB side.
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
-const shutdown = (signal) => {
+// Guards against a crash handler and a signal (or two crash handlers)
+// racing each other into a second httpServer.close() while the first is
+// still draining, which would throw its own error mid-shutdown.
+let shuttingDown = false;
+
+// exitCode defaults to 0 for a genuine graceful stop (SIGTERM/SIGINT). The
+// crash handlers below pass exitCode: 1 explicitly — a crash-triggered
+// shutdown must exit non-zero even when the HTTP drain itself completes
+// cleanly, so Render's process supervisor (and any exit-code-based
+// monitoring) can tell "asked to stop" apart from "something broke."
+const shutdown = (signal, { exitCode = 0 } = {}) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
   console.log(`${signal} received, draining connections...`);
 
   const forceExit = setTimeout(() => {
@@ -51,9 +64,28 @@ const shutdown = (signal) => {
       return;
     }
     console.log("Server closed cleanly.");
-    process.exit(0);
+    process.exit(exitCode);
   });
 };
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
+
+// ─── Crash safety net ───────────────────────────────────────────────────────
+// Neither handler resumes normal operation after logging — per Node's own
+// guidance, code state after an uncaught exception (and, since Node 15,
+// treated the same way for an unhandled rejection) can't be trusted, so
+// continuing to serve requests risks running against corrupted state. Both
+// log with full error context, then run the same graceful-drain shutdown()
+// used for SIGTERM/SIGINT and exit(1). Restarting the process is left to
+// Render's process supervisor, which restarts on a non-zero exit — this app
+// does not attempt to restart itself in-process.
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled promise rejection:", reason);
+  shutdown("unhandledRejection", { exitCode: 1 });
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("Uncaught exception:", err);
+  shutdown("uncaughtException", { exitCode: 1 });
+});

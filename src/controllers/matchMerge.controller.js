@@ -4,6 +4,7 @@ import {
   respondToMergeRequest,
 } from "../services/matchMerge.service.js";
 import { notifyUser } from "../utils/notify.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 const ERROR_MAP = {
   MATCH_NOT_FOUND:         { status: 404, message: "Match not found" },
@@ -24,8 +25,7 @@ const ERROR_MAP = {
 const handle = (res, err, label) => {
   const mapped = ERROR_MAP[err.message];
   if (mapped) return res.status(mapped.status).json({ error: mapped.message });
-  console.error(`${label}:`, err);
-  return res.status(500).json({ error: "Internal server error" });
+  return sendUnexpectedError(res, label, err);
 };
 
 /**

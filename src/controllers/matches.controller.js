@@ -14,6 +14,7 @@ import {
   dismissMatch as dismissMatchService,
 } from "../services/matches.service.js";
 import { notifyUser } from "../utils/notify.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 /**
  * POST /matches
@@ -99,7 +100,10 @@ export const createMatch = async (req, res) => {
     if (err.message === "GROUP_TOO_LARGE") {
       return res.status(400).json({ error: "Group has more members than the max players allowed" });
     }
-    return res.status(500).json({ error: err.message || "Failed to create match" });
+    // Not routed through sendUnexpectedError: this catch already logs
+    // unconditionally above (for the known-error branches too), so calling
+    // the helper here would double-log. Just drop the err.message leak.
+    return res.status(500).json({ error: "Failed to create match" });
   }
 };
 
@@ -122,8 +126,7 @@ export const getMatchesFeed = async (req, res) => {
 
     return res.json(result);
   } catch (err) {
-    console.error("Get matches feed error:", err);
-    return res.status(500).json({ error: "Failed to fetch matches feed" });
+    return sendUnexpectedError(res, "Get matches feed error", err, "Failed to fetch matches feed");
   }
 };
 
@@ -135,12 +138,11 @@ export const getMatchById = async (req, res) => {
   const { matchId } = req.params;
 
   try {
-    const match = await getMatchByIdService(matchId);
+    const match = await getMatchByIdService(matchId, req.userId);
     if (!match) return res.status(404).json({ error: "Match not found" });
     return res.json({ match });
   } catch (err) {
-    console.error("Get match error:", err);
-    return res.status(500).json({ error: "Failed to fetch match" });
+    return sendUnexpectedError(res, "Get match error", err, "Failed to fetch match");
   }
 };
 
@@ -153,8 +155,7 @@ export const getMyCreatedMatches = async (req, res) => {
     const matches = await getMyCreatedMatchesService(req.userId);
     return res.json({ matches });
   } catch (err) {
-    console.error("Get my created matches error:", err);
-    return res.status(500).json({ error: "Failed to fetch created matches" });
+    return sendUnexpectedError(res, "Get my created matches error", err, "Failed to fetch created matches");
   }
 };
 
@@ -167,8 +168,7 @@ export const getMyJoinedMatches = async (req, res) => {
     const matches = await getMyJoinedMatchesService(req.userId);
     return res.json({ matches });
   } catch (err) {
-    console.error("Get my joined matches error:", err);
-    return res.status(500).json({ error: "Failed to fetch joined matches" });
+    return sendUnexpectedError(res, "Get my joined matches error", err, "Failed to fetch joined matches");
   }
 };
 
@@ -186,8 +186,7 @@ export const updateMatch = async (req, res) => {
     }
     return res.json({ match });
   } catch (err) {
-    console.error("Update match error:", err);
-    return res.status(500).json({ error: "Failed to update match" });
+    return sendUnexpectedError(res, "Update match error", err, "Failed to update match");
   }
 };
 
@@ -224,8 +223,7 @@ export const cancelMatch = async (req, res) => {
 
     return res.json({ message: "Match cancelled successfully" });
   } catch (err) {
-    console.error("Cancel match error:", err);
-    return res.status(500).json({ error: "Failed to cancel match" });
+    return sendUnexpectedError(res, "Cancel match error", err, "Failed to cancel match");
   }
 };
 
@@ -346,8 +344,7 @@ export const getJoinRequestsForMatch = async (req, res) => {
     }
     return res.json({ joinRequests: requests });
   } catch (err) {
-    console.error("Get join requests error:", err);
-    return res.status(500).json({ error: "Failed to fetch join requests" });
+    return sendUnexpectedError(res, "Get join requests error", err, "Failed to fetch join requests");
   }
 };
 
@@ -360,8 +357,7 @@ export const getMyJoinRequests = async (req, res) => {
     const requests = await getMyJoinRequestsService(req.userId);
     return res.json({ joinRequests: requests });
   } catch (err) {
-    console.error("Get my join requests error:", err);
-    return res.status(500).json({ error: "Failed to fetch your join requests" });
+    return sendUnexpectedError(res, "Get my join requests error", err, "Failed to fetch your join requests");
   }
 };
 
@@ -374,8 +370,7 @@ export const getAllIncomingJoinRequests = async (req, res) => {
     const requests = await getAllIncomingJoinRequestsService(req.userId);
     return res.json({ joinRequests: requests });
   } catch (err) {
-    console.error("Get all incoming join requests error:", err);
-    return res.status(500).json({ error: "Failed to fetch incoming requests" });
+    return sendUnexpectedError(res, "Get all incoming join requests error", err, "Failed to fetch incoming requests");
   }
 };
 

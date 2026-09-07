@@ -3,6 +3,7 @@ import {
   getMyGroups as getMyGroupsService,
   addMemberToGroup as addMemberToGroupService,
 } from "../services/groups.service.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 export const createGroup = async (req, res) => {
   const { name, sportName, description, avatarColor } = req.body;
@@ -19,8 +20,7 @@ export const createGroup = async (req, res) => {
     });
     return res.status(201).json({ group });
   } catch (err) {
-    console.error("createGroup error:", err);
-    return res.status(500).json({ error: err.message || "Failed to create group" });
+    return sendUnexpectedError(res, "createGroup error", err, "Failed to create group");
   }
 };
 
@@ -29,8 +29,7 @@ export const getMyGroups = async (req, res) => {
     const groups = await getMyGroupsService(req.userId);
     return res.json({ groups });
   } catch (err) {
-    console.error("getMyGroups error:", err);
-    return res.status(500).json({ error: err.message || "Failed to fetch groups" });
+    return sendUnexpectedError(res, "getMyGroups error", err, "Failed to fetch groups");
   }
 };
 
@@ -58,7 +57,6 @@ export const addMember = async (req, res) => {
   } catch (err) {
     const mapped = ADD_MEMBER_ERROR_MAP[err.message];
     if (mapped) return res.status(mapped.status).json({ error: mapped.message });
-    console.error("addMember error:", err);
-    return res.status(500).json({ error: "Failed to add member" });
+    return sendUnexpectedError(res, "addMember error", err, "Failed to add member");
   }
 };

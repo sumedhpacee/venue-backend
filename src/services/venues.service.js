@@ -1,4 +1,5 @@
 import { sql } from "../config/db.js";
+import { STALE_PENDING_GRACE_MINUTES } from "./bookings.service.js";
 
 // Business timezone for "today"/"now" comparisons (venue open hours, bookings).
 const BUSINESS_TZ = "Asia/Kolkata";
@@ -157,12 +158,21 @@ export const getSlotsForVenue = async (venueId, sportId, date) => {
   const { open_time, close_time } = venueRows[0];
 
   const [bookedRows, pricingRows] = await Promise.all([
+    // A pending (unpaid) booking older than the grace period is treated as
+    // abandoned and excluded here — matches the lazy-expiry write path in
+    // createBooking, which actually releases such a row if someone tries to
+    // book over it, so this display never promises availability that a
+    // subsequent booking attempt wouldn't also honor.
     sql`
       SELECT start_time FROM bookings
       WHERE venue_id = ${venueId}
         AND sport_id = ${sportId}
         AND booking_date = ${date}
         AND status != 'cancelled'
+        AND (
+          payment_status != 'pending'
+          OR created_at >= NOW() - (${STALE_PENDING_GRACE_MINUTES} * INTERVAL '1 minute')
+        )
     `,
     sql`
       SELECT price, start_time, end_time FROM venue_pricing WHERE venue_id = ${venueId} ORDER BY start_time ASC
