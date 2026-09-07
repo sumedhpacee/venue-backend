@@ -93,6 +93,9 @@ app.use((err, req, res, next) => {
   if (err?.message === "Not allowed by CORS") {
     return res.status(403).json({ error: err.message });
   }
+  if (err?.type === "entity.too.large") {
+    return res.status(413).json({ error: "Request body too large" });
+  }
   console.error("Unhandled error:", err);
   return res.status(500).json({ error: "Internal server error" });
 });

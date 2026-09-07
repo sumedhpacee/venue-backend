@@ -111,7 +111,6 @@ export const getMyGroups = async (userId) => {
     `;
   } catch {
     // created_by column may not exist yet (pre-migration) — skip chat groups gracefully
-    chatGroupRows = [];
   }
 
   const squadIds = new Set(squadRows.map((r) => r.id));

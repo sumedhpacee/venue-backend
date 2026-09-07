@@ -6,6 +6,7 @@ import {
   deleteBooking,
 } from "../controllers/bookings.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
+import { bookingWriteLimiter } from "../middleware/rateLimit.middleware.js";
 
 const router = express.Router();
 
@@ -69,7 +70,7 @@ router.get("/me", getBookings);
  *       500:
  *         description: Server error
  */
-router.post("/", postBooking);
+router.post("/", bookingWriteLimiter, postBooking);
 
 /**
  * @swagger

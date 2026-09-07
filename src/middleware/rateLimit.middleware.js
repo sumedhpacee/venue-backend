@@ -83,3 +83,53 @@ export const webhookLimiter = rateLimit({
     res.status(429).json({ error: "Too many requests." });
   },
 });
+
+/**
+ * Match creation and join requests are auth-gated but otherwise had no
+ * throttle — a buggy or malicious authenticated client could otherwise spam
+ * match creation or join requests with no backend-side limit. Capacity/
+ * duplicate-request checks already prevent data corruption (see
+ * matches.service.js), so this is purely an abuse/spam guard, not a
+ * correctness one — set loose enough that no legitimate user script (swiping
+ * through a feed, creating a couple of matches) would ever hit it.
+ */
+export const matchWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many requests. Please try again later." });
+  },
+});
+
+/**
+ * Booking creation is auth-gated and already backed by a DB-level unique
+ * constraint against double-booking a slot (see bookings.service.js /
+ * 019_bookings_partial_unique_slot.sql), so this is an abuse guard, not a
+ * correctness one.
+ */
+export const bookingWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many booking attempts. Please try again later." });
+  },
+});
+
+/**
+ * Chat message sending over the REST fallback endpoint (the primary path is
+ * Socket.IO, which isn't covered by HTTP rate limiting). Generous enough for
+ * normal conversation pace while bounding a spam/flood script.
+ */
+export const chatMessageLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many messages. Please slow down." });
+  },
+});

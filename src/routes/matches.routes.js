@@ -15,6 +15,7 @@ import {
   dismissMatch,
 } from "../controllers/matches.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
+import { matchWriteLimiter } from "../middleware/rateLimit.middleware.js";
 
 const router = express.Router();
 
@@ -90,7 +91,7 @@ const router = express.Router();
  *       500:
  *         description: Server error
  */
-router.post("/", requireAuth, createMatch);
+router.post("/", requireAuth, matchWriteLimiter, createMatch);
 
 /**
  * @swagger
@@ -405,7 +406,7 @@ router.post("/:matchId/cancel", requireAuth, cancelMatch);
  *       500:
  *         description: Server error
  */
-router.post("/:matchId/join", requireAuth, requestToJoin);
+router.post("/:matchId/join", requireAuth, matchWriteLimiter, requestToJoin);
 
 /**
  * @swagger
@@ -459,7 +460,7 @@ router.get("/:matchId/join-requests", requireAuth, getJoinRequestsForMatch);
  *       500:
  *         description: Server error
  */
-router.post("/:matchId/dismiss", requireAuth, dismissMatch);
+router.post("/:matchId/dismiss", requireAuth, matchWriteLimiter, dismissMatch);
 
 // ─── Group merge requests ──────────────────────────────────────────────────────
 import {

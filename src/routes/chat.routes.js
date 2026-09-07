@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.middleware.js";
+import { chatMessageLimiter } from "../middleware/rateLimit.middleware.js";
 import {
   getOrCreateConversation,
   listConversations,
@@ -443,7 +444,7 @@ router.get("/conversations/:conversationId/messages", getMessages);
  *       500:
  *         description: Server error
  */
-router.post("/conversations/:conversationId/messages", sendMessageRest);
+router.post("/conversations/:conversationId/messages", chatMessageLimiter, sendMessageRest);
 
 /**
  * @swagger
