@@ -2,6 +2,7 @@ export const ALLOWED_ORIGINS = [
   "https://pacee.in",
   "https://www.pacee.in",
   "http://localhost:3000",
+  "http://localhost:8081",
 ];
 
 /**
