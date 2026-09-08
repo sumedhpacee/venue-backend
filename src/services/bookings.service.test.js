@@ -202,3 +202,47 @@ test(
     );
   },
 );
+
+test(
+  "two concurrent booking attempts for the exact same slot: exactly one succeeds, the other fails cleanly, no duplicate active booking",
+  { skip: !dbReachable && "test DB not reachable — run `npm run test:db:up` first" },
+  async () => {
+    // Both requests race for the same never-before-touched slot — this
+    // exercises the real partial unique index (uq_venue_sport_slot_active)
+    // under genuine concurrency, not just a sequential check-then-act.
+    const attempt = (userId) =>
+      createBooking({
+        userId,
+        venueId,
+        sportId,
+        bookingDate: "2027-01-15",
+        startTime: "10:00",
+        endTime: "11:00",
+      });
+
+    const results = await Promise.allSettled([attempt(userId1), attempt(userId2)]);
+
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r) => r.status === "rejected");
+
+    assert.equal(fulfilled.length, 1, "exactly one booking attempt must succeed");
+    assert.equal(rejected.length, 1, "exactly one booking attempt must fail");
+    // The loser must fail with a real error, not hang or throw something
+    // unexpected/uncaught — assert.allSettled already proves no uncaught
+    // exception escaped the service call itself.
+    assert.ok(rejected[0].reason instanceof Error);
+
+    const activeRows = await sql`
+      SELECT id, user_id FROM bookings
+      WHERE venue_id = ${venueId}
+        AND booking_date = '2027-01-15'
+        AND start_time = '10:00'
+        AND status != 'cancelled'
+    `;
+    assert.equal(
+      activeRows.length,
+      1,
+      "the DB must end up with exactly one active booking for the slot, no partial/duplicate state",
+    );
+  },
+);

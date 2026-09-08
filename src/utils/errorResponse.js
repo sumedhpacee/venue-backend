@@ -11,7 +11,13 @@
  * unaffected — keep handling those with their own specific status/message
  * before falling through to this.
  */
-export const sendUnexpectedError = (res, context, err, fallbackMessage = "Internal server error") => {
-  console.error(`${context}:`, err);
+export const sendUnexpectedError = (
+  res,
+  context,
+  err,
+  fallbackMessage = "Internal server error",
+) => {
+  const requestId = res.req?.id;
+  console.error(`[${requestId ?? "no-request-id"}] ${context}:`, err);
   return res.status(500).json({ error: fallbackMessage });
 };

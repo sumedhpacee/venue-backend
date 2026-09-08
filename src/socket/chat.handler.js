@@ -47,8 +47,18 @@ export const registerChatHandlers = (io, socket) => {
   });
 
   // ── Join/leave conversation rooms (for typing broadcasts) ────────────────────
-  socket.on("join_conversation", ({ conversationId }) => {
-    if (conversationId) socket.join(`conv:${conversationId}`);
+  // Verify membership before joining — otherwise anyone who knows/guesses a
+  // conversationId could join its room and observe typing activity (existence
+  // of the conversation + who's typing) for a conversation they're not in.
+  socket.on("join_conversation", async ({ conversationId }) => {
+    if (!conversationId) return;
+    try {
+      const isParticipant = await isConversationParticipant(conversationId, userId);
+      if (!isParticipant) return;
+      socket.join(`conv:${conversationId}`);
+    } catch (err) {
+      console.error("join_conversation error:", err);
+    }
   });
 
   socket.on("leave_conversation", ({ conversationId }) => {

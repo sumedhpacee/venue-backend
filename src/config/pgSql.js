@@ -12,12 +12,33 @@ export function createPgSql(connectionString) {
   const { Pool } = pg;
   const pool = new Pool({ connectionString });
 
+  // A value produced by a nested sql`...` call (used for conditionally
+  // composed query fragments, e.g. `${cond ? sql`AND x = ${y}` : sql``}`)
+  // is itself a lazy query object with .text/.params — it must be spliced
+  // into the parent's SQL text and its own params appended, not bound as a
+  // single parameter. Neon's real neon() driver supports this composition
+  // natively; this local/test-only pg-backed shim has to do it explicitly.
+  const isFragment = (value) =>
+    value !== null &&
+    typeof value === "object" &&
+    typeof value.text === "string" &&
+    Array.isArray(value.params);
+
   const buildQuery = (strings, values) => {
     let text = strings[0];
     const params = [];
     values.forEach((value, i) => {
-      params.push(value);
-      text += `$${params.length}${strings[i + 1]}`;
+      if (isFragment(value)) {
+        // Re-number the fragment's own placeholders ($1, $2, ...) to continue
+        // from the parent's current param count, then append its params.
+        const offset = params.length;
+        text += value.text.replace(/\$(\d+)/g, (_, n) => `$${Number(n) + offset}`);
+        params.push(...value.params);
+      } else {
+        params.push(value);
+        text += `$${params.length}`;
+      }
+      text += strings[i + 1];
     });
     return { text, params };
   };

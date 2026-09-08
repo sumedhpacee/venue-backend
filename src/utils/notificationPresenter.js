@@ -80,10 +80,6 @@ const computeActions = (type, actionStatus) => {
     case "merge_request":
       return [action("accept", "Accept Merge", "positive"), action("decline", "Decline", "destructive")];
 
-    // Informational with chat shortcut
-    case "connection_accepted":
-      return [action("chat", "Chat", "neutral")];
-
     case "match_request_accepted":
     case "merge_accepted":
       return [action("chat", "Chat", "neutral")];

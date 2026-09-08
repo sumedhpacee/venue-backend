@@ -5,6 +5,7 @@ import multer from "multer";
 import swaggerUi from "swagger-ui-express";
 import { swaggerSpec } from "./config/swagger.js";
 import { checkOrigin } from "./config/corsOrigins.js";
+import { requestId } from "./middleware/requestId.middleware.js";
 
 import authRoutes from "./routes/auth.routes.js";
 import profileRoutes from "./routes/profile.routes.js";
@@ -20,6 +21,22 @@ import sportsRoutes from "./routes/sports.routes.js";
 import { sql } from "./config/db.js";
 
 const app = express();
+
+app.use(requestId);
+
+// Lightweight access log: method, route, status, duration, request ID.
+// Deliberately not a logging framework — matches the existing
+// console.error("Context:", err) convention, just for successful/expected
+// requests too. Never logs headers/body, so no risk of an Authorization
+// header, token, or secret ending up in logs.
+app.use((req, res, next) => {
+  const start = Date.now();
+  res.on("finish", () => {
+    const duration = Date.now() - start;
+    console.log(`[${req.id}] ${req.method} ${req.originalUrl} ${res.statusCode} ${duration}ms`);
+  });
+  next();
+});
 
 app.use(helmet());
 
@@ -92,6 +109,9 @@ app.use((err, req, res, next) => {
   }
   if (err?.message === "Not allowed by CORS") {
     return res.status(403).json({ error: err.message });
+  }
+  if (err?.type === "entity.too.large") {
+    return res.status(413).json({ error: "Request body too large" });
   }
   console.error("Unhandled error:", err);
   return res.status(500).json({ error: "Internal server error" });
