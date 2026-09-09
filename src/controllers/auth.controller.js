@@ -23,8 +23,18 @@ export const syncUser = async (req, res) => {
   const token = authHeader.slice(7);
   const { phone, displayName, photoURL, provider } = req.body;
 
+  // Verified separately from the DB work below so an invalid/expired token
+  // correctly surfaces as 401 (matching requireAuth's behavior everywhere
+  // else in the app) instead of falling into the generic 500 handler.
+  let decoded;
   try {
-    const decoded = await verifyFirebaseIdToken(token);
+    decoded = await verifyFirebaseIdToken(token);
+  } catch (err) {
+    console.error("Sync user — token verification failed:", err.message);
+    return res.status(401).json({ error: "Invalid or expired token" });
+  }
+
+  try {
     const firebaseUid = decoded.uid;
     const email = decoded.email || req.body.email || null;
 
