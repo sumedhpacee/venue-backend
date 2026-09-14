@@ -196,6 +196,20 @@ export const getProfilePhotoUrl = async (userId) => {
   return rows[0]?.photo_url ?? null;
 };
 
+/**
+ * Read-only fetch of a user's persisted reliability_score. The score itself
+ * is computed/written by matches.service.js's recordMatchAttendance (see
+ * buildReliabilityRecalcQuery) — this is just the read side, for
+ * GET /profile/me/stats. 0 if no profiles row exists yet (matches the
+ * write side's own 0-when-no-attendance default).
+ */
+export const getReliabilityScore = async (userId) => {
+  const rows = await sql`
+    SELECT reliability_score FROM profiles WHERE user_id = ${userId}
+  `;
+  return Number(rows[0]?.reliability_score ?? 0);
+};
+
 export const updateProfilePhotoUrl = async (userId, photoUrl) => {
   await sql`
     INSERT INTO profiles (user_id, photo_url)

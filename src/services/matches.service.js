@@ -890,6 +890,52 @@ export const getJoinRequestsForMatch = async (matchId, creatorId) => {
 
 const ATTENDANCE_STATUSES = ["attended", "no_show", "late_cancel"];
 
+// Per-record attendance score (product rule — do not change without a
+// product decision): attended=100, late_cancel=50, no_show=0. A user's
+// reliability_score is the plain average of this across every finalized
+// match_attendance row they have, project-wide (not per-match/per-sport).
+const ATTENDANCE_SCORE_SQL = sql`
+  CASE status
+    WHEN 'attended' THEN 100
+    WHEN 'late_cancel' THEN 50
+    WHEN 'no_show' THEN 0
+  END
+`;
+
+/**
+ * Recompute and persist a user's reliability_score from their current
+ * match_attendance records (average of ATTENDANCE_SCORE_SQL across every
+ * row for that user; 0 if they have none — unmarked participants never
+ * have a match_attendance row at all, so they're naturally excluded).
+ * profiles.reliability_score is NUMERIC(5,2) — rounded to 2 decimals here
+ * to match, not left for Postgres's implicit cast to silently truncate.
+ *
+ * Upserts (INSERT ... ON CONFLICT (user_id)) because a profiles row isn't
+ * guaranteed to exist yet for every user (see getFullProfile's LEFT JOIN)
+ * — a plain UPDATE would silently no-op for a user who hasn't completed
+ * onboarding.
+ *
+ * Returns a lazy sql`...` query object, NOT a Promise — callers append it
+ * to a sql.transaction([...]) array (see recordMatchAttendance) so the
+ * attendance write and the reliability recompute commit atomically and the
+ * recompute sees the just-written rows (same transaction, sequential).
+ */
+const buildReliabilityRecalcQuery = (userId) => sql`
+  INSERT INTO profiles (user_id, reliability_score, updated_at)
+  VALUES (
+    ${userId},
+    COALESCE(
+      (SELECT ROUND(AVG(${ATTENDANCE_SCORE_SQL}), 2) FROM match_attendance WHERE user_id = ${userId}),
+      0
+    ),
+    NOW()
+  )
+  ON CONFLICT (user_id) DO UPDATE SET
+    reliability_score = EXCLUDED.reliability_score,
+    updated_at = NOW()
+  RETURNING reliability_score
+`;
+
 /**
  * The set of user ids who are genuine participants in a match: the creator,
  * plus every requester with an accepted match_join_requests row. This is
@@ -1001,7 +1047,7 @@ export const recordMatchAttendance = async (matchId, creatorId, attendance) => {
     }
   }
 
-  const queries = attendance.map(
+  const attendanceQueries = attendance.map(
     (entry) => sql`
       INSERT INTO match_attendance (match_id, user_id, status, marked_by, marked_at, updated_at)
       VALUES (${matchId}, ${entry.userId}, ${entry.status}, ${creatorId}, NOW(), NOW())
@@ -1014,8 +1060,18 @@ export const recordMatchAttendance = async (matchId, creatorId, attendance) => {
     `
   );
 
-  const results = await sql.transaction(queries);
-  return results.flat().map((r) => ({
+  // One recalc per distinct affected user (not per attendance entry — a
+  // batch can mark the same user only once since userId+status pairs come
+  // from a plain array, but this stays correct even if that ever changes).
+  // Appended after the attendance upserts in the SAME transaction, so each
+  // recalc's average sees this call's just-written rows.
+  const affectedUserIds = [...new Set(attendance.map((entry) => entry.userId))];
+  const reliabilityQueries = affectedUserIds.map((userId) => buildReliabilityRecalcQuery(userId));
+
+  const results = await sql.transaction([...attendanceQueries, ...reliabilityQueries]);
+  const attendanceResults = results.slice(0, attendanceQueries.length);
+
+  return attendanceResults.flat().map((r) => ({
     userId: r.user_id,
     status: r.status,
     markedAt: r.marked_at,

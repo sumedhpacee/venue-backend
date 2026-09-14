@@ -51,14 +51,19 @@ router.get("/me", requireAuth, getMyProfile);
  * @swagger
  * /api/v1/profile/me/stats:
  *   get:
- *     summary: Get the authenticated user's Profile-screen statistics (matches played, groups count)
+ *     summary: Get the authenticated user's Profile-screen statistics (matches played, groups count, reliability score)
  *     description: >
  *       Real, derived values — matches played counts matches the user created or
  *       had an accepted join request for, excluding cancelled matches and future
  *       matches. Groups count matches the existing getMyGroups() definition
- *       (squad groups + standalone chat groups the user created). Kept separate
- *       from GET /api/v1/profile/me so these computations never add latency to
- *       the auth-bootstrap path.
+ *       (squad groups + standalone chat groups the user created). reliabilityScore
+ *       is the persisted profiles.reliability_score — the average of
+ *       (attended=100, late_cancel=50, no_show=0) across the user's
+ *       match_attendance records, recalculated whenever a match creator records
+ *       attendance (see matches.service.js's recordMatchAttendance); 0 if the
+ *       user has no attendance records yet. Kept separate from GET
+ *       /api/v1/profile/me so these computations never add latency to the
+ *       auth-bootstrap path.
  *     tags: [Profile]
  *     security:
  *       - bearerAuth: []
@@ -74,6 +79,9 @@ router.get("/me", requireAuth, getMyProfile);
  *                   type: integer
  *                 groupsCount:
  *                   type: integer
+ *                 reliabilityScore:
+ *                   type: number
+ *                   format: float
  *       400:
  *         description: User not found
  *       401:

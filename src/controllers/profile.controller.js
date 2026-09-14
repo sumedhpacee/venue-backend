@@ -6,6 +6,7 @@ import {
   getProfilePhotoUrl,
   updateProfilePhotoUrl,
   removeProfilePhotoUrl,
+  getReliabilityScore,
 } from "../services/profile.services.js";
 import {
   getMatchesPlayedCount,
@@ -43,8 +44,10 @@ export const getMyProfile = async (req, res) => {
 
 /**
  * GET /profile/me/stats
- * Real, derived Profile-screen statistics — matches played and groups
- * count. Deliberately separate from GET /profile/me (which is on the
+ * Real, derived Profile-screen statistics — matches played, groups count,
+ * and reliability score (persisted profiles.reliability_score, written by
+ * matches.service.js's recordMatchAttendance; this is just the read side).
+ * Deliberately separate from GET /profile/me (which is on the
  * auth-bootstrap hot path) so these on-demand computations never add
  * latency there.
  */
@@ -56,12 +59,13 @@ export const getMyProfileStats = async (req, res) => {
   }
 
   try {
-    const [matchesPlayed, myGroups] = await Promise.all([
+    const [matchesPlayed, myGroups, reliabilityScore] = await Promise.all([
       getMatchesPlayedCount(userId),
       getMyGroups(userId),
+      getReliabilityScore(userId),
     ]);
 
-    return res.json({ matchesPlayed, groupsCount: myGroups.length });
+    return res.json({ matchesPlayed, groupsCount: myGroups.length, reliabilityScore });
   } catch (err) {
     return sendUnexpectedError(res, "Get profile stats error", err, "Failed to fetch profile stats");
   }
