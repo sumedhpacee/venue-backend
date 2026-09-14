@@ -120,6 +120,13 @@ export const getMyProfileMatchesPreview = async (req, res) => {
  * Updates profile fields for the authenticated user.
  * Accepts partial updates — only provided fields are updated.
  */
+// No existing numeric-validation convention on PUT /profile/me to be
+// consistent with (age/latitude/longitude pass through entirely
+// unvalidated today — a pre-existing gap, not touched here). Instead this
+// mirrors the finite-number check style already established for playing
+// areas' latitude/longitude just above in this same file.
+const isValidTravelRadiusKm = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
+
 export const updateMyProfile = async (req, res) => {
   const userId = req.userId;
 
@@ -127,8 +134,28 @@ export const updateMyProfile = async (req, res) => {
     return res.status(400).json({ error: "User not found. Complete registration first." });
   }
 
-  const { firstName, lastName, age, gender, city, bio, skillLevel, sports, latitude, longitude } =
-    req.body;
+  const {
+    firstName,
+    lastName,
+    age,
+    gender,
+    city,
+    bio,
+    skillLevel,
+    sports,
+    latitude,
+    longitude,
+    travelRadiusKm,
+  } = req.body;
+
+  // Omitted entirely -> preserve existing value (handled by
+  // updateProfileFields's COALESCE). Present (including explicit null) ->
+  // must be a valid positive finite number, no silent coercion of strings.
+  if (travelRadiusKm !== undefined && !isValidTravelRadiusKm(travelRadiusKm)) {
+    return res
+      .status(400)
+      .json({ error: "travelRadiusKm must be a finite number greater than 0" });
+  }
 
   try {
     const updatedProfile = await updateProfileFields(userId, {
@@ -142,6 +169,7 @@ export const updateMyProfile = async (req, res) => {
       sports,
       latitude,
       longitude,
+      travelRadiusKm,
     });
 
     return res.json({ profile: updatedProfile });

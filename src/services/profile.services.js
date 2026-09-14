@@ -31,6 +31,7 @@ export const getFullProfile = async (userId) => {
       p.photo_url AS profile_photo_url,
       p.latitude,
       p.longitude,
+      p.travel_radius_km,
       p.consent_given,
       p.consent_given_at
     FROM users u
@@ -76,6 +77,10 @@ export const getFullProfile = async (userId) => {
     profilePhotoUrl: row.profile_photo_url || null,
     latitude: row.latitude ?? null,
     longitude: row.longitude ?? null,
+    // NUMERIC columns come back as strings from the pg driver — explicitly
+    // cast to a real number here (matching getReliabilityScore's own cast)
+    // rather than leaking a string type to API consumers.
+    travelRadiusKm: row.travel_radius_km != null ? Number(row.travel_radius_km) : null,
     consentGiven: row.consent_given || false,
     consentGivenAt: row.consent_given_at || null,
     sports,
@@ -87,8 +92,19 @@ export const getFullProfile = async (userId) => {
  * Accepts a partial object and updates only provided fields.
  */
 export const updateProfileFields = async (userId, fields) => {
-  const { firstName, lastName, age, gender, city, bio, skillLevel, sports, latitude, longitude } =
-    fields;
+  const {
+    firstName,
+    lastName,
+    age,
+    gender,
+    city,
+    bio,
+    skillLevel,
+    sports,
+    latitude,
+    longitude,
+    travelRadiusKm,
+  } = fields;
 
   // Update profiles table
   if (
@@ -100,10 +116,11 @@ export const updateProfileFields = async (userId, fields) => {
     bio !== undefined ||
     skillLevel !== undefined ||
     latitude !== undefined ||
-    longitude !== undefined
+    longitude !== undefined ||
+    travelRadiusKm !== undefined
   ) {
     await sql`
-      INSERT INTO profiles (user_id, first_name, last_name, age, gender, city, bio, skill_level, latitude, longitude)
+      INSERT INTO profiles (user_id, first_name, last_name, age, gender, city, bio, skill_level, latitude, longitude, travel_radius_km)
       VALUES (
         ${userId},
         ${firstName ?? null},
@@ -114,20 +131,22 @@ export const updateProfileFields = async (userId, fields) => {
         ${bio ?? null},
         ${skillLevel ?? null},
         ${latitude ?? null},
-        ${longitude ?? null}
+        ${longitude ?? null},
+        ${travelRadiusKm ?? null}
       )
       ON CONFLICT (user_id)
       DO UPDATE SET
-        first_name  = COALESCE(${firstName ?? null},  profiles.first_name),
-        last_name   = COALESCE(${lastName ?? null},   profiles.last_name),
-        age         = COALESCE(${age ?? null},         profiles.age),
-        gender      = COALESCE(${gender ?? null},      profiles.gender),
-        city        = COALESCE(${city ?? null},        profiles.city),
-        bio         = COALESCE(${bio ?? null},         profiles.bio),
-        skill_level = COALESCE(${skillLevel ?? null},  profiles.skill_level),
-        latitude    = COALESCE(${latitude ?? null},    profiles.latitude),
-        longitude   = COALESCE(${longitude ?? null},   profiles.longitude),
-        updated_at  = NOW();
+        first_name       = COALESCE(${firstName ?? null},       profiles.first_name),
+        last_name        = COALESCE(${lastName ?? null},        profiles.last_name),
+        age              = COALESCE(${age ?? null},              profiles.age),
+        gender           = COALESCE(${gender ?? null},           profiles.gender),
+        city             = COALESCE(${city ?? null},             profiles.city),
+        bio              = COALESCE(${bio ?? null},              profiles.bio),
+        skill_level      = COALESCE(${skillLevel ?? null},       profiles.skill_level),
+        latitude         = COALESCE(${latitude ?? null},         profiles.latitude),
+        longitude        = COALESCE(${longitude ?? null},        profiles.longitude),
+        travel_radius_km = COALESCE(${travelRadiusKm ?? null},   profiles.travel_radius_km),
+        updated_at       = NOW();
     `;
   }
 
