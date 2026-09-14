@@ -12,6 +12,8 @@ import {
   getMyJoinRequests as getMyJoinRequestsService,
   getAllIncomingJoinRequests as getAllIncomingJoinRequestsService,
   dismissMatch as dismissMatchService,
+  getMatchAttendance as getMatchAttendanceService,
+  recordMatchAttendance as recordMatchAttendanceService,
 } from "../services/matches.service.js";
 import { notifyUser } from "../utils/notify.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
@@ -367,6 +369,66 @@ export const getJoinRequestsForMatch = async (req, res) => {
     return res.json({ joinRequests: requests });
   } catch (err) {
     return sendUnexpectedError(res, "Get join requests error", err, "Failed to fetch join requests");
+  }
+};
+
+/**
+ * GET /matches/:matchId/attendance
+ * Get the full attendance sheet for a match (creator-only) — every genuine
+ * participant (creator + accepted joiners), with their current attendance
+ * status or null if not yet marked.
+ */
+export const getMatchAttendance = async (req, res) => {
+  const { matchId } = req.params;
+
+  try {
+    const attendance = await getMatchAttendanceService(matchId, req.userId);
+    if (attendance === null) {
+      return res.status(404).json({ error: "Match not found or you are not the creator" });
+    }
+    return res.json({ attendance });
+  } catch (err) {
+    return sendUnexpectedError(res, "Get match attendance error", err, "Failed to fetch attendance");
+  }
+};
+
+/**
+ * POST /matches/:matchId/attendance
+ * Record attendance for one or more genuine participants (creator-only).
+ * Body: { attendance: [{ userId, status }] } — status is one of
+ * 'attended' | 'no_show' | 'late_cancel'. Every entry is validated against
+ * the match's real participants (creator + accepted joiners) before
+ * anything is written; a single invalid entry rejects the whole request.
+ */
+export const recordMatchAttendance = async (req, res) => {
+  const { matchId } = req.params;
+  const { attendance } = req.body;
+
+  if (!Array.isArray(attendance) || attendance.length === 0) {
+    return res.status(400).json({ error: "attendance must be a non-empty array" });
+  }
+
+  try {
+    const result = await recordMatchAttendanceService(matchId, req.userId, attendance);
+    return res.json({ attendance: result });
+  } catch (err) {
+    if (err.message === "MATCH_NOT_FOUND_OR_NOT_CREATOR") {
+      return res.status(404).json({ error: "Match not found or you are not the creator" });
+    }
+    if (err.message === "EMPTY_ATTENDANCE") {
+      return res.status(400).json({ error: "attendance must be a non-empty array" });
+    }
+    if (err.message === "INVALID_STATUS") {
+      return res.status(400).json({
+        error: `status must be one of: attended, no_show, late_cancel`,
+      });
+    }
+    if (err.message === "INVALID_PARTICIPANT") {
+      return res.status(400).json({
+        error: "Every user in attendance must be the match creator or an accepted participant",
+      });
+    }
+    return sendUnexpectedError(res, "Record match attendance error", err, "Failed to record attendance");
   }
 };
 

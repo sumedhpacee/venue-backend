@@ -216,9 +216,12 @@ test(
 
     const upcoming = await getUpcomingMatchesForUser(orderingCreator);
     assert.equal(upcoming.length, 5, "must be capped at limit 5 even though 6 exist");
-    const returnedDates = upcoming.map((m) => m.matchDate);
-    const sorted = [...returnedDates].sort();
-    assert.deepEqual(returnedDates, sorted, "must be soonest-first");
+    // matchDate comes back as a JS Date object (pg driver) — compare by
+    // .getTime(), not default Array.sort (which stringifies non-primitives
+    // and doesn't sort Date objects chronologically).
+    const returnedTimes = upcoming.map((m) => new Date(m.matchDate).getTime());
+    const sortedAsc = [...returnedTimes].sort((a, b) => a - b);
+    assert.deepEqual(returnedTimes, sortedAsc, "must be soonest-first");
 
     await sql`DELETE FROM matches WHERE creator_id = ${orderingCreator}`;
     await sql`DELETE FROM users WHERE id = ${orderingCreator}`;
@@ -239,9 +242,9 @@ test(
 
     const recent = await getRecentMatchesForUser(orderingCreator);
     assert.equal(recent.length, 4, "must be capped at limit 4 even though 5 exist");
-    const returnedDates = recent.map((m) => m.matchDate);
-    const sortedDesc = [...returnedDates].sort().reverse();
-    assert.deepEqual(returnedDates, sortedDesc, "must be most-recent-first");
+    const returnedTimes = recent.map((m) => new Date(m.matchDate).getTime());
+    const sortedDesc = [...returnedTimes].sort((a, b) => b - a);
+    assert.deepEqual(returnedTimes, sortedDesc, "must be most-recent-first");
 
     await sql`DELETE FROM matches WHERE creator_id = ${orderingCreator}`;
     await sql`DELETE FROM users WHERE id = ${orderingCreator}`;

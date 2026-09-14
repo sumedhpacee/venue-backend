@@ -13,6 +13,8 @@ import {
   getMyJoinRequests,
   getAllIncomingJoinRequests,
   dismissMatch,
+  getMatchAttendance,
+  recordMatchAttendance,
 } from "../controllers/matches.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 import { matchWriteLimiter } from "../middleware/rateLimit.middleware.js";
@@ -434,6 +436,94 @@ router.post("/:matchId/join", requireAuth, matchWriteLimiter, requestToJoin);
  *         description: Server error
  */
 router.get("/:matchId/join-requests", requireAuth, getJoinRequestsForMatch);
+
+/**
+ * @swagger
+ * /api/v1/matches/{matchId}/attendance:
+ *   get:
+ *     summary: Get the full attendance sheet for a match (creator only)
+ *     description: >
+ *       Every genuine participant (the match creator plus every accepted
+ *       match_join_requests requester), each with their current attendance
+ *       status ('attended' | 'no_show' | 'late_cancel') or null if the
+ *       creator hasn't recorded one yet.
+ *     tags: [Matches]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: matchId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Attendance sheet
+ *       404:
+ *         description: Match not found or not the creator
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.get("/:matchId/attendance", requireAuth, getMatchAttendance);
+
+/**
+ * @swagger
+ * /api/v1/matches/{matchId}/attendance:
+ *   post:
+ *     summary: Record attendance for one or more participants (creator only)
+ *     description: >
+ *       Every submitted user must be the match creator or a requester with an
+ *       accepted join request — pending/rejected requesters and unrelated
+ *       users are rejected. Every entry is validated before anything is
+ *       written (a single invalid entry rejects the whole request), and the
+ *       writes are applied atomically. Upserts on (match_id, user_id), so
+ *       calling again for an already-marked participant corrects their status.
+ *     tags: [Matches]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: matchId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [attendance]
+ *             properties:
+ *               attendance:
+ *                 type: array
+ *                 items:
+ *                   type: object
+ *                   required: [userId, status]
+ *                   properties:
+ *                     userId:
+ *                       type: string
+ *                       format: uuid
+ *                     status:
+ *                       type: string
+ *                       enum: [attended, no_show, late_cancel]
+ *     responses:
+ *       200:
+ *         description: Recorded attendance rows
+ *       400:
+ *         description: Empty/invalid attendance array, invalid status, or an invalid participant
+ *       404:
+ *         description: Match not found or not the creator
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.post("/:matchId/attendance", requireAuth, recordMatchAttendance);
 
 /**
  * @swagger

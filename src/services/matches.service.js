@@ -888,6 +888,141 @@ export const getJoinRequestsForMatch = async (matchId, creatorId) => {
   }));
 };
 
+const ATTENDANCE_STATUSES = ["attended", "no_show", "late_cancel"];
+
+/**
+ * The set of user ids who are genuine participants in a match: the creator,
+ * plus every requester with an accepted match_join_requests row. This is
+ * the single source of truth for "who can receive an attendance record" —
+ * used by both getMatchAttendance (to build the full participant list,
+ * including those never yet marked) and recordMatchAttendance (to validate
+ * every submitted user id before writing anything).
+ */
+const getMatchParticipantIds = async (matchId) => {
+  const rows = await sql`
+    SELECT m.creator_id AS user_id FROM matches m WHERE m.id = ${matchId}
+    UNION
+    SELECT jr.requester_id AS user_id FROM match_join_requests jr
+    WHERE jr.match_id = ${matchId} AND jr.status = 'accepted'
+  `;
+  return new Set(rows.map((r) => r.user_id));
+};
+
+/**
+ * Get the full attendance sheet for a match (creator-only): every genuine
+ * participant (creator + accepted joiners), each with their current
+ * attendance status if the creator has already recorded one, or null if
+ * not yet marked. Returns null if the match doesn't exist or the caller
+ * isn't its creator — same "not found or not yours" convention as
+ * getJoinRequestsForMatch, no separate 403.
+ */
+export const getMatchAttendance = async (matchId, creatorId) => {
+  const matchRows = await sql`
+    SELECT id FROM matches WHERE id = ${matchId} AND creator_id = ${creatorId} LIMIT 1
+  `;
+  if (matchRows.length === 0) return null;
+
+  const rows = await sql`
+    SELECT
+      p.user_id,
+      COALESCE(NULLIF(TRIM(COALESCE(prof.first_name, '') || ' ' || COALESCE(prof.last_name, '')), ''), u.display_name) AS display_name,
+      u.photo_url,
+      (p.user_id = m.creator_id) AS is_creator,
+      ma.status,
+      ma.marked_at,
+      ma.marked_by
+    FROM matches m
+    CROSS JOIN LATERAL (
+      SELECT m.creator_id AS user_id
+      UNION
+      SELECT jr.requester_id AS user_id FROM match_join_requests jr
+      WHERE jr.match_id = m.id AND jr.status = 'accepted'
+    ) p
+    JOIN users u ON u.id = p.user_id
+    LEFT JOIN profiles prof ON prof.user_id = p.user_id
+    LEFT JOIN match_attendance ma ON ma.match_id = m.id AND ma.user_id = p.user_id
+    WHERE m.id = ${matchId}
+    ORDER BY is_creator DESC, display_name ASC
+  `;
+
+  return rows.map((r) => ({
+    userId: r.user_id,
+    displayName: r.display_name,
+    photoUrl: r.photo_url,
+    isCreator: r.is_creator,
+    status: r.status ?? null,
+    markedAt: r.marked_at ?? null,
+    markedBy: r.marked_by ?? null,
+  }));
+};
+
+/**
+ * Record attendance for one or more participants of a match (creator-only).
+ * `attendance` is an array of { userId, status }. Every entry is validated
+ * — status must be one of ATTENDANCE_STATUSES, and userId must be a
+ * genuine participant (creator or accepted joiner) — BEFORE anything is
+ * written, so a single invalid entry rejects the whole submission rather
+ * than partially applying it. The actual writes then run inside one
+ * sql.transaction so they're atomic as well (all rows land or none do).
+ *
+ * Upserts on the (match_id, user_id) unique constraint — safe to call
+ * repeatedly / to correct a previous mark, never silently accepting a
+ * participant who was never validated.
+ *
+ * Throws: MATCH_NOT_FOUND_OR_NOT_CREATOR, EMPTY_ATTENDANCE,
+ * INVALID_STATUS, INVALID_PARTICIPANT (the last two carry .detail with the
+ * offending entry, for a precise 400 message).
+ */
+export const recordMatchAttendance = async (matchId, creatorId, attendance) => {
+  const matchRows = await sql`
+    SELECT id FROM matches WHERE id = ${matchId} AND creator_id = ${creatorId} LIMIT 1
+  `;
+  if (matchRows.length === 0) throw new Error("MATCH_NOT_FOUND_OR_NOT_CREATOR");
+
+  if (!Array.isArray(attendance) || attendance.length === 0) {
+    throw new Error("EMPTY_ATTENDANCE");
+  }
+
+  const participantIds = await getMatchParticipantIds(matchId);
+
+  for (const entry of attendance) {
+    if (!ATTENDANCE_STATUSES.includes(entry?.status)) {
+      const err = new Error("INVALID_STATUS");
+      err.detail = entry;
+      throw err;
+    }
+    if (!entry?.userId || !participantIds.has(entry.userId)) {
+      // Covers: pending/rejected requesters, and any unrelated user —
+      // neither is in participantIds, which only contains the creator and
+      // ACCEPTED requesters.
+      const err = new Error("INVALID_PARTICIPANT");
+      err.detail = entry;
+      throw err;
+    }
+  }
+
+  const queries = attendance.map(
+    (entry) => sql`
+      INSERT INTO match_attendance (match_id, user_id, status, marked_by, marked_at, updated_at)
+      VALUES (${matchId}, ${entry.userId}, ${entry.status}, ${creatorId}, NOW(), NOW())
+      ON CONFLICT (match_id, user_id) DO UPDATE SET
+        status = EXCLUDED.status,
+        marked_by = EXCLUDED.marked_by,
+        marked_at = NOW(),
+        updated_at = NOW()
+      RETURNING user_id, status, marked_at, marked_by
+    `
+  );
+
+  const results = await sql.transaction(queries);
+  return results.flat().map((r) => ({
+    userId: r.user_id,
+    status: r.status,
+    markedAt: r.marked_at,
+    markedBy: r.marked_by,
+  }));
+};
+
 /**
  * Get all join requests sent by a user.
  */
