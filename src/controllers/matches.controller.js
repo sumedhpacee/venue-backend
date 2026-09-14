@@ -100,6 +100,17 @@ export const createMatch = async (req, res) => {
     if (err.message === "GROUP_TOO_LARGE") {
       return res.status(400).json({ error: "Group has more members than the max players allowed" });
     }
+    if (err.message === "INVALID_TIME_FORMAT") {
+      return res.status(400).json({ error: "startTime/endTime must be valid times" });
+    }
+    if (err.message === "END_NOT_AFTER_START") {
+      return res.status(400).json({ error: "endTime must be after startTime" });
+    }
+    if (err.message === "DURATION_TOO_SHORT") {
+      return res.status(400).json({
+        error: `Match duration must be at least ${err.minDuration} minutes for ${err.sportName}.`,
+      });
+    }
     // Not routed through sendUnexpectedError: this catch already logs
     // unconditionally above (for the known-error branches too), so calling
     // the helper here would double-log. Just drop the err.message leak.
@@ -186,6 +197,17 @@ export const updateMatch = async (req, res) => {
     }
     return res.json({ match });
   } catch (err) {
+    if (err.message === "INVALID_TIME_FORMAT") {
+      return res.status(400).json({ error: "startTime/endTime must be valid times" });
+    }
+    if (err.message === "END_NOT_AFTER_START") {
+      return res.status(400).json({ error: "endTime must be after startTime" });
+    }
+    if (err.message === "DURATION_TOO_SHORT") {
+      return res.status(400).json({
+        error: `Match duration must be at least ${err.minDuration} minutes for ${err.sportName}.`,
+      });
+    }
     return sendUnexpectedError(res, "Update match error", err, "Failed to update match");
   }
 };

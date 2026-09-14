@@ -19,8 +19,10 @@ try {
   dbReachable = false;
 }
 
+let updateMatch;
+
 if (dbReachable) {
-  ({ createMatch, createJoinRequest, respondToJoinRequest, getMatchById } =
+  ({ createMatch, createJoinRequest, respondToJoinRequest, getMatchById, updateMatch } =
     await import("./matches.service.js"));
 }
 
@@ -126,6 +128,82 @@ test(
       () => createJoinRequest(matchId, requesterC),
       (err) => {
         assert.equal(err.message, "MATCH_NOT_OPEN");
+        return true;
+      },
+    );
+  },
+);
+
+// ── Match duration validation, exercised through the real createMatch/
+// updateMatch service functions (end-to-end, real DB) — the unit-level
+// coverage for the validation logic itself lives in utils/matchDuration.test.js.
+
+test(
+  "createMatch rejects a 1-minute Badminton match with DURATION_TOO_SHORT",
+  { skip: !dbReachable && "DB not reachable — run scripts/test-db-up.sh first" },
+  async () => {
+    await assert.rejects(
+      () =>
+        createMatch({
+          creatorId,
+          sportName: "Badminton",
+          matchType: "casual",
+          matchDate: "2030-01-02",
+          startTime: "18:00",
+          endTime: "18:01",
+          maxPlayers: 4,
+          visibility: "public",
+        }),
+      (err) => {
+        assert.equal(err.message, "DURATION_TOO_SHORT");
+        assert.equal(err.minDuration, 40);
+        return true;
+      },
+    );
+  },
+);
+
+test(
+  "createMatch accepts a 40-minute Badminton match",
+  { skip: !dbReachable && "DB not reachable — run scripts/test-db-up.sh first" },
+  async () => {
+    const match = await createMatch({
+      creatorId,
+      sportName: "Badminton",
+      matchType: "casual",
+      matchDate: "2030-01-02",
+      startTime: "18:00",
+      endTime: "18:40",
+      maxPlayers: 4,
+      visibility: "public",
+    });
+    assert.ok(match.id);
+  },
+);
+
+test(
+  "updateMatch rejects shrinking an existing match's endTime below the sport minimum",
+  { skip: !dbReachable && "DB not reachable — run scripts/test-db-up.sh first" },
+  async () => {
+    const match = await createMatch({
+      creatorId,
+      sportName: "Football",
+      matchType: "casual",
+      matchDate: "2030-01-03",
+      startTime: "10:00",
+      endTime: "11:00",
+      maxPlayers: 10,
+      visibility: "public",
+    });
+
+    // Only endTime is sent — updateMatch must validate against the
+    // EFFECTIVE duration (existing startTime + new endTime), not just the
+    // field that was actually provided in this partial update.
+    await assert.rejects(
+      () => updateMatch(match.id, creatorId, { endTime: "10:30" }),
+      (err) => {
+        assert.equal(err.message, "DURATION_TOO_SHORT");
+        assert.equal(err.minDuration, 60);
         return true;
       },
     );

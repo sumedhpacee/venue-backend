@@ -1,4 +1,5 @@
 import { sql } from "../config/db.js";
+import { validateMatchDuration } from "../utils/matchDuration.js";
 
 /**
  * Resolve a sport name to its ID.
@@ -34,6 +35,11 @@ export const createMatch = async ({
 }) => {
   const sportId = await resolveSportId(sportName);
   if (!sportId) throw new Error("SPORT_NOT_FOUND");
+
+  // Duration is always derived from start_time/end_time, never trusted from
+  // a client-supplied field. No-op for flexible-time matches with no
+  // end_time — nothing to validate without both ends.
+  validateMatchDuration(sportName, startTime, endTime);
 
   const title = customTitle?.trim() || `${sportName} pickup`;
 
@@ -460,9 +466,17 @@ export const getMyJoinedMatches = async (userId) => {
  * Update a match (creator-only, partial update).
  */
 export const updateMatch = async (matchId, creatorId, fields) => {
-  // Verify ownership
+  // Verify ownership — also pulls the sport name + current start/end time so
+  // a partial update (e.g. only endTime changed) can be validated against
+  // the EFFECTIVE post-update duration, not just whichever field happened
+  // to be sent. Sport itself is not editable via this API, so it's always
+  // the existing one.
   const existing = await sql`
-    SELECT id FROM matches WHERE id = ${matchId} AND creator_id = ${creatorId} LIMIT 1
+    SELECT m.id, s.name AS sport_name, m.start_time, m.end_time
+    FROM matches m
+    JOIN sports s ON s.id = m.sport_id
+    WHERE m.id = ${matchId} AND m.creator_id = ${creatorId}
+    LIMIT 1
   `;
   if (existing.length === 0) return null;
 
@@ -481,6 +495,12 @@ export const updateMatch = async (matchId, creatorId, fields) => {
     longitude,
     groupId,
   } = fields;
+
+  // Duration is always derived from the effective start/end time, never
+  // trusted from a client-supplied field — same rule as createMatch.
+  const effectiveStartTime = startTime ?? existing[0].start_time;
+  const effectiveEndTime = endTime ?? existing[0].end_time;
+  validateMatchDuration(existing[0].sport_name, effectiveStartTime, effectiveEndTime);
 
   const rows = await sql`
     UPDATE matches SET
