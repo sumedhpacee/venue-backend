@@ -7,6 +7,8 @@ import {
   updateProfilePhotoUrl,
   removeProfilePhotoUrl,
 } from "../services/profile.services.js";
+import { getMatchesPlayedCount } from "../services/matches.service.js";
+import { getMyGroups } from "../services/groups.service.js";
 import cloudinary from "../config/cloudinary.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
 
@@ -32,6 +34,32 @@ export const getMyProfile = async (req, res) => {
     return res.json({ profile });
   } catch (err) {
     return sendUnexpectedError(res, "Get profile error", err, "Failed to fetch profile");
+  }
+};
+
+/**
+ * GET /profile/me/stats
+ * Real, derived Profile-screen statistics — matches played and groups
+ * count. Deliberately separate from GET /profile/me (which is on the
+ * auth-bootstrap hot path) so these on-demand computations never add
+ * latency there.
+ */
+export const getMyProfileStats = async (req, res) => {
+  const userId = req.userId;
+
+  if (!userId) {
+    return res.status(400).json({ error: "User not found. Complete registration first." });
+  }
+
+  try {
+    const [matchesPlayed, myGroups] = await Promise.all([
+      getMatchesPlayedCount(userId),
+      getMyGroups(userId),
+    ]);
+
+    return res.json({ matchesPlayed, groupsCount: myGroups.length });
+  } catch (err) {
+    return sendUnexpectedError(res, "Get profile stats error", err, "Failed to fetch profile stats");
   }
 };
 

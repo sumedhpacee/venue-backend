@@ -2,6 +2,7 @@ import express from "express";
 import multer from "multer";
 import {
   getMyProfile,
+  getMyProfileStats,
   updateMyProfile,
   updateBasicInfo,
   updateSports,
@@ -44,6 +45,42 @@ const router = express.Router();
  *         description: Server error
  */
 router.get("/me", requireAuth, getMyProfile);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/stats:
+ *   get:
+ *     summary: Get the authenticated user's Profile-screen statistics (matches played, groups count)
+ *     description: >
+ *       Real, derived values — matches played counts matches the user created or
+ *       had an accepted join request for, excluding cancelled matches and future
+ *       matches. Groups count matches the existing getMyGroups() definition
+ *       (squad groups + standalone chat groups the user created). Kept separate
+ *       from GET /api/v1/profile/me so these computations never add latency to
+ *       the auth-bootstrap path.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Profile statistics
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 matchesPlayed:
+ *                   type: integer
+ *                 groupsCount:
+ *                   type: integer
+ *       400:
+ *         description: User not found
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.get("/me/stats", requireAuth, getMyProfileStats);
 
 /**
  * @swagger

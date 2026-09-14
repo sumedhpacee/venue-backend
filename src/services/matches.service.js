@@ -462,6 +462,62 @@ export const getMyJoinedMatches = async (userId) => {
   }));
 };
 
+// India-based product — business-time comparisons ("has this match already
+// happened?") use this timezone, matching the existing convention in
+// venues.service.js rather than the DB server's raw clock.
+const BUSINESS_TZ = "Asia/Kolkata";
+
+/**
+ * Count of matches "played" by a user: matches they created OR have an
+ * accepted join request for, excluding cancelled matches, counting only
+ * matches whose date/time has already passed.
+ *
+ * Deliberately does NOT use profiles.matches_played (confirmed dead — never
+ * written anywhere) or matches.status = 'completed' (never set by any
+ * service; matches never auto-transition after their date passes since
+ * expireOldMatches() isn't wired to any scheduler). match_date/start_time
+ * compared against business-time "now" is the only currently-reliable signal.
+ *
+ * Single query, UNION (not UNION ALL) so the result is correct even if the
+ * creator/joiner sets were ever not disjoint, defense-in-depth alongside the
+ * existing CANNOT_JOIN_OWN_MATCH guard in createJoinRequest.
+ */
+export const getMatchesPlayedCount = async (userId) => {
+  const rows = await sql`
+    SELECT COUNT(*)::int AS count
+    FROM (
+      SELECT m.id
+      FROM matches m
+      WHERE m.creator_id = ${userId}
+        AND m.status != 'cancelled'
+        AND (
+          m.match_date < (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+          OR (
+            m.match_date = (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+            AND m.start_time <= (NOW() AT TIME ZONE ${BUSINESS_TZ})::time
+          )
+        )
+
+      UNION
+
+      SELECT m.id
+      FROM matches m
+      JOIN match_join_requests jr ON jr.match_id = m.id
+      WHERE jr.requester_id = ${userId}
+        AND jr.status = 'accepted'
+        AND m.status != 'cancelled'
+        AND (
+          m.match_date < (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+          OR (
+            m.match_date = (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+            AND m.start_time <= (NOW() AT TIME ZONE ${BUSINESS_TZ})::time
+          )
+        )
+    ) AS played_matches
+  `;
+  return rows[0]?.count ?? 0;
+};
+
 /**
  * Update a match (creator-only, partial update).
  */
