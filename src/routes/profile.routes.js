@@ -13,6 +13,10 @@ import {
   getProfileById,
   uploadProfilePhoto,
   deleteProfilePhoto,
+  getMyProfilePhotos,
+  uploadMyProfilePhotos,
+  deleteMyProfilePhoto,
+  reorderMyProfilePhotos,
 } from "../controllers/profile.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 
@@ -388,6 +392,143 @@ router.put("/photo", requireAuth, upload.single("photo"), uploadProfilePhoto);
  *         description: Server error
  */
 router.delete("/photo", requireAuth, deleteProfilePhoto);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/photos:
+ *   get:
+ *     summary: Get the authenticated user's gallery photos, ordered for display
+ *     description: >
+ *       Fully separate from the single profile avatar (GET/PUT/DELETE /profile/photo)
+ *       — this is the multi-photo gallery, backed by its own profile_photos table.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Gallery photos, ordered by position ascending
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 photos:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       id: { type: string, format: uuid }
+ *                       photoUrl: { type: string }
+ *                       position: { type: integer }
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.get("/me/photos", requireAuth, getMyProfilePhotos);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/photos:
+ *   post:
+ *     summary: Upload one or more gallery photos
+ *     description: >
+ *       Multipart field name "photos" (repeatable). No maximum count. Uploaded
+ *       files are sent to Cloudinary in parallel; if any fails, every file that
+ *       DID upload in this request is destroyed before the error is returned
+ *       (never leaves orphaned Cloudinary assets). New photos are appended
+ *       after the user's current highest position.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               photos:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *                   format: binary
+ *     responses:
+ *       201:
+ *         description: Updated gallery photo list
+ *       400:
+ *         description: No image files provided
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error (including a partial-upload failure — no assets are orphaned)
+ */
+router.post("/me/photos", requireAuth, upload.array("photos"), uploadMyProfilePhotos);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/photos/{photoId}:
+ *   delete:
+ *     summary: Delete one of the authenticated user's gallery photos
+ *     description: >
+ *       Ownership-scoped (WHERE id = photoId AND user_id = the caller) — a
+ *       photo id belonging to another user returns 404, not 403. Removes the
+ *       DB row and best-effort destroys the Cloudinary asset via its stored
+ *       public_id.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: photoId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Photo removed
+ *       404:
+ *         description: Photo not found (or not yours)
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.delete("/me/photos/:photoId", requireAuth, deleteMyProfilePhoto);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/photos/order:
+ *   put:
+ *     summary: Reorder the authenticated user's gallery photos
+ *     description: >
+ *       `order` must be exactly the caller's complete current set of photo ids,
+ *       each exactly once — a foreign id, a duplicate, or an incomplete set is
+ *       rejected before anything is written (no partial reorder).
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [order]
+ *             properties:
+ *               order:
+ *                 type: array
+ *                 items: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Reordered gallery photo list
+ *       400:
+ *         description: Empty order, duplicate ids, a foreign id, or an incomplete set
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.put("/me/photos/order", requireAuth, reorderMyProfilePhotos);
 
 /**
  * @swagger

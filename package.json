@@ -8,7 +8,7 @@
     "test": "node --test",
     "test:db:up": "bash scripts/test-db-up.sh",
     "test:db:down": "bash scripts/test-db-down.sh",
-    "test:db": "TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5455/pacee_test node --test src/services/bookings.service.test.js src/services/chat.service.test.js src/services/matches.service.test.js src/services/matchesPlayedCount.service.test.js src/services/matchesPreview.service.test.js src/services/matchAttendance.service.test.js src/services/reliabilityScore.service.test.js src/services/profile.services.test.js",
+    "test:db": "TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5455/pacee_test node --test src/services/bookings.service.test.js src/services/chat.service.test.js src/services/matches.service.test.js src/services/matchesPlayedCount.service.test.js src/services/matchesPreview.service.test.js src/services/matchAttendance.service.test.js src/services/reliabilityScore.service.test.js src/services/profileGallery.service.test.js src/services/profile.services.test.js",
     "dev": "nodemon src/server.js",
     "lint": "eslint .",
     "lint:ci": "eslint . --max-warnings 0",

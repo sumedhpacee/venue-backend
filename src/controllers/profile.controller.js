@@ -7,6 +7,10 @@ import {
   updateProfilePhotoUrl,
   removeProfilePhotoUrl,
   getReliabilityScore,
+  getProfilePhotos,
+  addProfilePhotos,
+  deleteProfilePhoto as deleteProfilePhotoService,
+  reorderProfilePhotos,
 } from "../services/profile.services.js";
 import {
   getMatchesPlayedCount,
@@ -15,6 +19,10 @@ import {
 } from "../services/matches.service.js";
 import { getMyGroups } from "../services/groups.service.js";
 import cloudinary from "../config/cloudinary.js";
+import {
+  uploadBufferToCloudinaryWithPublicId,
+  destroyCloudinaryPublicIds,
+} from "../utils/cloudinary.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 /**
@@ -294,6 +302,119 @@ export const deleteProfilePhoto = async (req, res) => {
     return res.json({ message: "Profile photo removed" });
   } catch (err) {
     return sendUnexpectedError(res, "Delete profile photo error", err, "Failed to remove photo");
+  }
+};
+
+// ─── Profile Gallery ───────────────────────────────────────────────────────
+// Fully separate from the single avatar above — never touches
+// profiles.photo_url or the avatar endpoints.
+
+/**
+ * Upload every multipart file to Cloudinary in parallel via Promise.allSettled.
+ * On a partial failure, destroys whatever DID upload (so nothing orphans in
+ * Cloudinary) before throwing — same shape as venues.controller.js's
+ * uploadVenueImages. `uploadFn` is injectable so this can be unit-tested
+ * without real Cloudinary credentials; production code never overrides it.
+ * @returns {Promise<{photoUrl: string, publicId: string}[]>}
+ */
+export const uploadGalleryPhotos = async (
+  files,
+  uploadFn = uploadBufferToCloudinaryWithPublicId
+) => {
+  const results = await Promise.allSettled(
+    (files || []).map((file) => uploadFn(file.buffer, "pacee/gallery_photos"))
+  );
+
+  const uploaded = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
+
+  if (results.some((r) => r.status === "rejected")) {
+    await destroyCloudinaryPublicIds(uploaded.map((u) => u.publicId));
+    throw new Error("One or more gallery photos failed to upload");
+  }
+
+  return uploaded.map((u) => ({ photoUrl: u.secureUrl, publicId: u.publicId }));
+};
+
+/**
+ * GET /profile/me/photos
+ */
+export const getMyProfilePhotos = async (req, res) => {
+  try {
+    const photos = await getProfilePhotos(req.userId);
+    return res.json({ photos });
+  } catch (err) {
+    return sendUnexpectedError(res, "Get profile photos error", err, "Failed to fetch photos");
+  }
+};
+
+/**
+ * POST /profile/me/photos
+ */
+export const uploadMyProfilePhotos = async (req, res) => {
+  const files = req.files;
+
+  if (!Array.isArray(files) || files.length === 0) {
+    return res.status(400).json({ error: "No image files provided." });
+  }
+
+  try {
+    const uploads = await uploadGalleryPhotos(files);
+    const photos = await addProfilePhotos(req.userId, uploads);
+    return res.status(201).json({ photos });
+  } catch (err) {
+    return sendUnexpectedError(res, "Upload profile photos error", err, "Failed to upload photos");
+  }
+};
+
+/**
+ * DELETE /profile/me/photos/:photoId
+ */
+export const deleteMyProfilePhoto = async (req, res) => {
+  const { photoId } = req.params;
+
+  try {
+    const publicId = await deleteProfilePhotoService(req.userId, photoId);
+    if (!publicId) {
+      return res.status(404).json({ error: "Photo not found" });
+    }
+
+    await destroyCloudinaryPublicIds([publicId]);
+
+    return res.json({ message: "Photo removed" });
+  } catch (err) {
+    return sendUnexpectedError(res, "Delete profile photo error", err, "Failed to remove photo");
+  }
+};
+
+/**
+ * PUT /profile/me/photos/order
+ */
+export const reorderMyProfilePhotos = async (req, res) => {
+  const { order } = req.body;
+
+  if (!Array.isArray(order) || order.length === 0) {
+    return res.status(400).json({ error: "order must be a non-empty array of photo ids" });
+  }
+
+  try {
+    const photos = await reorderProfilePhotos(req.userId, order);
+    return res.json({ photos });
+  } catch (err) {
+    if (err.message === "EMPTY_ORDER") {
+      return res.status(400).json({ error: "order must be a non-empty array of photo ids" });
+    }
+    if (err.message === "DUPLICATE_IDS") {
+      return res.status(400).json({ error: "order must not contain duplicate photo ids" });
+    }
+    if (err.message === "FOREIGN_ID") {
+      return res.status(400).json({ error: "order contains a photo id that is not yours" });
+    }
+    if (err.message === "INCOMPLETE_SET") {
+      return res
+        .status(400)
+        .json({ error: "order must include every one of your current photos exactly once" });
+    }
+    return sendUnexpectedError(res, "Reorder profile photos error", err, "Failed to reorder photos");
   }
 };
 

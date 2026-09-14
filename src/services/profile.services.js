@@ -235,3 +235,113 @@ export const removeProfilePhotoUrl = async (userId) => {
 
   return oldPhotoUrl;
 };
+
+// ─── Profile Gallery ─────────────────────────────────────────────────────
+// Fully separate from the single avatar above (profiles.photo_url) — its
+// own table (profile_photos), never touches profiles.photo_url or its
+// functions. No maximum-photo-count — explicit product decision, Phase 6C.
+
+/**
+ * A user's gallery photos, ordered for display.
+ */
+export const getProfilePhotos = async (userId) => {
+  const rows = await sql`
+    SELECT id, photo_url, position
+    FROM profile_photos
+    WHERE user_id = ${userId}
+    ORDER BY position ASC
+  `;
+  return rows.map((r) => ({ id: r.id, photoUrl: r.photo_url, position: r.position }));
+};
+
+/**
+ * Persist already-uploaded gallery photos (the controller does the actual
+ * Cloudinary upload — see uploadGalleryPhotos in profile.controller.js —
+ * and passes the resulting {photoUrl, publicId} pairs here). Appended
+ * after the user's current maximum position, in submission order.
+ *
+ * One INSERT per upload via sql.transaction (same pattern as
+ * matches.service.js's recordMatchAttendance/reliability recalc) rather
+ * than a single multi-row statement — avoids relying on multi-array
+ * unnest()/WITH ORDINALITY syntax that isn't used or proven anywhere else
+ * in this codebase.
+ */
+export const addProfilePhotos = async (userId, uploads) => {
+  if (!Array.isArray(uploads) || uploads.length === 0) return [];
+
+  const posRows = await sql`
+    SELECT COALESCE(MAX(position), -1) AS max_position
+    FROM profile_photos WHERE user_id = ${userId}
+  `;
+  const startPosition = Number(posRows[0].max_position) + 1;
+
+  const queries = uploads.map(
+    (upload, i) => sql`
+      INSERT INTO profile_photos (user_id, photo_url, public_id, position)
+      VALUES (${userId}, ${upload.photoUrl}, ${upload.publicId}, ${startPosition + i})
+      RETURNING id, photo_url, position
+    `
+  );
+
+  const results = await sql.transaction(queries);
+  return results.flat().map((r) => ({ id: r.id, photoUrl: r.photo_url, position: r.position }));
+};
+
+/**
+ * Delete a gallery photo — ownership-scoped (WHERE id = photoId AND
+ * user_id = userId), matching the same "not found or not yours" shape used
+ * elsewhere in this codebase (no separate 403). Returns the deleted row's
+ * public_id (for the caller to best-effort destroy in Cloudinary), or null
+ * if no matching row existed for this user.
+ */
+export const deleteProfilePhoto = async (userId, photoId) => {
+  const rows = await sql`
+    DELETE FROM profile_photos
+    WHERE id = ${photoId} AND user_id = ${userId}
+    RETURNING public_id
+  `;
+  return rows[0]?.public_id ?? null;
+};
+
+/**
+ * Reorder a user's gallery photos. `orderedIds` must be exactly the user's
+ * complete current photo id set, each exactly once — validated BEFORE any
+ * write (same validate-then-transact shape as matches.service.js's
+ * recordMatchAttendance):
+ *   - EMPTY_ORDER: orderedIds is empty/not an array
+ *   - DUPLICATE_IDS: the same id appears more than once
+ *   - FOREIGN_ID: an id that isn't one of this user's own photos
+ *   - INCOMPLETE_SET: fewer ids than the user actually has (and none
+ *     foreign, per the FOREIGN_ID check above, so this specifically means
+ *     "missing", not "extra")
+ * Returns the reordered photo list on success.
+ */
+export const reorderProfilePhotos = async (userId, orderedIds) => {
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+    throw new Error("EMPTY_ORDER");
+  }
+
+  if (new Set(orderedIds).size !== orderedIds.length) {
+    throw new Error("DUPLICATE_IDS");
+  }
+
+  const ownedRows = await sql`SELECT id FROM profile_photos WHERE user_id = ${userId}`;
+  const ownedIds = new Set(ownedRows.map((r) => r.id));
+
+  for (const id of orderedIds) {
+    if (!ownedIds.has(id)) throw new Error("FOREIGN_ID");
+  }
+  if (orderedIds.length !== ownedIds.size) {
+    throw new Error("INCOMPLETE_SET");
+  }
+
+  const queries = orderedIds.map(
+    (id, index) => sql`
+      UPDATE profile_photos SET position = ${index}, updated_at = NOW()
+      WHERE id = ${id} AND user_id = ${userId}
+    `
+  );
+  await sql.transaction(queries);
+
+  return getProfilePhotos(userId);
+};
