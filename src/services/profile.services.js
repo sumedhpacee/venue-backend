@@ -506,3 +506,115 @@ export const reorderProfilePlayingAreas = async (userId, orderedIds) => {
 
   return getProfilePlayingAreas(userId);
 };
+
+// ─── Profile Weekly Availability ─────────────────────────────────────────
+// Recurring, preference-only data — never read by Discover or match
+// filtering/visibility (nothing in this project does that as of this
+// phase). Independent of profiles.latitude/longitude, travel_radius_km,
+// and profile_playing_areas — its own table, no cross-references. No
+// reorder function: availability windows have a natural sort key
+// (day + time), not a user-chosen display order like photos/areas.
+
+const EXCLUSION_VIOLATION = "23P01";
+const CHECK_VIOLATION = "23514";
+
+const formatAvailabilityWindow = (r) => ({
+  id: r.id,
+  dayOfWeek: r.day_of_week,
+  startTime: r.start_time,
+  endTime: r.end_time,
+});
+
+/**
+ * A user's weekly availability windows, ordered for display
+ * (day_of_week ASC, start_time ASC — matches the table's own index order).
+ */
+export const getProfileAvailability = async (userId) => {
+  const rows = await sql`
+    SELECT id, day_of_week, start_time, end_time
+    FROM profile_availability
+    WHERE user_id = ${userId}
+    ORDER BY day_of_week ASC, start_time ASC
+  `;
+  return rows.map(formatAvailabilityWindow);
+};
+
+/**
+ * Add one availability window. Controller-level validation (day range,
+ * start < end, no overnight) is the primary gate — the DB's own CHECK
+ * constraints back that up independently. Overlap with an existing window
+ * for the same user+day is caught here via the table's GiST exclusion
+ * constraint (23P01) and re-thrown as a clean OVERLAP error, never a raw
+ * Postgres exclusion-violation message.
+ */
+export const addProfileAvailabilityWindow = async (userId, { dayOfWeek, startTime, endTime }) => {
+  try {
+    const rows = await sql`
+      INSERT INTO profile_availability (user_id, day_of_week, start_time, end_time)
+      VALUES (${userId}, ${dayOfWeek}, ${startTime}, ${endTime})
+      RETURNING id, day_of_week, start_time, end_time
+    `;
+    return formatAvailabilityWindow(rows[0]);
+  } catch (err) {
+    if (err.code === EXCLUSION_VIOLATION) throw new Error("OVERLAP", { cause: err });
+    throw err;
+  }
+};
+
+/**
+ * Update one of the user's availability windows — ownership-scoped,
+ * partial update (only provided fields change), same COALESCE convention
+ * as updateProfilePlayingArea. Returns the updated row, or null if no
+ * matching window exists for this user (not found or not theirs — no
+ * separate 403).
+ *
+ * A single UPDATE statement is already atomic — it either fully applies or
+ * nothing changes, so a failed update never partially modifies the row.
+ * Two independent DB-level failure modes are translated into clean errors
+ * rather than leaking raw Postgres text:
+ *   - OVERLAP: the resulting window overlaps another one for the same
+ *     user+day (GiST exclusion constraint, 23P01).
+ *   - INVALID_TIME_RANGE: the resulting end_time is not after start_time
+ *     (CHECK constraint, 23514) — relevant specifically for a partial
+ *     update that only supplies one of startTime/endTime, where the
+ *     controller can't validate the pair against the OTHER (unsupplied,
+ *     currently-stored) value without a DB read; the DB CHECK is the
+ *     correct place to catch that combination.
+ */
+export const updateProfileAvailabilityWindow = async (
+  userId,
+  windowId,
+  { dayOfWeek, startTime, endTime }
+) => {
+  try {
+    const rows = await sql`
+      UPDATE profile_availability SET
+        day_of_week = COALESCE(${dayOfWeek ?? null}, day_of_week),
+        start_time  = COALESCE(${startTime ?? null}, start_time),
+        end_time    = COALESCE(${endTime ?? null}, end_time),
+        updated_at  = NOW()
+      WHERE id = ${windowId} AND user_id = ${userId}
+      RETURNING id, day_of_week, start_time, end_time
+    `;
+    return rows[0] ? formatAvailabilityWindow(rows[0]) : null;
+  } catch (err) {
+    if (err.code === EXCLUSION_VIOLATION) throw new Error("OVERLAP", { cause: err });
+    if (err.code === CHECK_VIOLATION) throw new Error("INVALID_TIME_RANGE", { cause: err });
+    throw err;
+  }
+};
+
+/**
+ * Delete an availability window — ownership-scoped. Returns true if a row
+ * was deleted, false if no matching window existed for this user. No
+ * position renormalization needed (unlike photos/playing-areas) — there's
+ * no position column here at all.
+ */
+export const deleteProfileAvailabilityWindow = async (userId, windowId) => {
+  const rows = await sql`
+    DELETE FROM profile_availability
+    WHERE id = ${windowId} AND user_id = ${userId}
+    RETURNING id
+  `;
+  return rows.length > 0;
+};

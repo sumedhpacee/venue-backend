@@ -16,6 +16,10 @@ import {
   updateProfilePlayingArea,
   deleteProfilePlayingArea,
   reorderProfilePlayingAreas,
+  getProfileAvailability,
+  addProfileAvailabilityWindow,
+  updateProfileAvailabilityWindow,
+  deleteProfileAvailabilityWindow,
 } from "../services/profile.services.js";
 import {
   getMatchesPlayedCount,
@@ -28,6 +32,7 @@ import {
   uploadBufferToCloudinaryWithPublicId,
   destroyCloudinaryPublicIds,
 } from "../utils/cloudinary.js";
+import { parseTimeToMinutes } from "../utils/matchDuration.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 /**
@@ -613,6 +618,161 @@ export const reorderMyProfilePlayingAreas = async (req, res) => {
       "Reorder playing areas error",
       err,
       "Failed to reorder playing areas"
+    );
+  }
+};
+
+// ─── Profile Weekly Availability ────────────────────────────────────────────
+// Preference data only — never used by Discover, match filtering/visibility,
+// or venue search. Independent of the gallery/playing-areas/travel-radius
+// sections above.
+
+const isValidDayOfWeek = (v) => Number.isInteger(v) && v >= 0 && v <= 6;
+
+/**
+ * Validates one time-of-day string via the existing parseTimeToMinutes
+ * utility (already used by match-duration validation) — reused here rather
+ * than reinventing HH:MM parsing. Returns the parsed minutes-since-midnight,
+ * or null if malformed.
+ */
+const validTimeMinutes = (t) => parseTimeToMinutes(t);
+
+/**
+ * GET /profile/me/availability
+ */
+export const getMyProfileAvailability = async (req, res) => {
+  try {
+    const windows = await getProfileAvailability(req.userId);
+    return res.json({ windows });
+  } catch (err) {
+    return sendUnexpectedError(res, "Get availability error", err, "Failed to fetch availability");
+  }
+};
+
+/**
+ * POST /profile/me/availability
+ */
+export const addMyProfileAvailabilityWindow = async (req, res) => {
+  const { dayOfWeek, startTime, endTime } = req.body;
+
+  if (!isValidDayOfWeek(dayOfWeek)) {
+    return res.status(400).json({ error: "dayOfWeek must be an integer between 0 and 6" });
+  }
+  const startMins = validTimeMinutes(startTime);
+  if (startMins === null) {
+    return res.status(400).json({ error: "startTime must be a valid HH:MM time" });
+  }
+  const endMins = validTimeMinutes(endTime);
+  if (endMins === null) {
+    return res.status(400).json({ error: "endTime must be a valid HH:MM time" });
+  }
+  if (endMins <= startMins) {
+    return res
+      .status(400)
+      .json({ error: "endTime must be after startTime — overnight ranges are not supported" });
+  }
+
+  try {
+    const window = await addProfileAvailabilityWindow(req.userId, { dayOfWeek, startTime, endTime });
+    return res.status(201).json({ window });
+  } catch (err) {
+    if (err.message === "OVERLAP") {
+      return res
+        .status(400)
+        .json({ error: "This window overlaps an existing availability window for that day" });
+    }
+    return sendUnexpectedError(res, "Add availability error", err, "Failed to add availability window");
+  }
+};
+
+/**
+ * PUT /profile/me/availability/:windowId
+ * Partial update — same convention as playing areas: only fields present in
+ * the body are validated/changed. If both startTime and endTime are given
+ * together, their relationship is validated here; if only one is given, the
+ * DB CHECK constraint (end_time > start_time) is the backstop, since the
+ * controller doesn't know the other, currently-stored value.
+ */
+export const updateMyProfileAvailabilityWindow = async (req, res) => {
+  const { windowId } = req.params;
+  const { dayOfWeek, startTime, endTime } = req.body;
+
+  if (dayOfWeek === undefined && startTime === undefined && endTime === undefined) {
+    return res
+      .status(400)
+      .json({ error: "At least one of dayOfWeek, startTime, endTime is required" });
+  }
+
+  if (dayOfWeek !== undefined && !isValidDayOfWeek(dayOfWeek)) {
+    return res.status(400).json({ error: "dayOfWeek must be an integer between 0 and 6" });
+  }
+
+  let startMins;
+  if (startTime !== undefined) {
+    startMins = validTimeMinutes(startTime);
+    if (startMins === null) {
+      return res.status(400).json({ error: "startTime must be a valid HH:MM time" });
+    }
+  }
+  let endMins;
+  if (endTime !== undefined) {
+    endMins = validTimeMinutes(endTime);
+    if (endMins === null) {
+      return res.status(400).json({ error: "endTime must be a valid HH:MM time" });
+    }
+  }
+  if (startMins !== undefined && endMins !== undefined && endMins <= startMins) {
+    return res
+      .status(400)
+      .json({ error: "endTime must be after startTime — overnight ranges are not supported" });
+  }
+
+  try {
+    const window = await updateProfileAvailabilityWindow(req.userId, windowId, {
+      dayOfWeek,
+      startTime,
+      endTime,
+    });
+    if (!window) {
+      return res.status(404).json({ error: "Availability window not found" });
+    }
+    return res.json({ window });
+  } catch (err) {
+    if (err.message === "OVERLAP") {
+      return res
+        .status(400)
+        .json({ error: "This window overlaps an existing availability window for that day" });
+    }
+    if (err.message === "INVALID_TIME_RANGE") {
+      return res.status(400).json({ error: "endTime must be after startTime" });
+    }
+    return sendUnexpectedError(
+      res,
+      "Update availability error",
+      err,
+      "Failed to update availability window"
+    );
+  }
+};
+
+/**
+ * DELETE /profile/me/availability/:windowId
+ */
+export const deleteMyProfileAvailabilityWindow = async (req, res) => {
+  const { windowId } = req.params;
+
+  try {
+    const deleted = await deleteProfileAvailabilityWindow(req.userId, windowId);
+    if (!deleted) {
+      return res.status(404).json({ error: "Availability window not found" });
+    }
+    return res.json({ message: "Availability window removed" });
+  } catch (err) {
+    return sendUnexpectedError(
+      res,
+      "Delete availability error",
+      err,
+      "Failed to remove availability window"
     );
   }
 };

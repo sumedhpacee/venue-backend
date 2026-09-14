@@ -22,6 +22,10 @@ import {
   updateMyProfilePlayingArea,
   deleteMyProfilePlayingArea,
   reorderMyProfilePlayingAreas,
+  getMyProfileAvailability,
+  addMyProfileAvailabilityWindow,
+  updateMyProfileAvailabilityWindow,
+  deleteMyProfileAvailabilityWindow,
 } from "../controllers/profile.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 
@@ -716,6 +720,150 @@ router.put("/me/playing-areas/:areaId", requireAuth, updateMyProfilePlayingArea)
  *         description: Server error
  */
 router.delete("/me/playing-areas/:areaId", requireAuth, deleteMyProfilePlayingArea);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/availability:
+ *   get:
+ *     summary: Get the authenticated user's recurring weekly availability windows
+ *     description: >
+ *       Preference data only — never used by Discover, match filtering, or
+ *       venue search. Ordered by day_of_week ascending, then start_time
+ *       ascending. A day with no windows means unavailable that day; there
+ *       is no separate "unavailable" flag/row. Independent of
+ *       profiles.latitude/longitude, travel_radius_km, and the gallery/
+ *       playing-areas sections above.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Availability windows, ordered by day then start time
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 windows:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       id: { type: string, format: uuid }
+ *                       dayOfWeek: { type: integer, minimum: 0, maximum: 6, description: "0=Sunday .. 6=Saturday" }
+ *                       startTime: { type: string, example: "19:00:00" }
+ *                       endTime: { type: string, example: "22:00:00" }
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.get("/me/availability", requireAuth, getMyProfileAvailability);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/availability:
+ *   post:
+ *     summary: Add a recurring weekly availability window
+ *     description: >
+ *       Multiple windows per day are allowed; overlapping windows for the
+ *       same day are rejected (both at the API layer and, independently, by
+ *       a database exclusion constraint). No maximum number of windows.
+ *       Overnight ranges (endTime not after startTime) are not supported.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [dayOfWeek, startTime, endTime]
+ *             properties:
+ *               dayOfWeek: { type: integer, minimum: 0, maximum: 6, example: 1 }
+ *               startTime: { type: string, example: "19:00" }
+ *               endTime: { type: string, example: "22:00" }
+ *     responses:
+ *       201:
+ *         description: Created availability window
+ *       400:
+ *         description: Invalid dayOfWeek/time, non-positive range, or an overlapping window
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.post("/me/availability", requireAuth, addMyProfileAvailabilityWindow);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/availability/{windowId}:
+ *   put:
+ *     summary: Update one of the authenticated user's availability windows
+ *     description: >
+ *       Partial update, same convention as playing areas — only fields
+ *       present in the body are validated and changed. Ownership-scoped; a
+ *       foreign windowId returns 404, not 403.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: windowId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               dayOfWeek: { type: integer, minimum: 0, maximum: 6 }
+ *               startTime: { type: string, example: "19:30" }
+ *               endTime: { type: string, example: "21:30" }
+ *     responses:
+ *       200:
+ *         description: Updated availability window
+ *       400:
+ *         description: No fields provided, an invalid field value, an invalid resulting time range, or an overlap
+ *       404:
+ *         description: Availability window not found (or not yours)
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.put("/me/availability/:windowId", requireAuth, updateMyProfileAvailabilityWindow);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/availability/{windowId}:
+ *   delete:
+ *     summary: Delete one of the authenticated user's availability windows
+ *     description: >
+ *       Ownership-scoped (WHERE id = windowId AND user_id = the caller) — a
+ *       foreign windowId returns 404, not 403.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: windowId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Availability window removed
+ *       404:
+ *         description: Availability window not found (or not yours)
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.delete("/me/availability/:windowId", requireAuth, deleteMyProfileAvailabilityWindow);
 
 /**
  * @swagger
