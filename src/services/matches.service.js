@@ -519,6 +519,116 @@ export const getMatchesPlayedCount = async (userId) => {
 };
 
 /**
+ * Shared query builder for the Profile "Upcoming"/"Recent" match preview
+ * (GET /profile/me/matches-preview). Same ownership definition as
+ * getMatchesPlayedCount (created OR accepted-joined, never cancelled),
+ * just flipping the date direction and returning full display rows instead
+ * of a count.
+ *
+ * time_flexible handling: matches.start_time is NOT NULL at the schema
+ * level (scripts/migrations/008_matches.sql) and every row createMatch()
+ * ever inserts carries a real value — the mobile client always submits a
+ * concrete start/end time regardless of the "time is flexible" toggle,
+ * which is purely an advisory display flag, not a signal of a missing/
+ * unreliable time. So match_date/start_time is always safe to compare here
+ * without a null-guard, for both flexible and fixed-time matches alike —
+ * verified against the schema before writing this, not assumed.
+ *
+ * @param {string} userId
+ * @param {"upcoming"|"recent"} direction
+ * @param {number} limit
+ */
+const queryMatchesPreview = async (userId, direction, limit) => {
+  const futureCheck = sql`
+    (
+      m.match_date > (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+      OR (
+        m.match_date = (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+        AND m.start_time > (NOW() AT TIME ZONE ${BUSINESS_TZ})::time
+      )
+    )
+  `;
+  const pastCheck = sql`
+    (
+      m.match_date < (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+      OR (
+        m.match_date = (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+        AND m.start_time <= (NOW() AT TIME ZONE ${BUSINESS_TZ})::time
+      )
+    )
+  `;
+  const dateCheck = direction === "upcoming" ? futureCheck : pastCheck;
+  const order =
+    direction === "upcoming"
+      ? sql`ORDER BY m.match_date ASC, m.start_time ASC`
+      : sql`ORDER BY m.match_date DESC, m.start_time DESC`;
+
+  const rows = await sql`
+    WITH relevant_matches AS (
+      SELECT m.id
+      FROM matches m
+      WHERE m.creator_id = ${userId}
+        AND m.status != 'cancelled'
+        AND ${dateCheck}
+
+      UNION
+
+      SELECT m.id
+      FROM matches m
+      JOIN match_join_requests jr ON jr.match_id = m.id
+      WHERE jr.requester_id = ${userId}
+        AND jr.status = 'accepted'
+        AND m.status != 'cancelled'
+        AND ${dateCheck}
+    )
+    SELECT
+      m.*,
+      s.name AS sport_name,
+      (m.creator_id = ${userId}) AS is_creator,
+      COALESCE(NULLIF(TRIM(COALESCE(creator_p.first_name, '') || ' ' || COALESCE(creator_p.last_name, '')), ''), u.display_name) AS creator_display_name,
+      u.photo_url AS creator_photo_url,
+      g.name AS group_name
+    FROM matches m
+    JOIN relevant_matches rm ON rm.id = m.id
+    JOIN sports s ON s.id = m.sport_id
+    JOIN users u ON u.id = m.creator_id
+    LEFT JOIN profiles creator_p ON creator_p.user_id = m.creator_id
+    LEFT JOIN groups g ON g.id = m.group_id
+    ${order}
+    LIMIT ${limit}
+  `;
+
+  return rows.map((r) => ({
+    ...formatMatch(r),
+    sport: r.sport_name,
+    isCreator: r.is_creator,
+    // Real creator info — only meaningful for matches the user joined
+    // rather than created (mobile decides whether to render it based on
+    // isCreator). Never a fabricated "opponent."
+    creator: {
+      id: r.creator_id,
+      displayName: r.creator_display_name,
+      photoUrl: r.creator_photo_url,
+    },
+    groupName: r.group_name ?? null,
+  }));
+};
+
+/**
+ * Up to `limit` of a user's upcoming matches (created or accepted-joined,
+ * not cancelled, not yet started), soonest first.
+ */
+export const getUpcomingMatchesForUser = (userId, limit = 5) =>
+  queryMatchesPreview(userId, "upcoming", limit);
+
+/**
+ * Up to `limit` of a user's most recent past matches (created or
+ * accepted-joined, not cancelled, already started), most recent first.
+ */
+export const getRecentMatchesForUser = (userId, limit = 4) =>
+  queryMatchesPreview(userId, "recent", limit);
+
+/**
  * Update a match (creator-only, partial update).
  */
 export const updateMatch = async (matchId, creatorId, fields) => {

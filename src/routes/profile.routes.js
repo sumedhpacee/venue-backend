@@ -3,6 +3,7 @@ import multer from "multer";
 import {
   getMyProfile,
   getMyProfileStats,
+  getMyProfileMatchesPreview,
   updateMyProfile,
   updateBasicInfo,
   updateSports,
@@ -81,6 +82,45 @@ router.get("/me", requireAuth, getMyProfile);
  *         description: Server error
  */
 router.get("/me/stats", requireAuth, getMyProfileStats);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/matches-preview:
+ *   get:
+ *     summary: Get a small preview of the authenticated user's upcoming and recent matches
+ *     description: >
+ *       Real, server-filtered/sorted/limited data — matches the user created or has an
+ *       accepted join request for, excluding cancelled matches. Upcoming (limit 5, soonest
+ *       first) are matches that haven't started yet; recent (limit 4, most recent first)
+ *       have already started. This is a lightweight preview for the Profile screen, not
+ *       the full all-time list (see GET /api/v1/matches/my/created and /my/joined for that).
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Upcoming and recent match previews
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 upcoming:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                 recent:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *       400:
+ *         description: User not found
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.get("/me/matches-preview", requireAuth, getMyProfileMatchesPreview);
 
 /**
  * @swagger

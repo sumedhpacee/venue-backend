@@ -7,7 +7,11 @@ import {
   updateProfilePhotoUrl,
   removeProfilePhotoUrl,
 } from "../services/profile.services.js";
-import { getMatchesPlayedCount } from "../services/matches.service.js";
+import {
+  getMatchesPlayedCount,
+  getUpcomingMatchesForUser,
+  getRecentMatchesForUser,
+} from "../services/matches.service.js";
 import { getMyGroups } from "../services/groups.service.js";
 import cloudinary from "../config/cloudinary.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
@@ -60,6 +64,37 @@ export const getMyProfileStats = async (req, res) => {
     return res.json({ matchesPlayed, groupsCount: myGroups.length });
   } catch (err) {
     return sendUnexpectedError(res, "Get profile stats error", err, "Failed to fetch profile stats");
+  }
+};
+
+/**
+ * GET /profile/me/matches-preview
+ * Small, server-filtered/sorted/limited preview of the authenticated user's
+ * upcoming and recent matches, for the Profile screen — never the full
+ * all-time list (that's GET /matches/my/created + /matches/my/joined,
+ * used by the dedicated My Matches screen).
+ */
+export const getMyProfileMatchesPreview = async (req, res) => {
+  const userId = req.userId;
+
+  if (!userId) {
+    return res.status(400).json({ error: "User not found. Complete registration first." });
+  }
+
+  try {
+    const [upcoming, recent] = await Promise.all([
+      getUpcomingMatchesForUser(userId, 5),
+      getRecentMatchesForUser(userId, 4),
+    ]);
+
+    return res.json({ upcoming, recent });
+  } catch (err) {
+    return sendUnexpectedError(
+      res,
+      "Get profile matches preview error",
+      err,
+      "Failed to fetch matches preview"
+    );
   }
 };
 
