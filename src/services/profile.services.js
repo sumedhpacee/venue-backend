@@ -345,3 +345,145 @@ export const reorderProfilePhotos = async (userId, orderedIds) => {
 
   return getProfilePhotos(userId);
 };
+
+// ─── Profile Preferred Playing Areas ─────────────────────────────────────
+// Independent of profiles.latitude/longitude (the single "home point" —
+// see discover.service.js) — its own table (profile_playing_areas), never
+// reads or writes that column pair. No maximum-area-count — explicit
+// product decision, Phase 6D-1. Input validation (name/lat/lng shape) is
+// the controller's job, matching this codebase's existing split (e.g.
+// matches.controller.js validates enums before calling its service) — the
+// functions below assume already-validated input; the DB CHECK constraints
+// on latitude/longitude are a defense-in-depth backstop, not the primary
+// enforcement.
+
+const formatPlayingArea = (r) => ({
+  id: r.id,
+  name: r.name,
+  latitude: Number(r.latitude),
+  longitude: Number(r.longitude),
+  position: r.position,
+});
+
+/**
+ * A user's preferred playing areas, ordered for display.
+ */
+export const getProfilePlayingAreas = async (userId) => {
+  const rows = await sql`
+    SELECT id, name, latitude, longitude, position
+    FROM profile_playing_areas
+    WHERE user_id = ${userId}
+    ORDER BY position ASC
+  `;
+  return rows.map(formatPlayingArea);
+};
+
+/**
+ * Add one preferred playing area, appended after the user's current
+ * maximum position (0 if they have none yet).
+ */
+export const addProfilePlayingArea = async (userId, { name, latitude, longitude }) => {
+  const posRows = await sql`
+    SELECT COALESCE(MAX(position), -1) AS max_position
+    FROM profile_playing_areas WHERE user_id = ${userId}
+  `;
+  const nextPosition = Number(posRows[0].max_position) + 1;
+
+  const rows = await sql`
+    INSERT INTO profile_playing_areas (user_id, name, latitude, longitude, position)
+    VALUES (${userId}, ${name}, ${latitude}, ${longitude}, ${nextPosition})
+    RETURNING id, name, latitude, longitude, position
+  `;
+  return formatPlayingArea(rows[0]);
+};
+
+/**
+ * Update one of the user's playing areas — ownership-scoped, partial
+ * update (only provided fields change), same COALESCE convention as
+ * updateProfileFields above. Returns the updated row, or null if no
+ * matching area exists for this user (not found or not theirs — no
+ * separate 403, same shape as the gallery).
+ */
+export const updateProfilePlayingArea = async (userId, areaId, { name, latitude, longitude }) => {
+  const rows = await sql`
+    UPDATE profile_playing_areas SET
+      name       = COALESCE(${name ?? null}, name),
+      latitude   = COALESCE(${latitude ?? null}, latitude),
+      longitude  = COALESCE(${longitude ?? null}, longitude),
+      updated_at = NOW()
+    WHERE id = ${areaId} AND user_id = ${userId}
+    RETURNING id, name, latitude, longitude, position
+  `;
+  return rows[0] ? formatPlayingArea(rows[0]) : null;
+};
+
+/**
+ * Delete a playing area — ownership-scoped. On success, renormalizes the
+ * user's REMAINING areas' positions to stay contiguous starting at 0 (so a
+ * delete never leaves a gap, e.g. positions [0,1,2] -> delete index 1 ->
+ * [0,1] instead of [0,2]) — both steps run in one sql.transaction so the
+ * delete and the renumbering are atomic. Returns true if a row was deleted,
+ * false if no matching area existed for this user.
+ */
+export const deleteProfilePlayingArea = async (userId, areaId) => {
+  const existing = await sql`
+    SELECT id FROM profile_playing_areas WHERE id = ${areaId} AND user_id = ${userId}
+  `;
+  if (existing.length === 0) return false;
+
+  const remaining = await sql`
+    SELECT id FROM profile_playing_areas
+    WHERE user_id = ${userId} AND id != ${areaId}
+    ORDER BY position ASC
+  `;
+
+  const queries = [
+    sql`DELETE FROM profile_playing_areas WHERE id = ${areaId} AND user_id = ${userId}`,
+    ...remaining.map(
+      (r, index) => sql`
+        UPDATE profile_playing_areas SET position = ${index}, updated_at = NOW()
+        WHERE id = ${r.id} AND user_id = ${userId}
+      `
+    ),
+  ];
+  await sql.transaction(queries);
+
+  return true;
+};
+
+/**
+ * Reorder a user's playing areas. `orderedIds` must be exactly the user's
+ * complete current area id set, each exactly once — validated BEFORE any
+ * write, identical shape to reorderProfilePhotos:
+ *   - EMPTY_ORDER / DUPLICATE_IDS / FOREIGN_ID / INCOMPLETE_SET
+ * Returns the reordered area list on success.
+ */
+export const reorderProfilePlayingAreas = async (userId, orderedIds) => {
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+    throw new Error("EMPTY_ORDER");
+  }
+
+  if (new Set(orderedIds).size !== orderedIds.length) {
+    throw new Error("DUPLICATE_IDS");
+  }
+
+  const ownedRows = await sql`SELECT id FROM profile_playing_areas WHERE user_id = ${userId}`;
+  const ownedIds = new Set(ownedRows.map((r) => r.id));
+
+  for (const id of orderedIds) {
+    if (!ownedIds.has(id)) throw new Error("FOREIGN_ID");
+  }
+  if (orderedIds.length !== ownedIds.size) {
+    throw new Error("INCOMPLETE_SET");
+  }
+
+  const queries = orderedIds.map(
+    (id, index) => sql`
+      UPDATE profile_playing_areas SET position = ${index}, updated_at = NOW()
+      WHERE id = ${id} AND user_id = ${userId}
+    `
+  );
+  await sql.transaction(queries);
+
+  return getProfilePlayingAreas(userId);
+};

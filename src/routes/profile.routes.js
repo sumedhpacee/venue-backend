@@ -17,6 +17,11 @@ import {
   uploadMyProfilePhotos,
   deleteMyProfilePhoto,
   reorderMyProfilePhotos,
+  getMyProfilePlayingAreas,
+  addMyProfilePlayingArea,
+  updateMyProfilePlayingArea,
+  deleteMyProfilePlayingArea,
+  reorderMyProfilePlayingAreas,
 } from "../controllers/profile.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 
@@ -529,6 +534,188 @@ router.delete("/me/photos/:photoId", requireAuth, deleteMyProfilePhoto);
  *         description: Server error
  */
 router.put("/me/photos/order", requireAuth, reorderMyProfilePhotos);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/playing-areas:
+ *   get:
+ *     summary: Get the authenticated user's preferred playing areas, ordered for display
+ *     description: >
+ *       Independent of profiles.latitude/longitude (the user's own single
+ *       "home point", used by Discover) — this is a separate, ordered list
+ *       of named locations, backed by its own profile_playing_areas table.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Playing areas, ordered by position ascending
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 areas:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       id: { type: string, format: uuid }
+ *                       name: { type: string }
+ *                       latitude: { type: number }
+ *                       longitude: { type: number }
+ *                       position: { type: integer }
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.get("/me/playing-areas", requireAuth, getMyProfilePlayingAreas);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/playing-areas:
+ *   post:
+ *     summary: Add a preferred playing area
+ *     description: >
+ *       No geocoding — the client supplies name and coordinates directly.
+ *       No maximum count. Appended after the user's current highest position.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [name, latitude, longitude]
+ *             properties:
+ *               name: { type: string, example: "Kharadi" }
+ *               latitude: { type: number, example: 18.553 }
+ *               longitude: { type: number, example: 73.947 }
+ *     responses:
+ *       201:
+ *         description: Created playing area
+ *       400:
+ *         description: Invalid/missing name, latitude, or longitude
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.post("/me/playing-areas", requireAuth, addMyProfilePlayingArea);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/playing-areas/order:
+ *   put:
+ *     summary: Reorder the authenticated user's playing areas
+ *     description: >
+ *       `order` must be exactly the caller's complete current set of area
+ *       ids, each exactly once — a foreign id, a duplicate, or an
+ *       incomplete set is rejected before anything is written.
+ *
+ *       Registered BEFORE PUT /me/playing-areas/:areaId below — both are PUT
+ *       on the same base path, and Express matches in registration order, so
+ *       this literal "/order" route must come first or :areaId would swallow
+ *       it (treating the literal string "order" as an area id).
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [order]
+ *             properties:
+ *               order:
+ *                 type: array
+ *                 items: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Reordered playing area list
+ *       400:
+ *         description: Empty order, duplicate ids, a foreign id, or an incomplete set
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.put("/me/playing-areas/order", requireAuth, reorderMyProfilePlayingAreas);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/playing-areas/{areaId}:
+ *   put:
+ *     summary: Update one of the authenticated user's playing areas
+ *     description: >
+ *       Partial update, same convention as PUT /profile/me — only fields
+ *       present in the body are validated and changed. Ownership-scoped;
+ *       a foreign areaId returns 404, not 403.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: areaId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name: { type: string, example: "Viman Nagar" }
+ *               latitude: { type: number, example: 18.567 }
+ *               longitude: { type: number, example: 73.914 }
+ *     responses:
+ *       200:
+ *         description: Updated playing area
+ *       400:
+ *         description: No fields provided, or an invalid field value
+ *       404:
+ *         description: Playing area not found (or not yours)
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.put("/me/playing-areas/:areaId", requireAuth, updateMyProfilePlayingArea);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/playing-areas/{areaId}:
+ *   delete:
+ *     summary: Delete one of the authenticated user's playing areas
+ *     description: >
+ *       Ownership-scoped (WHERE id = areaId AND user_id = the caller) — a
+ *       foreign areaId returns 404, not 403. Remaining areas' positions are
+ *       renormalized to stay contiguous starting at 0, atomically with the
+ *       delete.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: areaId
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Playing area removed
+ *       404:
+ *         description: Playing area not found (or not yours)
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.delete("/me/playing-areas/:areaId", requireAuth, deleteMyProfilePlayingArea);
 
 /**
  * @swagger

@@ -11,6 +11,11 @@ import {
   addProfilePhotos,
   deleteProfilePhoto as deleteProfilePhotoService,
   reorderProfilePhotos,
+  getProfilePlayingAreas,
+  addProfilePlayingArea,
+  updateProfilePlayingArea,
+  deleteProfilePlayingArea,
+  reorderProfilePlayingAreas,
 } from "../services/profile.services.js";
 import {
   getMatchesPlayedCount,
@@ -415,6 +420,172 @@ export const reorderMyProfilePhotos = async (req, res) => {
         .json({ error: "order must include every one of your current photos exactly once" });
     }
     return sendUnexpectedError(res, "Reorder profile photos error", err, "Failed to reorder photos");
+  }
+};
+
+// ─── Profile Preferred Playing Areas ────────────────────────────────────────
+// Independent of the existing profile avatar/gallery above and of
+// profiles.latitude/longitude — never touches either. No geocoding: the
+// client supplies name + coordinates directly, nothing is looked up.
+
+// No existing backend text-length precedent to reuse (bio, for example, has
+// no backend-enforced max) — chosen as a reasonable cap for a short place
+// name, not derived from existing code.
+const MAX_AREA_NAME_LENGTH = 100;
+
+const isFiniteNumber = (v) => typeof v === "number" && Number.isFinite(v);
+const isValidLatitude = (v) => isFiniteNumber(v) && v >= -90 && v <= 90;
+const isValidLongitude = (v) => isFiniteNumber(v) && v >= -180 && v <= 180;
+
+/**
+ * Trims and validates a playing-area name. Returns the trimmed name, or
+ * null if invalid (never coerces a non-string, never silently truncates).
+ */
+const validAreaName = (name) => {
+  if (typeof name !== "string") return null;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > MAX_AREA_NAME_LENGTH) return null;
+  return trimmed;
+};
+
+/**
+ * GET /profile/me/playing-areas
+ */
+export const getMyProfilePlayingAreas = async (req, res) => {
+  try {
+    const areas = await getProfilePlayingAreas(req.userId);
+    return res.json({ areas });
+  } catch (err) {
+    return sendUnexpectedError(res, "Get playing areas error", err, "Failed to fetch playing areas");
+  }
+};
+
+/**
+ * POST /profile/me/playing-areas
+ */
+export const addMyProfilePlayingArea = async (req, res) => {
+  const { name, latitude, longitude } = req.body;
+
+  const trimmedName = validAreaName(name);
+  if (!trimmedName) {
+    return res
+      .status(400)
+      .json({ error: `name is required and must be at most ${MAX_AREA_NAME_LENGTH} characters` });
+  }
+  if (!isValidLatitude(latitude)) {
+    return res.status(400).json({ error: "latitude must be a finite number between -90 and 90" });
+  }
+  if (!isValidLongitude(longitude)) {
+    return res.status(400).json({ error: "longitude must be a finite number between -180 and 180" });
+  }
+
+  try {
+    const area = await addProfilePlayingArea(req.userId, {
+      name: trimmedName,
+      latitude,
+      longitude,
+    });
+    return res.status(201).json({ area });
+  } catch (err) {
+    return sendUnexpectedError(res, "Add playing area error", err, "Failed to add playing area");
+  }
+};
+
+/**
+ * PUT /profile/me/playing-areas/:areaId
+ * Partial update — same convention as PUT /profile/me (updateProfileFields):
+ * only fields present in the body are validated/changed.
+ */
+export const updateMyProfilePlayingArea = async (req, res) => {
+  const { areaId } = req.params;
+  const { name, latitude, longitude } = req.body;
+
+  if (name === undefined && latitude === undefined && longitude === undefined) {
+    return res.status(400).json({ error: "At least one of name, latitude, longitude is required" });
+  }
+
+  let trimmedName;
+  if (name !== undefined) {
+    trimmedName = validAreaName(name);
+    if (!trimmedName) {
+      return res
+        .status(400)
+        .json({ error: `name must be non-empty and at most ${MAX_AREA_NAME_LENGTH} characters` });
+    }
+  }
+  if (latitude !== undefined && !isValidLatitude(latitude)) {
+    return res.status(400).json({ error: "latitude must be a finite number between -90 and 90" });
+  }
+  if (longitude !== undefined && !isValidLongitude(longitude)) {
+    return res.status(400).json({ error: "longitude must be a finite number between -180 and 180" });
+  }
+
+  try {
+    const area = await updateProfilePlayingArea(req.userId, areaId, {
+      name: trimmedName,
+      latitude,
+      longitude,
+    });
+    if (!area) {
+      return res.status(404).json({ error: "Playing area not found" });
+    }
+    return res.json({ area });
+  } catch (err) {
+    return sendUnexpectedError(res, "Update playing area error", err, "Failed to update playing area");
+  }
+};
+
+/**
+ * DELETE /profile/me/playing-areas/:areaId
+ */
+export const deleteMyProfilePlayingArea = async (req, res) => {
+  const { areaId } = req.params;
+
+  try {
+    const deleted = await deleteProfilePlayingArea(req.userId, areaId);
+    if (!deleted) {
+      return res.status(404).json({ error: "Playing area not found" });
+    }
+    return res.json({ message: "Playing area removed" });
+  } catch (err) {
+    return sendUnexpectedError(res, "Delete playing area error", err, "Failed to remove playing area");
+  }
+};
+
+/**
+ * PUT /profile/me/playing-areas/order
+ */
+export const reorderMyProfilePlayingAreas = async (req, res) => {
+  const { order } = req.body;
+
+  if (!Array.isArray(order) || order.length === 0) {
+    return res.status(400).json({ error: "order must be a non-empty array of playing area ids" });
+  }
+
+  try {
+    const areas = await reorderProfilePlayingAreas(req.userId, order);
+    return res.json({ areas });
+  } catch (err) {
+    if (err.message === "EMPTY_ORDER") {
+      return res.status(400).json({ error: "order must be a non-empty array of playing area ids" });
+    }
+    if (err.message === "DUPLICATE_IDS") {
+      return res.status(400).json({ error: "order must not contain duplicate playing area ids" });
+    }
+    if (err.message === "FOREIGN_ID") {
+      return res.status(400).json({ error: "order contains a playing area id that is not yours" });
+    }
+    if (err.message === "INCOMPLETE_SET") {
+      return res
+        .status(400)
+        .json({ error: "order must include every one of your current playing areas exactly once" });
+    }
+    return sendUnexpectedError(
+      res,
+      "Reorder playing areas error",
+      err,
+      "Failed to reorder playing areas"
+    );
   }
 };
 
