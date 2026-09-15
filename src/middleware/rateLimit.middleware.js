@@ -133,3 +133,38 @@ export const chatMessageLimiter = rateLimit({
     res.status(429).json({ error: "Too many messages. Please slow down." });
   },
 });
+
+/**
+ * Play Calls (Phase P11.2) reach another person directly — unlike
+ * matchWriteLimiter's target (a match, already capacity/duplicate-guarded
+ * at the DB level), a Play Call's "abuse" surface is unwanted repeated
+ * contact with a specific human, so this is deliberately tighter than
+ * matchWriteLimiter (60/15min) despite covering fewer, lighter-weight
+ * write endpoints. 20 per 15 minutes comfortably covers a legitimate
+ * session of browsing Discover and sending several calls, accepting/
+ * declining a few, while bounding a flood of calls to many recipients.
+ */
+export const playCallWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many requests. Please try again later." });
+  },
+});
+
+/**
+ * Block/unblock — a safety action, not a high-frequency one. Loose enough
+ * that legitimate rapid use (blocking several unwanted senders in a row)
+ * never gets in the way, while still bounding a scripted flood.
+ */
+export const blockWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many requests. Please try again later." });
+  },
+});

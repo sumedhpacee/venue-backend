@@ -62,6 +62,13 @@ const computeActions = (type, actionStatus) => {
       case "merge_accepted":     // merge approved → group chat
         return [action("chat", "Chat", "neutral")];
 
+      // Play Call — after you accept, its own record already carries the
+      // planning conversationId (see playCalls.service.js); "chat" here
+      // is resolved the same generic way as every other type via
+      // _resolveChatTarget's referenceType-aware lookup.
+      case "play_call_received":
+        return actionStatus === "accepted" ? [action("chat", "Chat", "neutral")] : [];
+
       default:
         return [];
     }
@@ -75,6 +82,12 @@ const computeActions = (type, actionStatus) => {
       return [action("accept", "Accept", "positive"), action("decline", "Decline", "destructive")];
 
     case "connection_accepted":
+      return [action("chat", "Chat", "neutral")];
+
+    case "play_call_received":
+      return [action("accept", "Accept", "positive"), action("decline", "Decline", "destructive")];
+
+    case "play_call_accepted":
       return [action("chat", "Chat", "neutral")];
 
     case "merge_request":
@@ -122,11 +135,17 @@ const computeIconType = (type) => {
       return "venue";
 
     case "connection_request":
+    case "play_call_received":
       return "connection";
 
     case "connection_accepted":
     case "group_joined_via_invite":
+    case "play_call_accepted":
       return "chat";   // show chat icon since they can now message
+
+    case "play_call_declined":
+    case "play_call_expired":
+      return "system";
 
     default:
       return "system";
@@ -157,6 +176,16 @@ const computeTap = (type, referenceId, actorId) => {
     case "connection_request":
       // "It's a match!" / new connection — tap opens the other player's profile.
       return actorId ? { screen: "user-profile", params: { userId: actorId } } : null;
+
+    // Play Call (Phase P11.2) — "play-call" is a new tap.screen value,
+    // following the exact same dispatch-table extension pattern as every
+    // entry above. No mobile screen consumes it yet (P11.2 is
+    // backend-only); a future phase wires the actual navigation.
+    case "play_call_received":
+    case "play_call_accepted":
+    case "play_call_declined":
+    case "play_call_expired":
+      return referenceId ? { screen: "play-call", params: { playCallId: referenceId } } : null;
 
     case "match_cancelled":
     case "match_updated":

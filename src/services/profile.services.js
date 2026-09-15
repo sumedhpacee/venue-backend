@@ -208,13 +208,24 @@ export const replaceUserSports = async (userId, sportNames) => {
 /**
  * Get a public-safe profile for any user by their users.id (UUID).
  * Returns only fields safe to show to other users. null if not found.
+ *
+ * `options.contextSportId` (Phase P11.2 — Play Call) — when supplied,
+ * additionally looks up and returns that ONE sport's skill rating
+ * (contextSportSkill). The full profile_sport_skills list stays private;
+ * this is the only sanctioned way a single per-sport rating is ever
+ * surfaced outside the owner's own "me" endpoints. Omitting it (every
+ * existing call site) keeps prior behavior byte-for-byte unchanged.
  */
-export const getPublicProfile = async (userId) => {
+export const getPublicProfile = async (userId, options = {}) => {
+  const { contextSportId = null } = options;
+
   const userRows = await sql`
     SELECT
       u.id AS user_id,
       u.display_name,
       u.photo_url,
+      u.email_verified,
+      u.phone_verified,
       p.first_name,
       p.last_name,
       p.age,
@@ -240,7 +251,21 @@ export const getPublicProfile = async (userId) => {
     ORDER BY s.name;
   `;
 
-  return toPublicProfile(userRows[0], sportsRows);
+  let contextSportSkill = null;
+  if (contextSportId) {
+    const skillRows = await sql`
+      SELECT s.name, pss.skill_level
+      FROM profile_sport_skills pss
+      JOIN sports s ON s.id = pss.sport_id
+      WHERE pss.user_id = ${userId} AND pss.sport_id = ${contextSportId}
+      LIMIT 1
+    `;
+    if (skillRows.length > 0) {
+      contextSportSkill = { sportName: skillRows[0].name, skillLevel: skillRows[0].skill_level };
+    }
+  }
+
+  return toPublicProfile(userRows[0], sportsRows, contextSportSkill);
 };
 
 export const getProfilePhotoUrl = async (userId) => {
