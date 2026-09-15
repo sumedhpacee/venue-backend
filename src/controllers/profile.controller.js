@@ -29,6 +29,7 @@ import {
   getMatchesPlayedCount,
   getUpcomingMatchesForUser,
   getRecentMatchesForUser,
+  getMvpCount,
 } from "../services/matches.service.js";
 import { getMyGroups } from "../services/groups.service.js";
 import cloudinary from "../config/cloudinary.js";
@@ -67,8 +68,10 @@ export const getMyProfile = async (req, res) => {
 /**
  * GET /profile/me/stats
  * Real, derived Profile-screen statistics — matches played, groups count,
- * and reliability score (persisted profiles.reliability_score, written by
- * matches.service.js's recordMatchAttendance; this is just the read side).
+ * reliability score (persisted profiles.reliability_score, written by
+ * matches.service.js's recordMatchAttendance; this is just the read side),
+ * and mvpCount (derived live via COUNT(*) on match_mvp_awards — never a
+ * denormalized profiles column, see migration 032's own comment for why).
  * Deliberately separate from GET /profile/me (which is on the
  * auth-bootstrap hot path) so these on-demand computations never add
  * latency there.
@@ -81,13 +84,14 @@ export const getMyProfileStats = async (req, res) => {
   }
 
   try {
-    const [matchesPlayed, myGroups, reliabilityScore] = await Promise.all([
+    const [matchesPlayed, myGroups, reliabilityScore, mvpCount] = await Promise.all([
       getMatchesPlayedCount(userId),
       getMyGroups(userId),
       getReliabilityScore(userId),
+      getMvpCount(userId),
     ]);
 
-    return res.json({ matchesPlayed, groupsCount: myGroups.length, reliabilityScore });
+    return res.json({ matchesPlayed, groupsCount: myGroups.length, reliabilityScore, mvpCount });
   } catch (err) {
     return sendUnexpectedError(res, "Get profile stats error", err, "Failed to fetch profile stats");
   }

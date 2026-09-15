@@ -60,14 +60,25 @@ CREATE INDEX IF NOT EXISTS idx_profile_availability_user_day_start
 -- partial failure.
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
-ALTER TABLE profile_availability
-  ADD CONSTRAINT excl_profile_availability_no_overlap
-  EXCLUDE USING gist (
-    user_id WITH =,
-    day_of_week WITH =,
-    tsrange(
-      ('2000-01-01'::date + start_time),
-      ('2000-01-01'::date + end_time),
-      '[)'
-    ) WITH &&
-  );
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'excl_profile_availability_no_overlap'
+      AND conrelid = 'profile_availability'::regclass
+  ) THEN
+    ALTER TABLE profile_availability
+      ADD CONSTRAINT excl_profile_availability_no_overlap
+      EXCLUDE USING gist (
+        user_id WITH =,
+        day_of_week WITH =,
+        tsrange(
+          ('2000-01-01'::date + start_time),
+          ('2000-01-01'::date + end_time),
+          '[)'
+        ) WITH &&
+      );
+  END IF;
+END
+$$;

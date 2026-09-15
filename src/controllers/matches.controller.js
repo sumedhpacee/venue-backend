@@ -14,6 +14,8 @@ import {
   dismissMatch as dismissMatchService,
   getMatchAttendance as getMatchAttendanceService,
   recordMatchAttendance as recordMatchAttendanceService,
+  getMatchMvp as getMatchMvpService,
+  setMatchMvp as setMatchMvpService,
 } from "../services/matches.service.js";
 import { notifyUser } from "../utils/notify.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
@@ -429,6 +431,75 @@ export const recordMatchAttendance = async (req, res) => {
       });
     }
     return sendUnexpectedError(res, "Record match attendance error", err, "Failed to record attendance");
+  }
+};
+
+/**
+ * GET /matches/:matchId/mvp
+ * Current MVP for a match, or { mvp: null } if none has been awarded yet.
+ * No creator restriction — visible to any authenticated user.
+ */
+export const getMatchMvp = async (req, res) => {
+  const { matchId } = req.params;
+
+  try {
+    const mvp = await getMatchMvpService(matchId);
+    return res.json({ mvp });
+  } catch (err) {
+    if (err.message === "MATCH_NOT_FOUND") {
+      return res.status(404).json({ error: "Match not found" });
+    }
+    return sendUnexpectedError(res, "Get match MVP error", err, "Failed to fetch MVP");
+  }
+};
+
+/**
+ * PUT /matches/:matchId/mvp
+ * Set or change a match's MVP (creator-only, upsert). Body: { userId }.
+ * Every eligibility rule (past match, not cancelled, real participant, not
+ * the creator, attendance status exactly 'attended') is enforced
+ * server-side in the service — the client's own UI filtering of eligible
+ * candidates is never trusted as the actual authorization.
+ */
+export const setMatchMvp = async (req, res) => {
+  const { matchId } = req.params;
+  const { userId } = req.body;
+
+  if (!userId || typeof userId !== "string") {
+    return res.status(400).json({ error: "userId is required" });
+  }
+
+  try {
+    const mvp = await setMatchMvpService(matchId, req.userId, userId);
+    return res.json({ mvp });
+  } catch (err) {
+    if (err.message === "MATCH_NOT_FOUND_OR_NOT_CREATOR") {
+      return res.status(404).json({ error: "Match not found or you are not the creator" });
+    }
+    if (err.message === "MATCH_CANCELLED") {
+      return res.status(400).json({ error: "MVP cannot be awarded for a cancelled match" });
+    }
+    if (err.message === "MATCH_NOT_PAST") {
+      return res.status(400).json({ error: "MVP can only be awarded after the match has taken place" });
+    }
+    if (err.message === "MVP_CANNOT_BE_CREATOR") {
+      return res.status(400).json({ error: "The match creator cannot be awarded MVP" });
+    }
+    if (err.message === "MVP_NOT_PARTICIPANT") {
+      return res.status(400).json({ error: "MVP must be a participant in this match" });
+    }
+    if (err.message === "MVP_NO_ATTENDANCE_RECORD") {
+      return res
+        .status(400)
+        .json({ error: "This participant has no recorded attendance for this match" });
+    }
+    if (err.message === "MVP_NO_SHOW") {
+      return res.status(400).json({ error: "A participant marked as no-show cannot be MVP" });
+    }
+    if (err.message === "MVP_LATE_CANCEL") {
+      return res.status(400).json({ error: "A participant marked as late-cancel cannot be MVP" });
+    }
+    return sendUnexpectedError(res, "Set match MVP error", err, "Failed to set MVP");
   }
 };
 

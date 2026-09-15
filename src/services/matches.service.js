@@ -1079,6 +1079,132 @@ export const recordMatchAttendance = async (matchId, creatorId, attendance) => {
   }));
 };
 
+// ─── Match MVP (Player Recognition) ────────────────────────────────────────
+// Creator-chosen, one MVP per match, no voting (Phase 6D-6). Deliberately
+// does NOT affect reliability_score, attendance, skill (global or
+// per-sport), matches_played, groups, Discover, or matching — this section
+// only ever reads/writes match_mvp_awards.
+
+/**
+ * Get the current MVP for a match, with enough display data for the mobile
+ * UI (display name, photo — same name-fallback convention as
+ * getMatchById's creator/getMatchAttendance's participants). No creator
+ * restriction — an MVP is a visible fact about a match's outcome, not
+ * creator-private data like the attendance sheet. Throws MATCH_NOT_FOUND if
+ * the match itself doesn't exist; returns null (not an error) if the match
+ * exists but has no MVP yet.
+ */
+export const getMatchMvp = async (matchId) => {
+  const matchRows = await sql`SELECT id FROM matches WHERE id = ${matchId} LIMIT 1`;
+  if (matchRows.length === 0) throw new Error("MATCH_NOT_FOUND");
+
+  const rows = await sql`
+    SELECT
+      a.user_id,
+      a.awarded_by,
+      a.created_at,
+      COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS display_name,
+      u.photo_url
+    FROM match_mvp_awards a
+    JOIN users u ON u.id = a.user_id
+    LEFT JOIN profiles p ON p.user_id = a.user_id
+    WHERE a.match_id = ${matchId}
+    LIMIT 1
+  `;
+  if (rows.length === 0) return null;
+
+  const r = rows[0];
+  return {
+    userId: r.user_id,
+    displayName: r.display_name,
+    photoUrl: r.photo_url,
+    awardedBy: r.awarded_by,
+    createdAt: r.created_at,
+  };
+};
+
+/**
+ * Set (or change) a match's MVP — creator-only. Every eligibility rule is
+ * enforced here, server-side, before anything is written:
+ *   - MATCH_NOT_FOUND_OR_NOT_CREATOR: match doesn't exist, or caller isn't
+ *     its creator (same "not found or not yours" shape as every other
+ *     creator-scoped match mutation in this file).
+ *   - MATCH_CANCELLED: matches.status = 'cancelled'.
+ *   - MATCH_NOT_PAST: match_date/start_time hasn't passed yet (business
+ *     time, Asia/Kolkata) — same comparison already used by
+ *     getMatchesPlayedCount/queryMatchesPreview, not a new completion
+ *     concept (this project has no reliable matches.status='completed'
+ *     signal — see the 6D-6 analysis).
+ *   - MVP_CANNOT_BE_CREATOR: the creator can't award themselves.
+ *   - MVP_NOT_PARTICIPANT: selected user isn't the creator or an accepted
+ *     joiner (getMatchParticipantIds — same source of truth attendance
+ *     validation already uses).
+ *   - MVP_NO_ATTENDANCE_RECORD / MVP_NO_SHOW / MVP_LATE_CANCEL: the
+ *     selected user's own match_attendance row (not just "some attendance
+ *     exists for this match") must be exactly 'attended'.
+ *
+ * The write itself is a single INSERT ... ON CONFLICT (match_id) DO UPDATE
+ * — one atomic statement (never a DELETE-then-INSERT), safe to call
+ * repeatedly to change the MVP; UNIQUE(match_id) is the final DB-level
+ * guarantee behind it.
+ */
+export const setMatchMvp = async (matchId, creatorId, mvpUserId) => {
+  const matchRows = await sql`
+    SELECT
+      id,
+      status,
+      (
+        match_date < (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+        OR (
+          match_date = (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+          AND start_time <= (NOW() AT TIME ZONE ${BUSINESS_TZ})::time
+        )
+      ) AS is_past
+    FROM matches
+    WHERE id = ${matchId} AND creator_id = ${creatorId}
+    LIMIT 1
+  `;
+  if (matchRows.length === 0) throw new Error("MATCH_NOT_FOUND_OR_NOT_CREATOR");
+
+  const match = matchRows[0];
+  if (match.status === "cancelled") throw new Error("MATCH_CANCELLED");
+  if (!match.is_past) throw new Error("MATCH_NOT_PAST");
+
+  if (mvpUserId === creatorId) throw new Error("MVP_CANNOT_BE_CREATOR");
+
+  const participantIds = await getMatchParticipantIds(matchId);
+  if (!participantIds.has(mvpUserId)) throw new Error("MVP_NOT_PARTICIPANT");
+
+  const attendanceRows = await sql`
+    SELECT status FROM match_attendance WHERE match_id = ${matchId} AND user_id = ${mvpUserId}
+  `;
+  const attendanceStatus = attendanceRows[0]?.status ?? null;
+  if (attendanceStatus === null) throw new Error("MVP_NO_ATTENDANCE_RECORD");
+  if (attendanceStatus === "no_show") throw new Error("MVP_NO_SHOW");
+  if (attendanceStatus === "late_cancel") throw new Error("MVP_LATE_CANCEL");
+
+  await sql`
+    INSERT INTO match_mvp_awards (match_id, user_id, awarded_by)
+    VALUES (${matchId}, ${mvpUserId}, ${creatorId})
+    ON CONFLICT (match_id) DO UPDATE SET
+      user_id    = EXCLUDED.user_id,
+      awarded_by = EXCLUDED.awarded_by,
+      updated_at = NOW()
+  `;
+
+  return getMatchMvp(matchId);
+};
+
+/**
+ * Number of MVP awards a user has received, derived live from
+ * match_mvp_awards (never a denormalized profiles counter — see the
+ * migration's own comment for why).
+ */
+export const getMvpCount = async (userId) => {
+  const rows = await sql`SELECT COUNT(*)::int AS count FROM match_mvp_awards WHERE user_id = ${userId}`;
+  return rows[0]?.count ?? 0;
+};
+
 /**
  * Get all join requests sent by a user.
  */
@@ -1104,7 +1230,7 @@ export const getMyJoinRequests = async (userId) => {
     match: {
       id: r.match_id,
       title: r.match_title,
-      matchDate: r.match_date,
+      matchDate: formatDateOnly(r.match_date),
       startTime: r.start_time,
       endTime: r.end_time,
       status: r.match_status,
@@ -1144,7 +1270,7 @@ export const getAllIncomingJoinRequests = async (userId) => {
     match: {
       id: r.match_id,
       title: r.match_title,
-      matchDate: r.match_date,
+      matchDate: formatDateOnly(r.match_date),
       startTime: r.start_time,
       endTime: r.end_time,
       status: r.match_status,
@@ -1194,6 +1320,43 @@ export const expireOldMatches = async () => {
 // ─── Helpers ──────────────────────────────────────────
 
 /**
+ * Normalizes a `matches.match_date` (a plain Postgres DATE — no time, no
+ * timezone) to an unambiguous "YYYY-MM-DD" string for the API response.
+ *
+ * Root-cause fix (debug session, Sept 2026): matchDate was previously
+ * returned as-is, which is whatever shape the driver hands back. When that
+ * happens to be a JS Date object (node-postgres's own default DATE parser
+ * constructs one via `new Date(year, month, day)` — the LOCAL constructor
+ * form, using the *server's* runtime timezone), Express's res.json() then
+ * calls the Date's toJSON()/toISOString(), producing a full UTC instant
+ * string like "2025-09-16T00:00:00.000Z". On mobile, that string was then
+ * naively template-concatenated with a bare time ("...T00:00:00.000ZT19:00"
+ * — malformed) in isMatchPast(), and separately re-parsed via `new
+ * Date(...)` + local getters for display — both timezone-dependent on
+ * whatever zone the *device* happens to be set to, neither of which is
+ * guaranteed to be Asia/Kolkata. A DATE column has no time-of-day/timezone
+ * meaning at all, so the fix is to make the wire format unambiguous at the
+ * source: always a plain date-only string, never something that round-trips
+ * through toISOString()/UTC.
+ *
+ * Handles both possible driver shapes defensively (string already, or a
+ * Date object) without assuming which this environment's driver returns:
+ *   - string: already the intended digits, just take the date part.
+ *   - Date object: pg-types' default `date` parser builds it via the local
+ *     `new Date(year, month, day)` constructor form, so LOCAL getters (not
+ *     UTC ones — those would re-introduce the exact bug this fixes) recover
+ *     the original calendar date Postgres actually stored.
+ */
+const formatDateOnly = (value) => {
+  if (value == null) return null;
+  if (typeof value === "string") return value.slice(0, 10);
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+/**
  * Format a raw match DB row into a camelCase API response object.
  */
 const formatMatch = (row) => ({
@@ -1202,7 +1365,7 @@ const formatMatch = (row) => ({
   sportId: row.sport_id,
   title: row.title,
   matchType: row.match_type,
-  matchDate: row.match_date,
+  matchDate: formatDateOnly(row.match_date),
   startTime: row.start_time,
   endTime: row.end_time,
   timeFlexible: row.time_flexible ?? false,

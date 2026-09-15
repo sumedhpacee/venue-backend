@@ -15,6 +15,8 @@ import {
   dismissMatch,
   getMatchAttendance,
   recordMatchAttendance,
+  getMatchMvp,
+  setMatchMvp,
 } from "../controllers/matches.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 import { matchWriteLimiter } from "../middleware/rateLimit.middleware.js";
@@ -524,6 +526,87 @@ router.get("/:matchId/attendance", requireAuth, getMatchAttendance);
  *         description: Server error
  */
 router.post("/:matchId/attendance", requireAuth, recordMatchAttendance);
+
+/**
+ * @swagger
+ * /api/v1/matches/{matchId}/mvp:
+ *   get:
+ *     summary: Get the current MVP for a match (Phase 6D-6 — creator-chosen player recognition, no voting)
+ *     description: >
+ *       Returns { mvp: null } if no MVP has been awarded yet. Visible to any
+ *       authenticated user — not creator-restricted, unlike the attendance
+ *       sheet.
+ *     tags: [Matches]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: matchId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Current MVP, or null
+ *       404:
+ *         description: Match not found
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.get("/:matchId/mvp", requireAuth, getMatchMvp);
+
+/**
+ * @swagger
+ * /api/v1/matches/{matchId}/mvp:
+ *   put:
+ *     summary: Set or change a match's MVP (creator only)
+ *     description: >
+ *       Upsert — one MVP per match (UNIQUE(match_id) at the DB level),
+ *       calling again with a different userId changes it. The selected user
+ *       must be a genuine participant (creator excluded — the creator
+ *       cannot award themselves), the match must not be cancelled, must
+ *       already be in the past (Asia/Kolkata business time), and the
+ *       selected user's own match_attendance status must be exactly
+ *       'attended' (no_show/late_cancel/no attendance record at all are all
+ *       rejected). Never affects reliability, attendance, skill, matches
+ *       played, groups, Discover, or matching.
+ *     tags: [Matches]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: matchId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [userId]
+ *             properties:
+ *               userId:
+ *                 type: string
+ *                 format: uuid
+ *     responses:
+ *       200:
+ *         description: The saved MVP
+ *       400:
+ *         description: Missing userId, cancelled/future match, creator self-award, non-participant, or ineligible attendance status
+ *       404:
+ *         description: Match not found or you are not the creator
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.put("/:matchId/mvp", requireAuth, setMatchMvp);
 
 /**
  * @swagger
