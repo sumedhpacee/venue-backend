@@ -152,22 +152,57 @@ export const updateProfileFields = async (userId, fields) => {
 
   // Update sports if provided
   if (Array.isArray(sports)) {
-    await sql`DELETE FROM user_sports WHERE user_id = ${userId}`;
-
-    for (const sportName of sports) {
-      const result = await sql`SELECT id FROM sports WHERE name = ${sportName}`;
-      if (result.length > 0) {
-        await sql`
-          INSERT INTO user_sports (user_id, sport_id)
-          VALUES (${userId}, ${result[0].id})
-          ON CONFLICT DO NOTHING;
-        `;
-      }
-    }
+    await replaceUserSports(userId, sports);
   }
 
   // Return updated full profile
   return getFullProfile(userId);
+};
+
+/**
+ * Replace a user's sport memberships (user_sports) with the given list of
+ * sport names, atomically. Unknown sport names are silently skipped — same
+ * pre-existing behavior as before Phase 6D-5, not changed here. Any sport
+ * REMOVED from the user's list also has its profile_sport_skills row
+ * deleted in the SAME transaction, so a removed sport never leaves a stale
+ * skill rating behind (Phase 6D-5 requirement — see profile_sport_skills'
+ * "may only exist for a sport in user_sports" invariant below).
+ *
+ * Shared by both places sport membership is written: updateProfileFields
+ * above (PUT /profile/me, Edit Profile) and updateSports in
+ * profile.controller.js (POST /profile/sports, onboarding) — previously
+ * each had its own separate, non-transactional delete+reinsert loop with no
+ * cleanup; consolidating them here is what makes the cleanup atomic in both
+ * flows without duplicating the transaction logic twice.
+ */
+export const replaceUserSports = async (userId, sportNames) => {
+  const currentRows = await sql`SELECT sport_id FROM user_sports WHERE user_id = ${userId}`;
+  const currentSportIds = currentRows.map((r) => r.sport_id);
+
+  const targetSportIds = [];
+  for (const sportName of sportNames) {
+    const result = await sql`SELECT id FROM sports WHERE name = ${sportName}`;
+    if (result.length > 0) targetSportIds.push(result[0].id);
+  }
+
+  const removedSportIds = currentSportIds.filter((id) => !targetSportIds.includes(id));
+
+  const queries = [
+    sql`DELETE FROM user_sports WHERE user_id = ${userId}`,
+    ...targetSportIds.map(
+      (sportId) => sql`
+        INSERT INTO user_sports (user_id, sport_id)
+        VALUES (${userId}, ${sportId})
+        ON CONFLICT DO NOTHING
+      `
+    ),
+    ...removedSportIds.map(
+      (sportId) => sql`
+        DELETE FROM profile_sport_skills WHERE user_id = ${userId} AND sport_id = ${sportId}
+      `
+    ),
+  ];
+  await sql.transaction(queries);
 };
 
 /**
@@ -614,6 +649,82 @@ export const deleteProfileAvailabilityWindow = async (userId, windowId) => {
   const rows = await sql`
     DELETE FROM profile_availability
     WHERE id = ${windowId} AND user_id = ${userId}
+    RETURNING id
+  `;
+  return rows.length > 0;
+};
+
+// ─── Profile Sport-Specific Skills ───────────────────────────────────────
+// One skill rating per (user, sport) — independent of profiles.skill_level
+// (the existing global/fallback value; still read as-is by Discover,
+// Matches, and Chat — untouched by this feature) and of user_sports (pure
+// membership; carries no skill value of its own, still written/cleaned up
+// via replaceUserSports above). A row here may only exist for a sport the
+// user already has in user_sports (SPORT_NOT_SELECTED below).
+
+const formatSportSkill = (r) => ({
+  sportId: r.sport_id,
+  sportName: r.name,
+  skillLevel: r.skill_level,
+});
+
+/**
+ * A user's sport-specific skills, ordered by sport name for deterministic
+ * display. Empty array when the user has no sport-specific skills saved.
+ */
+export const getProfileSportSkills = async (userId) => {
+  const rows = await sql`
+    SELECT pss.sport_id, s.name, pss.skill_level
+    FROM profile_sport_skills pss
+    JOIN sports s ON s.id = pss.sport_id
+    WHERE pss.user_id = ${userId}
+    ORDER BY s.name ASC
+  `;
+  return rows.map(formatSportSkill);
+};
+
+/**
+ * Upsert one sport's skill level. Validates the sport-membership
+ * precondition itself (rather than leaving it to the controller) since it
+ * requires a DB read the controller has no other reason to perform:
+ *   - SPORT_NOT_FOUND: sportId doesn't exist in the sports table at all.
+ *   - SPORT_NOT_SELECTED: the sport exists, but this user doesn't have it
+ *     in user_sports — a skill may only be rated for a sport already
+ *     selected via the existing Sports mechanism.
+ * The UNIQUE(user_id, sport_id) constraint (migration 031) is the final
+ * duplicate-prevention backstop behind the ON CONFLICT upsert below.
+ */
+export const upsertProfileSportSkill = async (userId, sportId, skillLevel) => {
+  const sportRows = await sql`SELECT id, name FROM sports WHERE id = ${sportId}`;
+  if (sportRows.length === 0) throw new Error("SPORT_NOT_FOUND");
+
+  const membershipRows = await sql`
+    SELECT 1 FROM user_sports WHERE user_id = ${userId} AND sport_id = ${sportId}
+  `;
+  if (membershipRows.length === 0) throw new Error("SPORT_NOT_SELECTED");
+
+  await sql`
+    INSERT INTO profile_sport_skills (user_id, sport_id, skill_level)
+    VALUES (${userId}, ${sportId}, ${skillLevel})
+    ON CONFLICT (user_id, sport_id)
+    DO UPDATE SET skill_level = ${skillLevel}, updated_at = NOW()
+  `;
+
+  return { sportId, sportName: sportRows[0].name, skillLevel };
+};
+
+/**
+ * Delete one sport's skill rating — ownership-scoped. Only removes the
+ * profile_sport_skills row; never touches user_sports (removing a sport
+ * from a user's Sports list entirely is replaceUserSports's job, not
+ * this). Returns true if a row was deleted, false if no matching skill
+ * existed for this user (not found or not theirs — no separate 403, same
+ * shape as every other per-user child resource in this file).
+ */
+export const deleteProfileSportSkill = async (userId, sportId) => {
+  const rows = await sql`
+    DELETE FROM profile_sport_skills
+    WHERE user_id = ${userId} AND sport_id = ${sportId}
     RETURNING id
   `;
   return rows.length > 0;

@@ -20,6 +20,10 @@ import {
   addProfileAvailabilityWindow,
   updateProfileAvailabilityWindow,
   deleteProfileAvailabilityWindow,
+  replaceUserSports,
+  getProfileSportSkills,
+  upsertProfileSportSkill,
+  deleteProfileSportSkill,
 } from "../services/profile.services.js";
 import {
   getMatchesPlayedCount,
@@ -250,18 +254,11 @@ export const updateSports = async (req, res) => {
   }
 
   try {
-    await sql`DELETE FROM user_sports WHERE user_id = ${userId}`;
-
-    for (const sportName of sports) {
-      const result = await sql`SELECT id FROM sports WHERE name = ${sportName}`;
-      if (result.length > 0) {
-        await sql`
-          INSERT INTO user_sports (user_id, sport_id)
-          VALUES (${userId}, ${result[0].id})
-          ON CONFLICT DO NOTHING;
-        `;
-      }
-    }
+    // Shared with PUT /profile/me's sports handling (updateProfileFields) —
+    // atomically rewrites user_sports AND cleans up profile_sport_skills for
+    // any sport removed from this list, so onboarding and Edit Profile can't
+    // diverge in that cleanup behavior (Phase 6D-5).
+    await replaceUserSports(userId, sports);
 
     res.json({ message: "Sports updated" });
   } catch (err) {
@@ -774,6 +771,96 @@ export const deleteMyProfileAvailabilityWindow = async (req, res) => {
       err,
       "Failed to remove availability window"
     );
+  }
+};
+
+// ─── Profile Sport-Specific Skills ────────────────────────────────────────
+// One skill rating per (user, sport) — independent of the existing global
+// PUT /profile/skill (profiles.skill_level, kept as the fallback/compat
+// value; untouched by this section) and of the Sports membership mechanism
+// above (POST /profile/sports, updateSports/replaceUserSports).
+
+const VALID_SPORT_SKILL_LEVELS = ["beginner", "intermediate", "advanced"];
+
+const isValidSportSkillLevel = (v) =>
+  typeof v === "string" && VALID_SPORT_SKILL_LEVELS.includes(v);
+
+/**
+ * Parses a route param expected to be a positive integer sport id. Returns
+ * the parsed integer, or null if malformed (never coerces "abc" to NaN and
+ * silently lets it through) — same parseInt+Number.isFinite convention as
+ * every other numeric-id parse in this codebase.
+ */
+const parseSportId = (value) => {
+  const parsed = parseInt(value, 10);
+  return Number.isFinite(parsed) && String(parsed) === String(value).trim() ? parsed : null;
+};
+
+/**
+ * GET /profile/me/sport-skills
+ */
+export const getMyProfileSportSkills = async (req, res) => {
+  try {
+    const skills = await getProfileSportSkills(req.userId);
+    return res.json({ skills });
+  } catch (err) {
+    return sendUnexpectedError(res, "Get sport skills error", err, "Failed to fetch sport skills");
+  }
+};
+
+/**
+ * PUT /profile/me/sport-skills/:sportId
+ * Upsert — creates the rating if none exists yet for this sport, updates it
+ * otherwise. The sport must exist AND already be in the user's Sports list
+ * (user_sports) — see upsertProfileSportSkill's SPORT_NOT_FOUND/
+ * SPORT_NOT_SELECTED errors.
+ */
+export const updateMyProfileSportSkill = async (req, res) => {
+  const sportId = parseSportId(req.params.sportId);
+  if (sportId === null) {
+    return res.status(400).json({ error: "sportId must be a valid integer" });
+  }
+
+  const { skillLevel } = req.body;
+  if (!isValidSportSkillLevel(skillLevel)) {
+    return res
+      .status(400)
+      .json({ error: `skillLevel must be one of: ${VALID_SPORT_SKILL_LEVELS.join(", ")}` });
+  }
+
+  try {
+    const skill = await upsertProfileSportSkill(req.userId, sportId, skillLevel);
+    return res.json({ skill });
+  } catch (err) {
+    if (err.message === "SPORT_NOT_FOUND") {
+      return res.status(404).json({ error: "Sport not found" });
+    }
+    if (err.message === "SPORT_NOT_SELECTED") {
+      return res.status(400).json({ error: "Select this sport before rating it" });
+    }
+    return sendUnexpectedError(res, "Update sport skill error", err, "Failed to update sport skill");
+  }
+};
+
+/**
+ * DELETE /profile/me/sport-skills/:sportId
+ * Removes only this sport's skill rating — never touches user_sports (that
+ * remains the existing Sports mechanism's responsibility).
+ */
+export const deleteMyProfileSportSkill = async (req, res) => {
+  const sportId = parseSportId(req.params.sportId);
+  if (sportId === null) {
+    return res.status(400).json({ error: "sportId must be a valid integer" });
+  }
+
+  try {
+    const deleted = await deleteProfileSportSkill(req.userId, sportId);
+    if (!deleted) {
+      return res.status(404).json({ error: "Sport skill not found" });
+    }
+    return res.json({ message: "Sport skill removed" });
+  } catch (err) {
+    return sendUnexpectedError(res, "Delete sport skill error", err, "Failed to remove sport skill");
   }
 };
 

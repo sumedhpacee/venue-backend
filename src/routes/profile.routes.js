@@ -26,6 +26,9 @@ import {
   addMyProfileAvailabilityWindow,
   updateMyProfileAvailabilityWindow,
   deleteMyProfileAvailabilityWindow,
+  getMyProfileSportSkills,
+  updateMyProfileSportSkill,
+  deleteMyProfileSportSkill,
 } from "../controllers/profile.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 
@@ -864,6 +867,113 @@ router.put("/me/availability/:windowId", requireAuth, updateMyProfileAvailabilit
  *         description: Server error
  */
 router.delete("/me/availability/:windowId", requireAuth, deleteMyProfileAvailabilityWindow);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/sport-skills:
+ *   get:
+ *     summary: Get the authenticated user's sport-specific skill ratings
+ *     description: >
+ *       Independent of the global profiles.skill_level (still returned as
+ *       the top-level `skillLevel` field on GET /profile/me — unchanged,
+ *       used as a fallback by Discover/Matches/Chat). One row per sport the
+ *       user has explicitly rated; a sport in their Sports list with no
+ *       rating simply has no entry here.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Sport-specific skills, ordered by sport name
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 skills:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       sportId: { type: integer }
+ *                       sportName: { type: string }
+ *                       skillLevel: { type: string, enum: [beginner, intermediate, advanced] }
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.get("/me/sport-skills", requireAuth, getMyProfileSportSkills);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/sport-skills/{sportId}:
+ *   put:
+ *     summary: Set (create or update) the authenticated user's skill for one sport
+ *     description: >
+ *       Upsert — creates the rating if none exists yet, updates it
+ *       otherwise (UNIQUE(user_id, sport_id) backs this at the DB level).
+ *       The sport must already be in the user's Sports list (user_sports,
+ *       managed by POST /profile/sports and PUT /profile/me's `sports`
+ *       field) — rating a sport you haven't selected is rejected.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: sportId
+ *         required: true
+ *         schema: { type: integer }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [skillLevel]
+ *             properties:
+ *               skillLevel: { type: string, enum: [beginner, intermediate, advanced] }
+ *     responses:
+ *       200:
+ *         description: Created or updated sport skill
+ *       400:
+ *         description: Invalid sportId/skillLevel, or the sport isn't in the user's Sports list
+ *       404:
+ *         description: Sport not found
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.put("/me/sport-skills/:sportId", requireAuth, updateMyProfileSportSkill);
+
+/**
+ * @swagger
+ * /api/v1/profile/me/sport-skills/{sportId}:
+ *   delete:
+ *     summary: Remove the authenticated user's skill rating for one sport
+ *     description: >
+ *       Removes only the sport-skill rating — never removes the sport
+ *       itself from the user's Sports list (user_sports is unaffected).
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: sportId
+ *         required: true
+ *         schema: { type: integer }
+ *     responses:
+ *       200:
+ *         description: Sport skill removed
+ *       404:
+ *         description: Sport skill not found (or not yours)
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.delete("/me/sport-skills/:sportId", requireAuth, deleteMyProfileSportSkill);
 
 /**
  * @swagger

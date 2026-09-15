@@ -37,3 +37,4 @@ psql $DATABASE_URL < scripts/migrations/006_chat.sql
 | `005_bookings.sql` | Bookings | `bookings`                                                       |
 | `006_chat.sql`     | Chat     | `conversations`, `conversation_participants`, `messages`         |
 | `020_payments.sql` | Payments | `payments` (+ `bookings.payment_status` column)                  |
+| `031_profile_sport_skills.sql` | Profiles | `profile_sport_skills`                               |
