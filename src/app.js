@@ -18,6 +18,7 @@ import notificationsRoutes from "./routes/notifications.routes.js";
 import discoverRoutes from "./routes/discover.routes.js";
 import groupsRoutes from "./routes/groups.routes.js";
 import sportsRoutes from "./routes/sports.routes.js";
+import competitiveRatingRoutes from "./routes/competitiveRating.routes.js";
 import { sql } from "./config/db.js";
 
 const app = express();
@@ -99,6 +100,10 @@ app.use("/api/v1/notifications", notificationsRoutes);
 app.use("/api/v1/discover", discoverRoutes);
 app.use("/api/v1/groups", groupsRoutes);
 app.use("/api/v1/sports", sportsRoutes);
+// competitiveRatingRoutes defines its own full paths (/matches/:matchId/...,
+// /competitive-rating/...) so it's mounted at the bare /api/v1 root, same
+// convention as paymentsRoutes above.
+app.use("/api/v1", competitiveRatingRoutes);
 
 // Terminal error handler — turn multer/upload rejections (file too large, wrong
 // type, too many files) into JSON 400s instead of Express's default HTML 500.

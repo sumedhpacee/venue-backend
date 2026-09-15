@@ -32,6 +32,7 @@ import {
   getMvpCount,
 } from "../services/matches.service.js";
 import { getMyGroups } from "../services/groups.service.js";
+import { getMyCompetitiveRatings } from "../services/competitiveRating.service.js";
 import cloudinary from "../config/cloudinary.js";
 import {
   uploadBufferToCloudinaryWithPublicId,
@@ -84,14 +85,21 @@ export const getMyProfileStats = async (req, res) => {
   }
 
   try {
-    const [matchesPlayed, myGroups, reliabilityScore, mvpCount] = await Promise.all([
+    const [matchesPlayed, myGroups, reliabilityScore, mvpCount, competitiveRatings] = await Promise.all([
       getMatchesPlayedCount(userId),
       getMyGroups(userId),
       getReliabilityScore(userId),
       getMvpCount(userId),
+      getMyCompetitiveRatings(userId),
     ]);
 
-    return res.json({ matchesPlayed, groupsCount: myGroups.length, reliabilityScore, mvpCount });
+    return res.json({
+      matchesPlayed,
+      groupsCount: myGroups.length,
+      reliabilityScore,
+      mvpCount,
+      competitiveRatings,
+    });
   } catch (err) {
     return sendUnexpectedError(res, "Get profile stats error", err, "Failed to fetch profile stats");
   }
