@@ -7,10 +7,11 @@ process.env.DATABASE_URL = TEST_DATABASE_URL;
 
 let sql;
 let createPlayCall, listIncomingPlayCalls, listOutgoingPlayCalls, getPlayCallById;
-let getPlayCallByConversationId;
+let getPlayCallByConversationId, linkPlayCallToMatch;
 let acceptPlayCall, declinePlayCall, withdrawPlayCall;
 let createBlock, removeBlock, getBlockStatus;
 let getPublicProfile;
+let createMatch, cancelMatch;
 let dbReachable = true;
 
 try {
@@ -27,12 +28,14 @@ if (dbReachable) {
     listOutgoingPlayCalls,
     getPlayCallById,
     getPlayCallByConversationId,
+    linkPlayCallToMatch,
     acceptPlayCall,
     declinePlayCall,
     withdrawPlayCall,
   } = await import("./playCalls.service.js"));
   ({ createBlock, removeBlock, getBlockStatus } = await import("./blocks.service.js"));
   ({ getPublicProfile } = await import("./profile.services.js"));
+  ({ createMatch, cancelMatch } = await import("./matches.service.js"));
 }
 
 const p1 = "cccc0001-0000-0000-0000-000000000001"; // sender
@@ -50,6 +53,7 @@ const cleanup = async () => {
   await sql`DELETE FROM user_blocks WHERE blocker_id = ANY(${allUserIds}::uuid[]) OR blocked_id = ANY(${allUserIds}::uuid[])`;
   await sql`DELETE FROM conversation_participants WHERE user_id = ANY(${allUserIds}::uuid[])`;
   await sql`DELETE FROM conversations WHERE dm_user1_id = ANY(${allUserIds}::uuid[]) OR dm_user2_id = ANY(${allUserIds}::uuid[])`;
+  await sql`DELETE FROM matches WHERE creator_id = ANY(${allUserIds}::uuid[])`;
   await sql`DELETE FROM user_sports WHERE user_id = ANY(${allUserIds}::uuid[])`;
   await sql`DELETE FROM profiles WHERE user_id = ANY(${allUserIds}::uuid[])`;
   await sql`DELETE FROM users WHERE id = ANY(${allUserIds}::uuid[])`;
@@ -86,6 +90,7 @@ beforeEach(async () => {
   await sql`DELETE FROM user_blocks WHERE blocker_id = ANY(${allUserIds}::uuid[]) OR blocked_id = ANY(${allUserIds}::uuid[])`;
   await sql`DELETE FROM conversation_participants WHERE user_id = ANY(${allUserIds}::uuid[])`;
   await sql`DELETE FROM conversations WHERE dm_user1_id = ANY(${allUserIds}::uuid[]) OR dm_user2_id = ANY(${allUserIds}::uuid[])`;
+  await sql`DELETE FROM matches WHERE creator_id = ANY(${allUserIds}::uuid[])`;
 });
 
 // ─── 1-8: create ────────────────────────────────────────────────────────
@@ -506,4 +511,96 @@ test("38. getPlayCallByConversationId returns the MOST RECENT Play Call when the
   assert.equal(result.id, second.id); // the more recently created/accepted one
 
   await sql`DELETE FROM user_sports WHERE user_id = ${p1} AND sport_id = ${tennisSportId}`;
+});
+
+// ─── 39-45: linkPlayCallToMatch (Phase P11.7) ────────────────────────────
+
+const makeMatch = (creatorId, overrides = {}) =>
+  createMatch({
+    creatorId,
+    sportName: badmintonSportName,
+    matchType: "casual",
+    matchDate: "2026-01-01",
+    startTime: "10:00",
+    endTime: "11:00",
+    maxPlayers: 2,
+    visibility: "public",
+    ...overrides,
+  });
+
+test("39. linking an accepted Play Call to a match the caller created succeeds", async (t) => {
+  if (!dbReachable) return t.skip("DB not reachable");
+  const pc = await createPlayCall(p1, p2, { sportId: badmintonSportId });
+  await acceptPlayCall(pc.id, p2);
+  const match = await makeMatch(p1);
+
+  const linked = await linkPlayCallToMatch(pc.id, p1, match.id);
+  assert.equal(linked.matchId, match.id);
+});
+
+test("40. linking is available to either Play Call participant, not just the sender", async (t) => {
+  if (!dbReachable) return t.skip("DB not reachable");
+  const pc = await createPlayCall(p1, p2, { sportId: badmintonSportId });
+  await acceptPlayCall(pc.id, p2);
+  const match = await makeMatch(p2);
+
+  const linked = await linkPlayCallToMatch(pc.id, p2, match.id);
+  assert.equal(linked.matchId, match.id);
+});
+
+test("41. a non-participant cannot link any match to the Play Call", async (t) => {
+  if (!dbReachable) return t.skip("DB not reachable");
+  const pc = await createPlayCall(p1, p2, { sportId: badmintonSportId });
+  await acceptPlayCall(pc.id, p2);
+  const match = await makeMatch(outsider);
+
+  await assert.rejects(() => linkPlayCallToMatch(pc.id, outsider, match.id), /PLAY_CALL_NOT_ACCESSIBLE/);
+});
+
+test("42. a still-pending Play Call cannot be linked to a match", async (t) => {
+  if (!dbReachable) return t.skip("DB not reachable");
+  const pc = await createPlayCall(p1, p2, { sportId: badmintonSportId });
+  const match = await makeMatch(p1);
+
+  await assert.rejects(() => linkPlayCallToMatch(pc.id, p1, match.id), /PLAY_CALL_NOT_ACCEPTED/);
+});
+
+test("43. only the match's own creator can link it, even if they are a Play Call participant", async (t) => {
+  if (!dbReachable) return t.skip("DB not reachable");
+  const pc = await createPlayCall(p1, p2, { sportId: badmintonSportId });
+  await acceptPlayCall(pc.id, p2);
+  const match = await makeMatch(p1); // p1 is the creator, not p2
+
+  await assert.rejects(() => linkPlayCallToMatch(pc.id, p2, match.id), /NOT_MATCH_CREATOR/);
+});
+
+test("44. a cancelled match cannot be linked", async (t) => {
+  if (!dbReachable) return t.skip("DB not reachable");
+  const pc = await createPlayCall(p1, p2, { sportId: badmintonSportId });
+  await acceptPlayCall(pc.id, p2);
+  const match = await makeMatch(p1);
+  await cancelMatch(match.id, p1);
+
+  await assert.rejects(() => linkPlayCallToMatch(pc.id, p1, match.id), /MATCH_CANCELLED/);
+});
+
+test("45. re-linking the same match is idempotent; linking a different match afterward is rejected", async (t) => {
+  if (!dbReachable) return t.skip("DB not reachable");
+  const pc = await createPlayCall(p1, p2, { sportId: badmintonSportId });
+  await acceptPlayCall(pc.id, p2);
+  const matchA = await makeMatch(p1);
+  const matchB = await makeMatch(p1);
+
+  const first = await linkPlayCallToMatch(pc.id, p1, matchA.id);
+  assert.equal(first.matchId, matchA.id);
+
+  // Idempotent — linking the SAME match again is a harmless no-op.
+  const again = await linkPlayCallToMatch(pc.id, p1, matchA.id);
+  assert.equal(again.matchId, matchA.id);
+
+  // A DIFFERENT match must never silently replace the link.
+  await assert.rejects(() => linkPlayCallToMatch(pc.id, p1, matchB.id), /PLAY_CALL_ALREADY_LINKED/);
+
+  const row = (await sql`SELECT match_id FROM play_calls WHERE id = ${pc.id}`)[0];
+  assert.equal(row.match_id, matchA.id);
 });

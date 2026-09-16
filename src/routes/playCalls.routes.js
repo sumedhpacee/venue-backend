@@ -8,6 +8,7 @@ import {
   acceptPlayCall,
   declinePlayCall,
   withdrawPlayCall,
+  linkPlayCallToMatch,
 } from "../controllers/playCalls.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 import { playCallWriteLimiter } from "../middleware/rateLimit.middleware.js";
@@ -278,5 +279,57 @@ router.post("/:id/decline", requireAuth, playCallWriteLimiter, declinePlayCall);
  *         description: Server error
  */
 router.delete("/:id", requireAuth, playCallWriteLimiter, withdrawPlayCall);
+
+/**
+ * @swagger
+ * /api/v1/play-calls/{id}/link-match:
+ *   put:
+ *     summary: Link an accepted Play Call to a match the caller just created (Phase P11.7)
+ *     description: >
+ *       Purely informational bookkeeping — never creates a match, never
+ *       adds participants, never affects attendance/MVP/Competitive
+ *       Rating. The match must already exist (via the normal, unmodified
+ *       POST /matches flow) and the caller must be both a participant of
+ *       the Play Call and the match's creator. Idempotent for the same
+ *       matchId; rejects linking a different match once one is already
+ *       set — a linked match is never silently replaced.
+ *     tags: [Play Calls]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [matchId]
+ *             properties:
+ *               matchId:
+ *                 type: string
+ *                 format: uuid
+ *     responses:
+ *       200:
+ *         description: Play Call linked to the match
+ *       400:
+ *         description: Validation error, or the match is cancelled
+ *       403:
+ *         description: Not a Play Call participant, or not the match creator
+ *       404:
+ *         description: Play Call or match not found
+ *       409:
+ *         description: Play Call not accepted, or already linked to a different match
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.put("/:id/link-match", requireAuth, playCallWriteLimiter, linkPlayCallToMatch);
 
 export default router;

@@ -400,3 +400,62 @@ export const withdrawPlayCall = async (id, userId) => {
   const sportRows = await sql`SELECT name FROM sports WHERE id = ${existing.sport_id} LIMIT 1`;
   return formatPlayCall({ ...updated[0], sport_name: sportRows[0]?.name }, userId);
 };
+
+/**
+ * Link an accepted Play Call to a real match the caller just created
+ * (Phase P11.7 — "Create Match" from the planning conversation). Purely
+ * informational bookkeeping: never creates a match, never adds
+ * participants, never touches attendance/MVP/Competitive Rating. The
+ * match itself was already created through the existing, unmodified
+ * createMatch flow before this is ever called.
+ *
+ * Authorization/validity, all enforced here (never trust the client):
+ *   - caller must be the Play Call's sender or recipient
+ *   - the Play Call must be 'accepted' (a pending/declined/expired/
+ *     withdrawn call never had a planning conversation, so linking one to
+ *     a match makes no sense)
+ *   - caller must be the match's creator (proves they're the one who
+ *     just went through Create Match, not an arbitrary participant)
+ *   - the match must not be cancelled
+ *   - idempotent: linking the SAME match again is a harmless no-op;
+ *     linking a DIFFERENT match once one is already set is rejected
+ *     outright — "linked match cannot be silently replaced" (locked
+ *     product decision) — the caller would need a fresh Play Call for a
+ *     second match.
+ */
+export const linkPlayCallToMatch = async (playCallId, userId, matchId) => {
+  const playCallRows = await sql`
+    SELECT id, sender_id, recipient_id, status, match_id, sport_id
+    FROM play_calls WHERE id = ${playCallId} LIMIT 1
+  `;
+  const playCall = playCallRows[0];
+  if (!playCall) throw new Error("PLAY_CALL_NOT_ACCESSIBLE");
+  if (playCall.sender_id !== userId && playCall.recipient_id !== userId) {
+    throw new Error("PLAY_CALL_NOT_ACCESSIBLE");
+  }
+  if (playCall.status !== "accepted") throw new Error("PLAY_CALL_NOT_ACCEPTED");
+
+  const matchRows = await sql`SELECT id, creator_id, status FROM matches WHERE id = ${matchId} LIMIT 1`;
+  const match = matchRows[0];
+  if (!match) throw new Error("MATCH_NOT_FOUND");
+  if (match.creator_id !== userId) throw new Error("NOT_MATCH_CREATOR");
+  if (match.status === "cancelled") throw new Error("MATCH_CANCELLED");
+
+  if (playCall.match_id && playCall.match_id !== matchId) {
+    throw new Error("PLAY_CALL_ALREADY_LINKED");
+  }
+
+  const updated = await sql`
+    UPDATE play_calls
+    SET match_id = ${matchId}, updated_at = NOW()
+    WHERE id = ${playCallId} AND (match_id IS NULL OR match_id = ${matchId})
+    RETURNING *
+  `;
+  if (updated.length === 0) {
+    // Lost a race against a concurrent link attempt for a different match.
+    throw new Error("PLAY_CALL_ALREADY_LINKED");
+  }
+
+  const sportRows2 = await sql`SELECT name FROM sports WHERE id = ${playCall.sport_id} LIMIT 1`;
+  return formatPlayCall({ ...updated[0], sport_name: sportRows2[0]?.name }, userId);
+};

@@ -7,6 +7,7 @@ import {
   acceptPlayCall as acceptPlayCallService,
   declinePlayCall as declinePlayCallService,
   withdrawPlayCall as withdrawPlayCallService,
+  linkPlayCallToMatch as linkPlayCallToMatchService,
 } from "../services/playCalls.service.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
 
@@ -25,6 +26,11 @@ const KNOWN_ERROR = {
   NOT_PLAY_CALL_SENDER: [403, "Only the sender can withdraw a Play Call"],
   PLAY_CALL_NOT_PENDING: [409, "This Play Call is no longer pending"],
   PLAY_CALL_EXPIRED: [409, "This Play Call has expired"],
+  PLAY_CALL_NOT_ACCEPTED: [409, "Only an accepted Play Call can be linked to a match"],
+  MATCH_NOT_FOUND: [404, "Match not found"],
+  NOT_MATCH_CREATOR: [403, "Only the match creator can link it to a Play Call"],
+  MATCH_CANCELLED: [400, "A cancelled match cannot be linked to a Play Call"],
+  PLAY_CALL_ALREADY_LINKED: [409, "This Play Call is already linked to a different match"],
 };
 
 const handleKnownOrUnexpected = (res, err, context, fallback) => {
@@ -136,5 +142,20 @@ export const withdrawPlayCall = async (req, res) => {
     return res.json({ playCall });
   } catch (err) {
     return handleKnownOrUnexpected(res, err, "Withdraw Play Call error", "Failed to withdraw Play Call");
+  }
+};
+
+/** PUT /play-calls/:id/link-match — Body: { matchId }. Phase P11.7. */
+export const linkPlayCallToMatch = async (req, res) => {
+  const { id } = req.params;
+  const { matchId } = req.body;
+  if (!matchId || typeof matchId !== "string") {
+    return res.status(400).json({ error: "matchId is required" });
+  }
+  try {
+    const playCall = await linkPlayCallToMatchService(id, req.userId, matchId);
+    return res.json({ playCall });
+  } catch (err) {
+    return handleKnownOrUnexpected(res, err, "Link Play Call to match error", "Failed to link Play Call to match");
   }
 };
