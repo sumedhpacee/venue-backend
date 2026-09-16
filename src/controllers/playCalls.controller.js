@@ -3,6 +3,7 @@ import {
   listIncomingPlayCalls as listIncomingPlayCallsService,
   listOutgoingPlayCalls as listOutgoingPlayCallsService,
   getPlayCallById as getPlayCallByIdService,
+  getPlayCallByConversationId as getPlayCallByConversationIdService,
   acceptPlayCall as acceptPlayCallService,
   declinePlayCall as declinePlayCallService,
   withdrawPlayCall as withdrawPlayCallService,
@@ -84,6 +85,24 @@ export const getPlayCall = async (req, res) => {
     return res.json({ playCall });
   } catch (err) {
     return handleKnownOrUnexpected(res, err, "Get Play Call error", "Failed to fetch Play Call");
+  }
+};
+
+/**
+ * GET /play-calls/by-conversation/:conversationId — Phase P11.6.
+ * Returns { playCall: null } (not an error) when this conversation was
+ * never associated with a Play Call, or the association exists but the
+ * caller isn't its sender/recipient — same "quietly absent, not an
+ * authorization error" shape, since the vast majority of DMs are not
+ * Play Call conversations at all.
+ */
+export const getPlayCallByConversation = async (req, res) => {
+  const { conversationId } = req.params;
+  try {
+    const playCall = await getPlayCallByConversationIdService(conversationId, req.userId);
+    return res.json({ playCall });
+  } catch (err) {
+    return sendUnexpectedError(res, "Get Play Call by conversation error", err, "Failed to fetch Play Call");
   }
 };
 

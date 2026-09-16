@@ -262,6 +262,34 @@ export const getPlayCallById = async (id, userId) => {
   return formatPlayCall(resolved, userId);
 };
 
+/**
+ * Look up the Play Call (if any) that produced a given DM conversation —
+ * Phase P11.6's "accepted Play Call context inside the DM" needs this
+ * because conversations carry no playCallId of their own; play_calls is
+ * the side that holds conversation_id, not the reverse. Read-only, reuses
+ * the exact same "sender or recipient only" authorization as
+ * getPlayCallById. Returns null (not an error) when no Play Call
+ * conversation_id matches — most DMs were never a Play Call at all, that
+ * is the ordinary case, not a failure one.
+ */
+export const getPlayCallByConversationId = async (conversationId, userId) => {
+  const rows = await sql`
+    SELECT pc.*, s.name AS sport_name
+    FROM play_calls pc
+    JOIN sports s ON s.id = pc.sport_id
+    WHERE pc.conversation_id = ${conversationId}
+      AND (pc.sender_id = ${userId} OR pc.recipient_id = ${userId})
+    ORDER BY pc.created_at DESC
+    LIMIT 1
+  `;
+  const row = rows[0];
+  if (!row) return null;
+
+  const resolved = withLazyExpiry(row);
+  if (resolved.status === "expired") await persistExpiryIfDue(row.id);
+  return formatPlayCall(resolved, userId);
+};
+
 // ─── Mutations ───────────────────────────────────────────────────────────
 
 /**

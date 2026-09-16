@@ -4,6 +4,7 @@ import {
   listIncoming,
   listOutgoing,
   getPlayCall,
+  getPlayCallByConversation,
   acceptPlayCall,
   declinePlayCall,
   withdrawPlayCall,
@@ -109,6 +110,39 @@ router.get("/incoming", requireAuth, listIncoming);
  *         description: Server error
  */
 router.get("/outgoing", requireAuth, listOutgoing);
+
+/**
+ * @swagger
+ * /api/v1/play-calls/by-conversation/{conversationId}:
+ *   get:
+ *     summary: Look up the Play Call (if any) associated with a DM conversation
+ *     description: >
+ *       Phase P11.6 — powers the "accepted Play Call" planning context
+ *       banner inside an existing DM. Returns { playCall: null } (never a
+ *       404) when the conversation was never a Play Call conversation, or
+ *       when the caller isn't its sender/recipient — most DMs are not
+ *       Play Call conversations at all, so that is the ordinary case, not
+ *       an error. Declared before /:id so "by-conversation" is never
+ *       matched as a Play Call id.
+ *     tags: [Play Calls]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: conversationId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: "{ playCall: {...} | null }"
+ *       401:
+ *         description: Missing or invalid token
+ *       500:
+ *         description: Server error
+ */
+router.get("/by-conversation/:conversationId", requireAuth, getPlayCallByConversation);
 
 /**
  * @swagger

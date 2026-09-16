@@ -7,6 +7,7 @@ process.env.DATABASE_URL = TEST_DATABASE_URL;
 
 let sql;
 let createPlayCall, listIncomingPlayCalls, listOutgoingPlayCalls, getPlayCallById;
+let getPlayCallByConversationId;
 let acceptPlayCall, declinePlayCall, withdrawPlayCall;
 let createBlock, removeBlock, getBlockStatus;
 let getPublicProfile;
@@ -25,6 +26,7 @@ if (dbReachable) {
     listIncomingPlayCalls,
     listOutgoingPlayCalls,
     getPlayCallById,
+    getPlayCallByConversationId,
     acceptPlayCall,
     declinePlayCall,
     withdrawPlayCall,
@@ -456,4 +458,52 @@ test("34. public profile (as surfaced on a Play Call) never leaks private fields
   assert.equal(direct.email, undefined);
   assert.equal(direct.phone, undefined);
   assert.equal(direct.latitude, undefined);
+});
+
+// ─── 35-38: getPlayCallByConversationId (Phase P11.6) ───────────────────
+
+test("35. getPlayCallByConversationId returns null for a conversation that was never a Play Call", async (t) => {
+  if (!dbReachable) return t.skip("DB not reachable");
+  const result = await getPlayCallByConversationId("cccc0000-0000-0000-0000-000000000000", p1);
+  assert.equal(result, null);
+});
+
+test("36. getPlayCallByConversationId finds the Play Call once accepted (both participants can look it up)", async (t) => {
+  if (!dbReachable) return t.skip("DB not reachable");
+  const pc = await createPlayCall(p1, p2, { sportId: badmintonSportId });
+  const accepted = await acceptPlayCall(pc.id, p2);
+  assert.ok(accepted.conversationId);
+
+  const bySender = await getPlayCallByConversationId(accepted.conversationId, p1);
+  const byRecipient = await getPlayCallByConversationId(accepted.conversationId, p2);
+  assert.equal(bySender.id, pc.id);
+  assert.equal(byRecipient.id, pc.id);
+});
+
+test("37. getPlayCallByConversationId returns null for an unrelated user, never leaking the association", async (t) => {
+  if (!dbReachable) return t.skip("DB not reachable");
+  const pc = await createPlayCall(p1, p2, { sportId: badmintonSportId });
+  const accepted = await acceptPlayCall(pc.id, p2);
+
+  const result = await getPlayCallByConversationId(accepted.conversationId, outsider);
+  assert.equal(result, null);
+});
+
+test("38. getPlayCallByConversationId returns the MOST RECENT Play Call when the same DM was reused for a second one", async (t) => {
+  if (!dbReachable) return t.skip("DB not reachable");
+  const first = await createPlayCall(p1, p2, { sportId: badmintonSportId });
+  const acceptedFirst = await acceptPlayCall(first.id, p2);
+  assert.ok(acceptedFirst.conversationId);
+
+  await sql`INSERT INTO user_sports (user_id, sport_id) VALUES (${p1}, ${tennisSportId}) ON CONFLICT DO NOTHING`;
+  const second = await createPlayCall(p1, p2, { sportId: tennisSportId });
+  const acceptedSecond = await acceptPlayCall(second.id, p2);
+
+  // Same pair -> same canonical DM reused (getOrCreateDmConversation).
+  assert.equal(acceptedSecond.conversationId, acceptedFirst.conversationId);
+
+  const result = await getPlayCallByConversationId(acceptedFirst.conversationId, p1);
+  assert.equal(result.id, second.id); // the more recently created/accepted one
+
+  await sql`DELETE FROM user_sports WHERE user_id = ${p1} AND sport_id = ${tennisSportId}`;
 });
