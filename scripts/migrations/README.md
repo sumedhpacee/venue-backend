@@ -43,3 +43,4 @@ psql $DATABASE_URL < scripts/migrations/006_chat.sql
 | `034_play_calls.sql` | P2P | `play_calls` |
 | `035_user_blocks.sql` | P2P | `user_blocks` |
 | `036_user_reports.sql` | P2P | `user_reports` |
+| `037_account_deletion.sql` | Auth | `users.deleted_at` column |

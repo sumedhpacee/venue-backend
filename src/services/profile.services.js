@@ -754,3 +754,68 @@ export const deleteProfileSportSkill = async (userId, sportId) => {
   `;
   return rows.length > 0;
 };
+
+// ─── Account deletion (Phase P12) ──────────────────────────────────────
+//
+// Soft-delete only — see migration 037_account_deletion.sql's own header
+// for the full reasoning. In one transaction:
+//   1. Resolve any PENDING Play Calls involving this user (same
+//      direction-aware semantics already proven by blocks.service.js's
+//      createBlock — an outgoing pending call becomes withdrawn, an
+//      incoming one becomes declined), so nothing is left dangling for
+//      the other party.
+//   2. Delete the genuinely private, zero-reference-value-to-anyone-else
+//      preference tables outright: profile_photos, profile_playing_areas,
+//      profile_availability, profile_sport_skills, user_sports, and the
+//      profiles row itself (1:1 with users, fully private).
+//   3. De-identify the users row (email/phone/display_name/photo_url)
+//      and set deleted_at.
+// Deliberately NOT touched: match_join_requests, match_attendance,
+// match_mvp_awards, notifications, chat messages/conversations, play_calls
+// history, connection_requests/player_swipes/player_connections,
+// competitive rating history, user_blocks, user_reports — all of these
+// are relationship/history records other users still legitimately need
+// to see correctly; several are ON DELETE RESTRICT specifically to
+// prevent this kind of erasure (see those migrations' own comments).
+//
+// Known limitation (documented, not silently glossed over): any
+// Cloudinary-hosted images referenced by the deleted profile_photos rows
+// are NOT purged from Cloudinary by this function — only the DB rows are
+// removed. A future phase should extend this to also call
+// destroyCloudinaryPublicIds for the deleted rows' public ids.
+export const deleteMyAccount = async (userId) => {
+  const userRows = await sql`SELECT firebase_uid FROM users WHERE id = ${userId} AND deleted_at IS NULL LIMIT 1`;
+  const user = userRows[0];
+  if (!user) throw new Error("USER_NOT_FOUND");
+
+  await sql.transaction([
+    sql`
+      UPDATE play_calls
+      SET status = 'withdrawn', withdrawn_at = NOW(), updated_at = NOW()
+      WHERE sender_id = ${userId} AND status = 'pending'
+    `,
+    sql`
+      UPDATE play_calls
+      SET status = 'declined', declined_at = NOW(), updated_at = NOW()
+      WHERE recipient_id = ${userId} AND status = 'pending'
+    `,
+    sql`DELETE FROM profile_photos WHERE user_id = ${userId}`,
+    sql`DELETE FROM profile_playing_areas WHERE user_id = ${userId}`,
+    sql`DELETE FROM profile_availability WHERE user_id = ${userId}`,
+    sql`DELETE FROM profile_sport_skills WHERE user_id = ${userId}`,
+    sql`DELETE FROM user_sports WHERE user_id = ${userId}`,
+    sql`DELETE FROM profiles WHERE user_id = ${userId}`,
+    sql`
+      UPDATE users
+      SET email = NULL,
+          phone = NULL,
+          display_name = 'Deleted User',
+          photo_url = NULL,
+          deleted_at = NOW(),
+          updated_at = NOW()
+      WHERE id = ${userId}
+    `,
+  ]);
+
+  return { firebaseUid: user.firebase_uid };
+};

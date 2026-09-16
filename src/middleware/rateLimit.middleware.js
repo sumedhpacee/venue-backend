@@ -186,3 +186,19 @@ export const reportWriteLimiter = rateLimit({
     res.status(429).json({ error: "Too many reports. Please try again later." });
   },
 });
+
+/**
+ * Account deletion (Phase P12) — a single legitimate user only ever needs
+ * this once. Kept tight purely as a defensive/abuse bound (e.g. a broken
+ * client retry-looping the request), not because repeated legitimate use
+ * is expected.
+ */
+export const accountDeleteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many requests. Please try again later." });
+  },
+});

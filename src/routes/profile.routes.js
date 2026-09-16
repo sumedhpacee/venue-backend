@@ -29,8 +29,10 @@ import {
   getMyProfileSportSkills,
   updateMyProfileSportSkill,
   deleteMyProfileSportSkill,
+  deleteMyAccount,
 } from "../controllers/profile.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
+import { accountDeleteLimiter } from "../middleware/rateLimit.middleware.js";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -190,6 +192,41 @@ router.get("/me/matches-preview", requireAuth, getMyProfileMatchesPreview);
  *         description: Server error
  */
 router.put("/me", requireAuth, updateMyProfile);
+
+/**
+ * @swagger
+ * /api/v1/profile/me:
+ *   delete:
+ *     summary: Permanently deactivate the authenticated user's own account (Phase P12)
+ *     description: >
+ *       Soft-deletes the account — never a hard row delete. Always
+ *       operates on the authenticated identity (req.userId); there is no
+ *       way to target another user's account. Any pending Play Calls
+ *       involving this user are resolved (outgoing -> withdrawn, incoming
+ *       -> declined). Private preference data (photos, playing areas,
+ *       availability, sport skills, sport selections, profile row) is
+ *       deleted; the users row itself is de-identified (email/phone/
+ *       display name/photo cleared) and marked deleted_at. Relationship/
+ *       history records other users still need (chat, match history,
+ *       competitive rating, notifications) are left untouched. The
+ *       underlying Firebase Auth credential is also deleted on a
+ *       best-effort basis. This action is irreversible from the client.
+ *     tags: [Profile]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Account deleted
+ *       401:
+ *         description: Missing or invalid token
+ *       404:
+ *         description: Account not found (already deleted)
+ *       429:
+ *         description: Too many requests
+ *       500:
+ *         description: Server error
+ */
+router.delete("/me", requireAuth, accountDeleteLimiter, deleteMyAccount);
 
 /**
  * @swagger

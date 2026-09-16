@@ -59,7 +59,7 @@ export const createReport = async (
     `;
     return formatReport(rows[0]);
   } catch (err) {
-    if (err.code === "23505") throw new Error("REPORT_ALREADY_OPEN");
+    if (err.code === "23505") throw new Error("REPORT_ALREADY_OPEN", { cause: err });
     throw err;
   }
 };

@@ -6,6 +6,7 @@ import {
   checkPhoneExists,
   updateOnboardingStep,
   updateUserPhone,
+  getAnyUserByFirebaseUid,
 } from "../services/auth.service.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
 
@@ -37,6 +38,19 @@ export const syncUser = async (req, res) => {
   try {
     const firebaseUid = decoded.uid;
     const email = decoded.email || req.body.email || null;
+
+    // Phase P12 — a deleted PACEE account must never be silently
+    // resurrected by upsertUser's ON CONFLICT (firebase_uid) DO UPDATE.
+    // This is a deliberate, explicit block, not an accidental gap: the
+    // same Firebase credential can still sign in (we don't require
+    // deleting the Firebase Auth user for this check to hold), but it
+    // can never re-become a usable PACEE account without a genuinely new,
+    // intentional registration/onboarding flow — which does not exist
+    // yet and is out of scope for this phase.
+    const existing = await getAnyUserByFirebaseUid(firebaseUid);
+    if (existing?.deleted_at) {
+      return res.status(403).json({ error: "This account has been deleted." });
+    }
 
     const result = await upsertUser({
       firebaseUid,

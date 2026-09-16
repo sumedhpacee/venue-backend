@@ -24,7 +24,9 @@ import {
   getProfileSportSkills,
   upsertProfileSportSkill,
   deleteProfileSportSkill,
+  deleteMyAccount as deleteMyAccountService,
 } from "../services/profile.services.js";
+import { deleteFirebaseUser } from "../config/firebase-admin.js";
 import {
   getMatchesPlayedCount,
   getUpcomingMatchesForUser,
@@ -910,5 +912,37 @@ export const getProfileById = async (req, res) => {
     return res.json({ profile });
   } catch (err) {
     return sendUnexpectedError(res, "Get profile by id error", err, "Failed to fetch profile");
+  }
+};
+
+/**
+ * DELETE /profile/me
+ * Permanently deactivate the AUTHENTICATED user's own account (Phase P12).
+ * Always operates on req.userId — never a client-supplied id, so there is
+ * no possibility of deleting an arbitrary account. Idempotent in effect:
+ * a second call against an already-deleted account finds no matching
+ * (deleted_at IS NULL) row and returns 404, never a partial second
+ * deletion — see deleteMyAccount's own WHERE clause.
+ */
+export const deleteMyAccount = async (req, res) => {
+  try {
+    const { firebaseUid } = await deleteMyAccountService(req.userId);
+
+    // Best-effort — the account is already fully deactivated at the DB
+    // level above regardless of whether this succeeds. A failure here
+    // (already deleted in Firebase, transient network error) must never
+    // be reported to the client as "account deletion failed."
+    try {
+      await deleteFirebaseUser(firebaseUid);
+    } catch (firebaseErr) {
+      console.error("Delete Firebase user error (non-fatal):", firebaseErr.message);
+    }
+
+    return res.json({ message: "Account deleted" });
+  } catch (err) {
+    if (err.message === "USER_NOT_FOUND") {
+      return res.status(404).json({ error: "Account not found" });
+    }
+    return sendUnexpectedError(res, "Delete account error", err, "Failed to delete account");
   }
 };

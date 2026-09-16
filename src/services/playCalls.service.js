@@ -167,7 +167,7 @@ export const createPlayCall = async (senderId, recipientId, { sportId, format, c
 
     return formatPlayCall({ ...row, sport_name: sportName }, senderId);
   } catch (err) {
-    if (err.code === "23505") throw new Error("PLAY_CALL_ALREADY_PENDING");
+    if (err.code === "23505") throw new Error("PLAY_CALL_ALREADY_PENDING", { cause: err });
     throw err;
   }
 };
