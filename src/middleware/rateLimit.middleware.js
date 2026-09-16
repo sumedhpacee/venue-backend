@@ -168,3 +168,21 @@ export const blockWriteLimiter = rateLimit({
     res.status(429).json({ error: "Too many requests. Please try again later." });
   },
 });
+
+/**
+ * Reports (Phase P11.8) — tighter than block/unblock. A report is a
+ * heavier, human-reviewed signal, and a flood of them (against one user
+ * or many) is itself a form of abuse this limiter exists to bound. The
+ * DB's own duplicate-open-report constraint already stops the same
+ * reporter from repeatedly reporting the same user/context; this covers
+ * the broader case of reporting many different users/contexts quickly.
+ */
+export const reportWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many reports. Please try again later." });
+  },
+});

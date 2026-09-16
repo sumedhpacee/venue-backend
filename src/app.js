@@ -21,6 +21,7 @@ import sportsRoutes from "./routes/sports.routes.js";
 import competitiveRatingRoutes from "./routes/competitiveRating.routes.js";
 import playCallsRoutes from "./routes/playCalls.routes.js";
 import blocksRoutes from "./routes/blocks.routes.js";
+import reportsRoutes from "./routes/reports.routes.js";
 import { sql } from "./config/db.js";
 
 const app = express();
@@ -108,6 +109,7 @@ app.use("/api/v1/sports", sportsRoutes);
 app.use("/api/v1", competitiveRatingRoutes);
 app.use("/api/v1/play-calls", playCallsRoutes);
 app.use("/api/v1/users", blocksRoutes);
+app.use("/api/v1/reports", reportsRoutes);
 
 // Terminal error handler — turn multer/upload rejections (file too large, wrong
 // type, too many files) into JSON 400s instead of Express's default HTML 500.
