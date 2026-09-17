@@ -194,12 +194,12 @@ export const replaceUserSports = async (userId, sportNames) => {
         INSERT INTO user_sports (user_id, sport_id)
         VALUES (${userId}, ${sportId})
         ON CONFLICT DO NOTHING
-      `
+      `,
     ),
     ...removedSportIds.map(
       (sportId) => sql`
         DELETE FROM profile_sport_skills WHERE user_id = ${userId} AND sport_id = ${sportId}
-      `
+      `,
     ),
   ];
   await sql.transaction(queries);
@@ -359,7 +359,7 @@ export const addProfilePhotos = async (userId, uploads) => {
       INSERT INTO profile_photos (user_id, photo_url, public_id, position)
       VALUES (${userId}, ${upload.photoUrl}, ${upload.publicId}, ${startPosition + i})
       RETURNING id, photo_url, position
-    `
+    `,
   );
 
   const results = await sql.transaction(queries);
@@ -418,7 +418,7 @@ export const reorderProfilePhotos = async (userId, orderedIds) => {
     (id, index) => sql`
       UPDATE profile_photos SET position = ${index}, updated_at = NOW()
       WHERE id = ${id} AND user_id = ${userId}
-    `
+    `,
   );
   await sql.transaction(queries);
 
@@ -522,7 +522,7 @@ export const deleteProfilePlayingArea = async (userId, areaId) => {
       (r, index) => sql`
         UPDATE profile_playing_areas SET position = ${index}, updated_at = NOW()
         WHERE id = ${r.id} AND user_id = ${userId}
-      `
+      `,
     ),
   ];
   await sql.transaction(queries);
@@ -560,7 +560,7 @@ export const reorderProfilePlayingAreas = async (userId, orderedIds) => {
     (id, index) => sql`
       UPDATE profile_playing_areas SET position = ${index}, updated_at = NOW()
       WHERE id = ${id} AND user_id = ${userId}
-    `
+    `,
   );
   await sql.transaction(queries);
 
@@ -644,7 +644,7 @@ export const addProfileAvailabilityWindow = async (userId, { dayOfWeek, startTim
 export const updateProfileAvailabilityWindow = async (
   userId,
   windowId,
-  { dayOfWeek, startTime, endTime }
+  { dayOfWeek, startTime, endTime },
 ) => {
   try {
     const rows = await sql`
@@ -784,7 +784,8 @@ export const deleteProfileSportSkill = async (userId, sportId) => {
 // removed. A future phase should extend this to also call
 // destroyCloudinaryPublicIds for the deleted rows' public ids.
 export const deleteMyAccount = async (userId) => {
-  const userRows = await sql`SELECT firebase_uid FROM users WHERE id = ${userId} AND deleted_at IS NULL LIMIT 1`;
+  const userRows =
+    await sql`SELECT firebase_uid FROM users WHERE id = ${userId} AND deleted_at IS NULL LIMIT 1`;
   const user = userRows[0];
   if (!user) throw new Error("USER_NOT_FOUND");
 

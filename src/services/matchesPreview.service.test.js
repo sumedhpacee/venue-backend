@@ -87,7 +87,7 @@ test(
     ]);
     assert.deepEqual(upcoming, []);
     assert.deepEqual(recent, []);
-  }
+  },
 );
 
 test(
@@ -99,7 +99,7 @@ test(
     const recent = await getRecentMatchesForUser(creatorId);
     assert.ok(upcoming.some((m) => m.id === match.id));
     assert.ok(!recent.some((m) => m.id === match.id));
-  }
+  },
 );
 
 test(
@@ -111,7 +111,7 @@ test(
     const recent = await getRecentMatchesForUser(creatorId);
     assert.ok(!upcoming.some((m) => m.id === match.id));
     assert.ok(recent.some((m) => m.id === match.id));
-  }
+  },
 );
 
 test(
@@ -129,7 +129,7 @@ test(
     assert.equal(found.isCreator, false);
     assert.equal(found.creator.id, creatorId);
     assert.ok(!recent.some((m) => m.id === match.id));
-  }
+  },
 );
 
 test(
@@ -144,7 +144,7 @@ test(
     const recent = await getRecentMatchesForUser(joinerId);
     assert.ok(!upcoming.some((m) => m.id === match.id));
     assert.ok(recent.some((m) => m.id === match.id));
-  }
+  },
 );
 
 test(
@@ -161,7 +161,7 @@ test(
     const upcoming = await getUpcomingMatchesForUser(joinerId);
     assert.ok(!upcoming.some((m) => m.id === pendingMatch.id));
     assert.ok(!upcoming.some((m) => m.id === declinedMatch.id));
-  }
+  },
 );
 
 test(
@@ -178,7 +178,7 @@ test(
     const recent = await getRecentMatchesForUser(creatorId);
     assert.ok(!upcoming.some((m) => m.id === futureCancelled.id));
     assert.ok(!recent.some((m) => m.id === pastCancelled.id));
-  }
+  },
 );
 
 test(
@@ -191,7 +191,7 @@ test(
     const recentIds = recent.map((m) => m.id);
     assert.equal(upcomingIds.length, new Set(upcomingIds).size, "upcoming must have unique ids");
     assert.equal(recentIds.length, new Set(recentIds).size, "recent must have unique ids");
-  }
+  },
 );
 
 test(
@@ -225,7 +225,7 @@ test(
 
     await sql`DELETE FROM matches WHERE creator_id = ${orderingCreator}`;
     await sql`DELETE FROM users WHERE id = ${orderingCreator}`;
-  }
+  },
 );
 
 test(
@@ -248,7 +248,7 @@ test(
 
     await sql`DELETE FROM matches WHERE creator_id = ${orderingCreator}`;
     await sql`DELETE FROM users WHERE id = ${orderingCreator}`;
-  }
+  },
 );
 
 test(
@@ -256,10 +256,10 @@ test(
   { skip: !dbReachable && "test DB not reachable — run `npm run test:db:up` first" },
   async () => {
     const futureFlexible = await createMatch(
-      baseMatch({ matchDate: "2099-06-01", timeFlexible: true })
+      baseMatch({ matchDate: "2099-06-01", timeFlexible: true }),
     );
     const pastFlexible = await createMatch(
-      baseMatch({ matchDate: "2024-02-14", timeFlexible: true })
+      baseMatch({ matchDate: "2024-02-14", timeFlexible: true }),
     );
 
     const upcoming = await getUpcomingMatchesForUser(creatorId);
@@ -269,5 +269,5 @@ test(
     assert.ok(recent.some((m) => m.id === pastFlexible.id));
     assert.ok(!upcoming.some((m) => m.id === pastFlexible.id));
     assert.ok(!recent.some((m) => m.id === futureFlexible.id));
-  }
+  },
 );

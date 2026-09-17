@@ -132,7 +132,7 @@ test("PUT rejects an invalid skill level via the DB CHECK constraint", { skip },
     (err) => {
       assert.equal(err.code, "23514"); // check_violation
       return true;
-    }
+    },
   );
 });
 
@@ -143,7 +143,7 @@ test("PUT rejects a nonexistent sport id", { skip }, async () => {
     (err) => {
       assert.equal(err.message, "SPORT_NOT_FOUND");
       return true;
-    }
+    },
   );
 });
 
@@ -157,7 +157,7 @@ test("PUT rejects a sport the user has not selected", { skip }, async () => {
     (err) => {
       assert.equal(err.message, "SPORT_NOT_SELECTED");
       return true;
-    }
+    },
   );
 });
 
@@ -195,22 +195,30 @@ test("DELETE does not remove the sport from user_sports", { skip }, async () => 
   const membership = await sql`
     SELECT 1 FROM user_sports WHERE user_id = ${userId} AND sport_id = ${cricketId}
   `;
-  assert.equal(membership.length, 1, "user_sports membership must survive deleting the skill rating");
+  assert.equal(
+    membership.length,
+    1,
+    "user_sports membership must survive deleting the skill rating",
+  );
 });
 
-test("DELETE is ownership-safe — a non-owner cannot delete another user's sport skill", { skip }, async () => {
-  const ownerId = await makeUser();
-  const otherId = await makeUser();
-  const volleyballId = await getSportId("Volleyball");
-  await selectSport(ownerId, volleyballId);
-  await upsertProfileSportSkill(ownerId, volleyballId, "beginner");
+test(
+  "DELETE is ownership-safe — a non-owner cannot delete another user's sport skill",
+  { skip },
+  async () => {
+    const ownerId = await makeUser();
+    const otherId = await makeUser();
+    const volleyballId = await getSportId("Volleyball");
+    await selectSport(ownerId, volleyballId);
+    await upsertProfileSportSkill(ownerId, volleyballId, "beginner");
 
-  const deleted = await deleteProfileSportSkill(otherId, volleyballId);
-  assert.equal(deleted, false);
+    const deleted = await deleteProfileSportSkill(otherId, volleyballId);
+    assert.equal(deleted, false);
 
-  const stillThere = await getProfileSportSkills(ownerId);
-  assert.equal(stillThere.length, 1);
-});
+    const stillThere = await getProfileSportSkills(ownerId);
+    assert.equal(stillThere.length, 1);
+  },
+);
 
 // ─── Sport removal cleanup (replaceUserSports) ─────────────────────────
 
@@ -246,7 +254,11 @@ test("retaining a sport across a replaceUserSports call retains its skill", { sk
 
   const skills = await getProfileSportSkills(userId);
   assert.equal(skills.length, 1);
-  assert.equal(skills[0].skillLevel, "advanced", "an untouched sport's rating must survive a re-save");
+  assert.equal(
+    skills[0].skillLevel,
+    "advanced",
+    "an untouched sport's rating must survive a re-save",
+  );
 });
 
 test("multiple sports: removing one leaves the other two skills intact", { skip }, async () => {
@@ -270,25 +282,29 @@ test("multiple sports: removing one leaves the other two skills intact", { skip 
   assert.equal(bySport.Football, undefined);
 });
 
-test("replaceUserSports cleanup is atomic — the resulting state is fully consistent, never partial", { skip }, async () => {
-  const userId = await makeUser();
-  const badmintonId = await getSportId("Badminton");
-  const tennisId = await getSportId("Tennis");
-  const footballId = await getSportId("Football");
-  await replaceUserSports(userId, ["Badminton", "Tennis", "Football"]);
-  await upsertProfileSportSkill(userId, badmintonId, "intermediate");
-  await upsertProfileSportSkill(userId, tennisId, "beginner");
-  await upsertProfileSportSkill(userId, footballId, "advanced");
+test(
+  "replaceUserSports cleanup is atomic — the resulting state is fully consistent, never partial",
+  { skip },
+  async () => {
+    const userId = await makeUser();
+    const badmintonId = await getSportId("Badminton");
+    const tennisId = await getSportId("Tennis");
+    const footballId = await getSportId("Football");
+    await replaceUserSports(userId, ["Badminton", "Tennis", "Football"]);
+    await upsertProfileSportSkill(userId, badmintonId, "intermediate");
+    await upsertProfileSportSkill(userId, tennisId, "beginner");
+    await upsertProfileSportSkill(userId, footballId, "advanced");
 
-  // Drop all three sports in one call — membership AND all three skills
-  // must be gone together, not left in a mixed state.
-  await replaceUserSports(userId, []);
+    // Drop all three sports in one call — membership AND all three skills
+    // must be gone together, not left in a mixed state.
+    await replaceUserSports(userId, []);
 
-  const skills = await getProfileSportSkills(userId);
-  assert.deepEqual(skills, []);
-  const membership = await sql`SELECT sport_id FROM user_sports WHERE user_id = ${userId}`;
-  assert.deepEqual(membership, []);
-});
+    const skills = await getProfileSportSkills(userId);
+    assert.deepEqual(skills, []);
+    const membership = await sql`SELECT sport_id FROM user_sports WHERE user_id = ${userId}`;
+    assert.deepEqual(membership, []);
+  },
+);
 
 // ─── Database constraints ──────────────────────────────────────────────
 
@@ -312,7 +328,7 @@ test("UNIQUE(user_id, sport_id) constraint rejects a raw duplicate insert", { sk
     (err) => {
       assert.equal(err.code, "23505"); // unique_violation
       return true;
-    }
+    },
   );
 });
 
@@ -331,6 +347,6 @@ test("CHECK constraint rejects a skill_level outside the enum via raw SQL", { sk
     (err) => {
       assert.equal(err.code, "23514"); // check_violation — capitalized value is not in the enum
       return true;
-    }
+    },
   );
 });

@@ -78,7 +78,8 @@ const KNOWN_ERROR_MESSAGE = {
   ACTUAL_PARTICIPATION_NOT_CONFIRMED:
     "Every rostered player's attendance must be confirmed as 'attended' before this match can be rated",
   INVALID_OUTCOME: "outcome must be one of: side_a_win, side_b_win, draw",
-  INVALID_DISPUTE_REASON: "reason must be one of: did_not_play, wrong_team, wrong_result, wrong_result_details",
+  INVALID_DISPUTE_REASON:
+    "reason must be one of: did_not_play, wrong_team, wrong_result, wrong_result_details",
   RESULT_NOT_DISPUTABLE: "This result can no longer be disputed",
   RESULT_NOT_PENDING: "This result is not awaiting confirmation",
   RESULT_NOT_CONFIRMED_YET: "Only a confirmed (already-rated) result can be corrected",
@@ -87,7 +88,9 @@ const KNOWN_ERROR_MESSAGE = {
 
 const handleKnownOrUnexpected = (res, err, context, fallback) => {
   if (KNOWN_ERROR_STATUS[err.message]) {
-    return res.status(KNOWN_ERROR_STATUS[err.message]).json({ error: KNOWN_ERROR_MESSAGE[err.message] });
+    return res
+      .status(KNOWN_ERROR_STATUS[err.message])
+      .json({ error: KNOWN_ERROR_MESSAGE[err.message] });
   }
   return sendUnexpectedError(res, context, err, fallback);
 };
@@ -103,7 +106,12 @@ export const setMatchFormat = async (req, res) => {
     const result = await setMatchFormatService(matchId, req.userId, format);
     return res.json(result);
   } catch (err) {
-    return handleKnownOrUnexpected(res, err, "Set match format error", "Failed to set match format");
+    return handleKnownOrUnexpected(
+      res,
+      err,
+      "Set match format error",
+      "Failed to set match format",
+    );
   }
 };
 
@@ -129,7 +137,12 @@ export const getMatchRatingStatus = async (req, res) => {
     const status = await getMatchRatingStatusService(matchId, req.userId);
     return res.json(status);
   } catch (err) {
-    return handleKnownOrUnexpected(res, err, "Get match rating status error", "Failed to fetch rating status");
+    return handleKnownOrUnexpected(
+      res,
+      err,
+      "Get match rating status error",
+      "Failed to fetch rating status",
+    );
   }
 };
 
@@ -144,7 +157,12 @@ export const submitMatchResult = async (req, res) => {
     const result = await submitMatchResultService(matchId, req.userId, { outcome, resultDetail });
     return res.status(201).json({ result });
   } catch (err) {
-    return handleKnownOrUnexpected(res, err, "Submit match result error", "Failed to submit match result");
+    return handleKnownOrUnexpected(
+      res,
+      err,
+      "Submit match result error",
+      "Failed to submit match result",
+    );
   }
 };
 
@@ -155,7 +173,12 @@ export const confirmMatchResult = async (req, res) => {
     const result = await confirmMatchResultService(matchId, req.userId);
     return res.json(result);
   } catch (err) {
-    return handleKnownOrUnexpected(res, err, "Confirm match result error", "Failed to confirm match result");
+    return handleKnownOrUnexpected(
+      res,
+      err,
+      "Confirm match result error",
+      "Failed to confirm match result",
+    );
   }
 };
 
@@ -170,7 +193,12 @@ export const disputeMatchResult = async (req, res) => {
     const result = await disputeMatchResultService(matchId, req.userId, reason, detail);
     return res.status(201).json({ dispute: result });
   } catch (err) {
-    return handleKnownOrUnexpected(res, err, "Dispute match result error", "Failed to raise dispute");
+    return handleKnownOrUnexpected(
+      res,
+      err,
+      "Dispute match result error",
+      "Failed to raise dispute",
+    );
   }
 };
 
@@ -182,7 +210,10 @@ export const resolveMatchResultDispute = async (req, res) => {
     return res.status(400).json({ error: "valid (boolean) is required" });
   }
   try {
-    const result = await resolveMatchResultDisputeService(disputeId, req.userId, { valid, resolution });
+    const result = await resolveMatchResultDisputeService(disputeId, req.userId, {
+      valid,
+      resolution,
+    });
     return res.json(result);
   } catch (err) {
     return handleKnownOrUnexpected(res, err, "Resolve dispute error", "Failed to resolve dispute");
@@ -197,10 +228,19 @@ export const correctMatchResult = async (req, res) => {
     return res.status(400).json({ error: "outcome is required" });
   }
   try {
-    const result = await correctMatchResultService(matchId, req.userId, { outcome, resultDetail, correctionReason });
+    const result = await correctMatchResultService(matchId, req.userId, {
+      outcome,
+      resultDetail,
+      correctionReason,
+    });
     return res.json(result);
   } catch (err) {
-    return handleKnownOrUnexpected(res, err, "Correct match result error", "Failed to correct match result");
+    return handleKnownOrUnexpected(
+      res,
+      err,
+      "Correct match result error",
+      "Failed to correct match result",
+    );
   }
 };
 
@@ -210,6 +250,11 @@ export const getMyCompetitiveRatings = async (req, res) => {
     const ratings = await getMyCompetitiveRatingsService(req.userId);
     return res.json({ competitiveRatings: ratings });
   } catch (err) {
-    return sendUnexpectedError(res, "Get my competitive ratings error", err, "Failed to fetch competitive ratings");
+    return sendUnexpectedError(
+      res,
+      "Get my competitive ratings error",
+      err,
+      "Failed to fetch competitive ratings",
+    );
   }
 };

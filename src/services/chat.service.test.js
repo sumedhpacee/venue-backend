@@ -112,7 +112,11 @@ test(
     ]);
 
     const uniqueIds = new Set(results);
-    assert.equal(uniqueIds.size, 1, `expected all 4 concurrent calls to converge on one conversation, got: ${results.join(", ")}`);
+    assert.equal(
+      uniqueIds.size,
+      1,
+      `expected all 4 concurrent calls to converge on one conversation, got: ${results.join(", ")}`,
+    );
 
     const count = await sql`
       SELECT COUNT(*)::int AS n FROM conversations c
@@ -120,6 +124,10 @@ test(
       JOIN conversation_participants cp2 ON cp2.conversation_id = c.id AND cp2.user_id = ${userD}::uuid
       WHERE c.type = 'dm'
     `;
-    assert.equal(count[0].n, 1, "the real DB must contain exactly one DM conversation for this pair");
+    assert.equal(
+      count[0].n,
+      1,
+      "the real DB must contain exactly one DM conversation for this pair",
+    );
   },
 );

@@ -170,7 +170,12 @@ export const getMyCreatedMatches = async (req, res) => {
     const matches = await getMyCreatedMatchesService(req.userId);
     return res.json({ matches });
   } catch (err) {
-    return sendUnexpectedError(res, "Get my created matches error", err, "Failed to fetch created matches");
+    return sendUnexpectedError(
+      res,
+      "Get my created matches error",
+      err,
+      "Failed to fetch created matches",
+    );
   }
 };
 
@@ -183,7 +188,12 @@ export const getMyJoinedMatches = async (req, res) => {
     const matches = await getMyJoinedMatchesService(req.userId);
     return res.json({ matches });
   } catch (err) {
-    return sendUnexpectedError(res, "Get my joined matches error", err, "Failed to fetch joined matches");
+    return sendUnexpectedError(
+      res,
+      "Get my joined matches error",
+      err,
+      "Failed to fetch joined matches",
+    );
   }
 };
 
@@ -370,7 +380,12 @@ export const getJoinRequestsForMatch = async (req, res) => {
     }
     return res.json({ joinRequests: requests });
   } catch (err) {
-    return sendUnexpectedError(res, "Get join requests error", err, "Failed to fetch join requests");
+    return sendUnexpectedError(
+      res,
+      "Get join requests error",
+      err,
+      "Failed to fetch join requests",
+    );
   }
 };
 
@@ -390,7 +405,12 @@ export const getMatchAttendance = async (req, res) => {
     }
     return res.json({ attendance });
   } catch (err) {
-    return sendUnexpectedError(res, "Get match attendance error", err, "Failed to fetch attendance");
+    return sendUnexpectedError(
+      res,
+      "Get match attendance error",
+      err,
+      "Failed to fetch attendance",
+    );
   }
 };
 
@@ -430,7 +450,12 @@ export const recordMatchAttendance = async (req, res) => {
         error: "Every user in attendance must be the match creator or an accepted participant",
       });
     }
-    return sendUnexpectedError(res, "Record match attendance error", err, "Failed to record attendance");
+    return sendUnexpectedError(
+      res,
+      "Record match attendance error",
+      err,
+      "Failed to record attendance",
+    );
   }
 };
 
@@ -480,7 +505,9 @@ export const setMatchMvp = async (req, res) => {
       return res.status(400).json({ error: "MVP cannot be awarded for a cancelled match" });
     }
     if (err.message === "MATCH_NOT_PAST") {
-      return res.status(400).json({ error: "MVP can only be awarded after the match has taken place" });
+      return res
+        .status(400)
+        .json({ error: "MVP can only be awarded after the match has taken place" });
     }
     if (err.message === "MVP_CANNOT_BE_CREATOR") {
       return res.status(400).json({ error: "The match creator cannot be awarded MVP" });
@@ -512,7 +539,12 @@ export const getMyJoinRequests = async (req, res) => {
     const requests = await getMyJoinRequestsService(req.userId);
     return res.json({ joinRequests: requests });
   } catch (err) {
-    return sendUnexpectedError(res, "Get my join requests error", err, "Failed to fetch your join requests");
+    return sendUnexpectedError(
+      res,
+      "Get my join requests error",
+      err,
+      "Failed to fetch your join requests",
+    );
   }
 };
 
@@ -525,7 +557,12 @@ export const getAllIncomingJoinRequests = async (req, res) => {
     const requests = await getAllIncomingJoinRequestsService(req.userId);
     return res.json({ joinRequests: requests });
   } catch (err) {
-    return sendUnexpectedError(res, "Get all incoming join requests error", err, "Failed to fetch incoming requests");
+    return sendUnexpectedError(
+      res,
+      "Get all incoming join requests error",
+      err,
+      "Failed to fetch incoming requests",
+    );
   }
 };
 

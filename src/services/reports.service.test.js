@@ -59,7 +59,7 @@ test("self-report is rejected", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
   await assert.rejects(
     () => createReport(reporter, { reportedUserId: reporter, reason: "spam" }),
-    /SELF_REPORT/
+    /SELF_REPORT/,
   );
 });
 
@@ -67,7 +67,7 @@ test("invalid reason is rejected", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
   await assert.rejects(
     () => createReport(reporter, { reportedUserId: reported, reason: "not_a_real_reason" }),
-    /INVALID_REASON/
+    /INVALID_REASON/,
   );
 });
 
@@ -79,15 +79,16 @@ test("nonexistent reported user is rejected", async (t) => {
         reportedUserId: "eeee9999-0000-0000-0000-000000000099",
         reason: "spam",
       }),
-    /USER_NOT_FOUND/
+    /USER_NOT_FOUND/,
   );
 });
 
 test("invalid contextType is rejected", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
   await assert.rejects(
-    () => createReport(reporter, { reportedUserId: reported, reason: "spam", contextType: "not_real" }),
-    /INVALID_CONTEXT_TYPE/
+    () =>
+      createReport(reporter, { reportedUserId: reported, reason: "spam", contextType: "not_real" }),
+    /INVALID_CONTEXT_TYPE/,
   );
 });
 
@@ -96,29 +97,47 @@ test("details over 1000 characters is rejected", async (t) => {
   const tooLong = "x".repeat(1001);
   await assert.rejects(
     () => createReport(reporter, { reportedUserId: reported, reason: "spam", details: tooLong }),
-    /INVALID_DETAILS/
+    /INVALID_DETAILS/,
   );
 });
 
 test("a second open report from the same reporter, same user, same context is rejected — duplicate-open protection", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
-  await createReport(reporter, { reportedUserId: reported, reason: "spam", contextType: "profile" });
+  await createReport(reporter, {
+    reportedUserId: reported,
+    reason: "spam",
+    contextType: "profile",
+  });
   await assert.rejects(
-    () => createReport(reporter, { reportedUserId: reported, reason: "harassment", contextType: "profile" }),
-    /REPORT_ALREADY_OPEN/
+    () =>
+      createReport(reporter, {
+        reportedUserId: reported,
+        reason: "harassment",
+        contextType: "profile",
+      }),
+    /REPORT_ALREADY_OPEN/,
   );
 });
 
 test("a different context from the same reporter/reported pair is allowed (not a blanket one-report-ever limit)", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
-  const first = await createReport(reporter, { reportedUserId: reported, reason: "spam", contextType: "profile" });
-  const second = await createReport(reporter, { reportedUserId: reported, reason: "spam", contextType: "chat" });
+  const first = await createReport(reporter, {
+    reportedUserId: reported,
+    reason: "spam",
+    contextType: "profile",
+  });
+  const second = await createReport(reporter, {
+    reportedUserId: reported,
+    reason: "spam",
+    contextType: "chat",
+  });
   assert.notEqual(first.id, second.id);
 });
 
 test("report does not create or modify any user_blocks row — reporting never automatically blocks", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
   await createReport(reporter, { reportedUserId: reported, reason: "harassment" });
-  const blockRows = await sql`SELECT 1 FROM user_blocks WHERE blocker_id = ${reporter} AND blocked_id = ${reported}`;
+  const blockRows =
+    await sql`SELECT 1 FROM user_blocks WHERE blocker_id = ${reporter} AND blocked_id = ${reported}`;
   assert.equal(blockRows.length, 0);
 });

@@ -19,9 +19,8 @@ try {
 }
 
 if (dbReachable) {
-  ({ createMatch, createJoinRequest, respondToJoinRequest, recordMatchAttendance } = await import(
-    "./matches.service.js"
-  ));
+  ({ createMatch, createJoinRequest, respondToJoinRequest, recordMatchAttendance } =
+    await import("./matches.service.js"));
   ({ getMatchMvp, setMatchMvp, getMvpCount } = await import("./matches.service.js"));
 }
 
@@ -146,7 +145,7 @@ test("a non-creator cannot set MVP", { skip }, async () => {
     (err) => {
       assert.equal(err.message, "MATCH_NOT_FOUND_OR_NOT_CREATOR");
       return true;
-    }
+    },
   );
 });
 
@@ -156,7 +155,7 @@ test("the selected MVP must be a genuine participant", { skip }, async () => {
     (err) => {
       assert.equal(err.message, "MVP_NOT_PARTICIPANT");
       return true;
-    }
+    },
   );
 });
 
@@ -166,7 +165,7 @@ test("the creator cannot award themselves MVP", { skip }, async () => {
     (err) => {
       assert.equal(err.message, "MVP_CANNOT_BE_CREATOR");
       return true;
-    }
+    },
   );
 });
 
@@ -176,7 +175,7 @@ test("a no-show participant cannot be MVP", { skip }, async () => {
     (err) => {
       assert.equal(err.message, "MVP_NO_SHOW");
       return true;
-    }
+    },
   );
 });
 
@@ -186,7 +185,7 @@ test("a late-cancel participant cannot be MVP", { skip }, async () => {
     (err) => {
       assert.equal(err.message, "MVP_LATE_CANCEL");
       return true;
-    }
+    },
   );
 });
 
@@ -196,7 +195,7 @@ test("a participant with no attendance record at all cannot be MVP", { skip }, a
     (err) => {
       assert.equal(err.message, "MVP_NO_ATTENDANCE_RECORD");
       return true;
-    }
+    },
   );
 });
 
@@ -206,7 +205,7 @@ test("MVP cannot be awarded for a cancelled match", { skip }, async () => {
     (err) => {
       assert.equal(err.message, "MATCH_CANCELLED");
       return true;
-    }
+    },
   );
 });
 
@@ -216,36 +215,46 @@ test("MVP cannot be awarded for a match that hasn't happened yet", { skip }, asy
     (err) => {
       assert.equal(err.message, "MATCH_NOT_PAST");
       return true;
-    }
+    },
   );
 });
 
-test("only one MVP row exists per match — the DB UNIQUE(match_id) constraint", { skip }, async () => {
-  await setMatchMvp(pastMatchId, creatorId, attendedId);
-  await assert.rejects(
-    async () => {
-      await sql`
+test(
+  "only one MVP row exists per match — the DB UNIQUE(match_id) constraint",
+  { skip },
+  async () => {
+    await setMatchMvp(pastMatchId, creatorId, attendedId);
+    await assert.rejects(
+      async () => {
+        await sql`
         INSERT INTO match_mvp_awards (match_id, user_id, awarded_by)
         VALUES (${pastMatchId}, ${attendedId}, ${creatorId})
       `;
-    },
-    (err) => {
-      assert.equal(err.code, "23505"); // unique_violation
-      return true;
-    }
-  );
-});
+      },
+      (err) => {
+        assert.equal(err.code, "23505"); // unique_violation
+        return true;
+      },
+    );
+  },
+);
 
 test("the creator can change the MVP — no duplicate row is created", { skip }, async () => {
   await setMatchMvp(pastMatchId, creatorId, attendedId);
 
   // Mark a second eligible participant attended so they can become the new MVP.
-  await recordMatchAttendance(pastMatchId, creatorId, [{ userId: neverMarkedId, status: "attended" }]);
+  await recordMatchAttendance(pastMatchId, creatorId, [
+    { userId: neverMarkedId, status: "attended" },
+  ]);
   const changed = await setMatchMvp(pastMatchId, creatorId, neverMarkedId);
   assert.equal(changed.userId, neverMarkedId);
 
   const rows = await sql`SELECT user_id FROM match_mvp_awards WHERE match_id = ${pastMatchId}`;
-  assert.equal(rows.length, 1, "changing the MVP must update the row in place, not add a second one");
+  assert.equal(
+    rows.length,
+    1,
+    "changing the MVP must update the row in place, not add a second one",
+  );
   assert.equal(rows[0].user_id, neverMarkedId);
 
   // Restore neverMarkedId's attendance to "no record" state isn't possible
@@ -275,7 +284,7 @@ test("GET throws MATCH_NOT_FOUND for a nonexistent match", { skip }, async () =>
     (err) => {
       assert.equal(err.message, "MATCH_NOT_FOUND");
       return true;
-    }
+    },
   );
 });
 
@@ -295,7 +304,9 @@ test("MVP count reflects the correct number of awards received", { skip }, async
   });
   const { joinRequest } = await createJoinRequest(secondPast.id, attendedId);
   await respondToJoinRequest(joinRequest.id, creatorId, "accept");
-  await recordMatchAttendance(secondPast.id, creatorId, [{ userId: attendedId, status: "attended" }]);
+  await recordMatchAttendance(secondPast.id, creatorId, [
+    { userId: attendedId, status: "attended" },
+  ]);
   await setMatchMvp(secondPast.id, creatorId, attendedId);
 
   const count = await getMvpCount(attendedId);
@@ -320,7 +331,9 @@ test("deleting a match cascades and removes its MVP award", { skip }, async () =
   });
   const { joinRequest } = await createJoinRequest(throwaway.id, attendedId);
   await respondToJoinRequest(joinRequest.id, creatorId, "accept");
-  await recordMatchAttendance(throwaway.id, creatorId, [{ userId: attendedId, status: "attended" }]);
+  await recordMatchAttendance(throwaway.id, creatorId, [
+    { userId: attendedId, status: "attended" },
+  ]);
   await setMatchMvp(throwaway.id, creatorId, attendedId);
 
   const before = await sql`SELECT id FROM match_mvp_awards WHERE match_id = ${throwaway.id}`;
@@ -329,5 +342,9 @@ test("deleting a match cascades and removes its MVP award", { skip }, async () =
   await sql`DELETE FROM matches WHERE id = ${throwaway.id}`;
 
   const afterDelete = await sql`SELECT id FROM match_mvp_awards WHERE match_id = ${throwaway.id}`;
-  assert.equal(afterDelete.length, 0, "ON DELETE CASCADE must remove the award when its match is deleted");
+  assert.equal(
+    afterDelete.length,
+    0,
+    "ON DELETE CASCADE must remove the award when its match is deleted",
+  );
 });

@@ -52,7 +52,7 @@ router.post(
   "/bookings/:id/create-payment-order",
   requireAuth,
   createPaymentOrderLimiter,
-  postCreatePaymentOrder
+  postCreatePaymentOrder,
 );
 
 /**

@@ -39,14 +39,15 @@ const formatReport = (row) => ({
  */
 export const createReport = async (
   reporterId,
-  { reportedUserId, reason, details = null, contextType = null, contextId = null }
+  { reportedUserId, reason, details = null, contextType = null, contextId = null },
 ) => {
   if (reporterId === reportedUserId) throw new Error("SELF_REPORT");
   if (!REASONS.includes(reason)) throw new Error("INVALID_REASON");
   if (details != null && (typeof details !== "string" || details.length > 1000)) {
     throw new Error("INVALID_DETAILS");
   }
-  if (contextType != null && !CONTEXT_TYPES.includes(contextType)) throw new Error("INVALID_CONTEXT_TYPE");
+  if (contextType != null && !CONTEXT_TYPES.includes(contextType))
+    throw new Error("INVALID_CONTEXT_TYPE");
   if (!(await userExists(reportedUserId))) throw new Error("USER_NOT_FOUND");
 
   const trimmedDetails = details?.trim() || null;

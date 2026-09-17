@@ -30,7 +30,8 @@ export const RATING_FORMATS = ["singles", "doubles", "five_a_side"];
 
 /** True if this exact (sportName, format) pair is eligible for Competitive Rating V1. */
 export const isRatingSupported = (sportName, format) =>
-  Array.isArray(SPORT_RATING_FORMATS[sportName]) && SPORT_RATING_FORMATS[sportName].includes(format);
+  Array.isArray(SPORT_RATING_FORMATS[sportName]) &&
+  SPORT_RATING_FORMATS[sportName].includes(format);
 
 export const STARTING_RATING = 1200;
 export const K_FACTOR = 32;

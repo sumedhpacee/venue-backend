@@ -96,10 +96,10 @@ test(
       assert.equal(
         Object.prototype.hasOwnProperty.call(profile, key),
         false,
-        `public profile must never include "${key}"`
+        `public profile must never include "${key}"`,
       );
     }
-  }
+  },
 );
 
 test(
@@ -116,7 +116,7 @@ test(
     assert.equal(profile.city, "");
     assert.equal(profile.bio, "");
     assert.deepEqual(profile.sports, []);
-  }
+  },
 );
 
 test(
@@ -125,5 +125,5 @@ test(
   async () => {
     const profile = await getPublicProfile(nonexistentUserId);
     assert.equal(profile, null);
-  }
+  },
 );

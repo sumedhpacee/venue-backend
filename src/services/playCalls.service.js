@@ -180,7 +180,10 @@ export const createPlayCall = async (senderId, recipientId, { sportId, format, c
  * it. `newlyAcceptedRow` must already be in `status = 'accepted'`.
  */
 const finalizeMutualAcceptance = async (newlyAcceptedRow, accepterActingAsId) => {
-  const conversationId = await getOrCreateDmConversation(newlyAcceptedRow.sender_id, newlyAcceptedRow.recipient_id);
+  const conversationId = await getOrCreateDmConversation(
+    newlyAcceptedRow.sender_id,
+    newlyAcceptedRow.recipient_id,
+  );
 
   const updated = await sql`
     UPDATE play_calls SET conversation_id = ${conversationId}, updated_at = NOW()
@@ -200,14 +203,19 @@ const finalizeMutualAcceptance = async (newlyAcceptedRow, accepterActingAsId) =>
       AND sport_id = ${newlyAcceptedRow.sport_id} AND status = 'pending' AND id <> ${newlyAcceptedRow.id}
   `;
 
-  await notifyUser(accepterActingAsId === newlyAcceptedRow.sender_id ? newlyAcceptedRow.recipient_id : newlyAcceptedRow.sender_id, {
-    type: "play_call_accepted",
-    title: "Play Call accepted",
-    message: "You're both in — start planning your game.",
-    referenceId: newlyAcceptedRow.id,
-    referenceType: "play_call",
-    actorId: accepterActingAsId,
-  });
+  await notifyUser(
+    accepterActingAsId === newlyAcceptedRow.sender_id
+      ? newlyAcceptedRow.recipient_id
+      : newlyAcceptedRow.sender_id,
+    {
+      type: "play_call_accepted",
+      title: "Play Call accepted",
+      message: "You're both in — start planning your game.",
+      referenceId: newlyAcceptedRow.id,
+      referenceType: "play_call",
+      actorId: accepterActingAsId,
+    },
+  );
 
   return updated[0];
 };
@@ -224,7 +232,9 @@ export const listIncomingPlayCalls = async (userId) => {
   `;
   const withExpiry = rows.map(withLazyExpiry);
   await Promise.all(
-    withExpiry.filter((r) => r.status === "expired" && r.expires_at).map((r) => persistExpiryIfDue(r.id))
+    withExpiry
+      .filter((r) => r.status === "expired" && r.expires_at)
+      .map((r) => persistExpiryIfDue(r.id)),
   );
   return Promise.all(withExpiry.map((r) => formatPlayCall(r, userId)));
 };
@@ -239,7 +249,9 @@ export const listOutgoingPlayCalls = async (userId) => {
   `;
   const withExpiry = rows.map(withLazyExpiry);
   await Promise.all(
-    withExpiry.filter((r) => r.status === "expired" && r.expires_at).map((r) => persistExpiryIfDue(r.id))
+    withExpiry
+      .filter((r) => r.status === "expired" && r.expires_at)
+      .map((r) => persistExpiryIfDue(r.id)),
   );
   return Promise.all(withExpiry.map((r) => formatPlayCall(r, userId)));
 };
@@ -255,7 +267,8 @@ export const getPlayCallById = async (id, userId) => {
   `;
   const row = rows[0];
   if (!row) throw new Error("PLAY_CALL_NOT_ACCESSIBLE");
-  if (row.sender_id !== userId && row.recipient_id !== userId) throw new Error("PLAY_CALL_NOT_ACCESSIBLE");
+  if (row.sender_id !== userId && row.recipient_id !== userId)
+    throw new Error("PLAY_CALL_NOT_ACCESSIBLE");
 
   const resolved = withLazyExpiry(row);
   if (resolved.status === "expired") await persistExpiryIfDue(row.id);
@@ -319,9 +332,14 @@ export const acceptPlayCall = async (id, userId) => {
   if (updated.length === 0) {
     // Distinguish "was already resolved / raced" from "genuinely expired"
     // for a precise error, re-reading the current row.
-    const currentRows = await sql`SELECT status, expires_at FROM play_calls WHERE id = ${id} LIMIT 1`;
+    const currentRows =
+      await sql`SELECT status, expires_at FROM play_calls WHERE id = ${id} LIMIT 1`;
     const current = currentRows[0];
-    if (current && current.status === "pending" && new Date(current.expires_at).getTime() <= Date.now()) {
+    if (
+      current &&
+      current.status === "pending" &&
+      new Date(current.expires_at).getTime() <= Date.now()
+    ) {
       await persistExpiryIfDue(id);
       throw new Error("PLAY_CALL_EXPIRED");
     }
@@ -336,7 +354,8 @@ export const acceptPlayCall = async (id, userId) => {
 };
 
 export const declinePlayCall = async (id, userId) => {
-  const existingRows = await sql`SELECT sender_id, recipient_id, sport_id FROM play_calls WHERE id = ${id} LIMIT 1`;
+  const existingRows =
+    await sql`SELECT sender_id, recipient_id, sport_id FROM play_calls WHERE id = ${id} LIMIT 1`;
   const existing = existingRows[0];
   if (!existing) throw new Error("PLAY_CALL_NOT_ACCESSIBLE");
   if (existing.recipient_id !== userId) throw new Error("NOT_PLAY_CALL_RECIPIENT");
@@ -349,9 +368,14 @@ export const declinePlayCall = async (id, userId) => {
   `;
 
   if (updated.length === 0) {
-    const currentRows = await sql`SELECT status, expires_at FROM play_calls WHERE id = ${id} LIMIT 1`;
+    const currentRows =
+      await sql`SELECT status, expires_at FROM play_calls WHERE id = ${id} LIMIT 1`;
     const current = currentRows[0];
-    if (current && current.status === "pending" && new Date(current.expires_at).getTime() <= Date.now()) {
+    if (
+      current &&
+      current.status === "pending" &&
+      new Date(current.expires_at).getTime() <= Date.now()
+    ) {
       await persistExpiryIfDue(id);
       throw new Error("PLAY_CALL_EXPIRED");
     }
@@ -374,7 +398,8 @@ export const declinePlayCall = async (id, userId) => {
 };
 
 export const withdrawPlayCall = async (id, userId) => {
-  const existingRows = await sql`SELECT sender_id, recipient_id, sport_id FROM play_calls WHERE id = ${id} LIMIT 1`;
+  const existingRows =
+    await sql`SELECT sender_id, recipient_id, sport_id FROM play_calls WHERE id = ${id} LIMIT 1`;
   const existing = existingRows[0];
   if (!existing) throw new Error("PLAY_CALL_NOT_ACCESSIBLE");
   if (existing.sender_id !== userId) throw new Error("NOT_PLAY_CALL_SENDER");
@@ -435,7 +460,8 @@ export const linkPlayCallToMatch = async (playCallId, userId, matchId) => {
   }
   if (playCall.status !== "accepted") throw new Error("PLAY_CALL_NOT_ACCEPTED");
 
-  const matchRows = await sql`SELECT id, creator_id, status FROM matches WHERE id = ${matchId} LIMIT 1`;
+  const matchRows =
+    await sql`SELECT id, creator_id, status FROM matches WHERE id = ${matchId} LIMIT 1`;
   const match = matchRows[0];
   if (!match) throw new Error("MATCH_NOT_FOUND");
   if (match.creator_id !== userId) throw new Error("NOT_MATCH_CREATOR");

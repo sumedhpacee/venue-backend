@@ -10,4 +10,6 @@ dotenv.config();
 // the same tagged-template interface, instead of failing to connect.
 const isNeonHost = /\.neon\.tech/i.test(process.env.DATABASE_URL || "");
 
-export const sql = isNeonHost ? neon(process.env.DATABASE_URL) : createPgSql(process.env.DATABASE_URL);
+export const sql = isNeonHost
+  ? neon(process.env.DATABASE_URL)
+  : createPgSql(process.env.DATABASE_URL);

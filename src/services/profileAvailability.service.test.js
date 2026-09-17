@@ -76,7 +76,7 @@ test(
     const userId = await makeUser();
     const windows = await getProfileAvailability(userId);
     assert.deepEqual(windows, []);
-  }
+  },
 );
 
 test(
@@ -91,7 +91,7 @@ test(
     });
     assert.equal(window.dayOfWeek, MONDAY);
     assert.ok(window.id);
-  }
+  },
 );
 
 test(
@@ -99,7 +99,11 @@ test(
   { skip: !dbReachable && "test DB not reachable — run `npm run test:db:up` first" },
   async () => {
     const userId = await makeUser();
-    await addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "19:00", endTime: "22:00" });
+    await addProfileAvailabilityWindow(userId, {
+      dayOfWeek: MONDAY,
+      startTime: "19:00",
+      endTime: "22:00",
+    });
     await addProfileAvailabilityWindow(userId, {
       dayOfWeek: TUESDAY,
       startTime: "08:00",
@@ -109,9 +113,9 @@ test(
     assert.equal(windows.length, 2);
     assert.deepEqual(
       windows.map((w) => w.dayOfWeek),
-      [MONDAY, TUESDAY]
+      [MONDAY, TUESDAY],
     );
-  }
+  },
 );
 
 test(
@@ -119,7 +123,11 @@ test(
   { skip: !dbReachable && "test DB not reachable — run `npm run test:db:up` first" },
   async () => {
     const userId = await makeUser();
-    await addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "07:00", endTime: "09:00" });
+    await addProfileAvailabilityWindow(userId, {
+      dayOfWeek: MONDAY,
+      startTime: "07:00",
+      endTime: "09:00",
+    });
     await addProfileAvailabilityWindow(userId, {
       dayOfWeek: MONDAY,
       startTime: "19:00",
@@ -127,7 +135,7 @@ test(
     });
     const windows = await getProfileAvailability(userId);
     assert.equal(windows.length, 2);
-  }
+  },
 );
 
 test(
@@ -136,16 +144,28 @@ test(
   async () => {
     const userId = await makeUser();
     // Intentionally added out of order.
-    await addProfileAvailabilityWindow(userId, { dayOfWeek: TUESDAY, startTime: "08:00", endTime: "10:00" });
-    await addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "19:00", endTime: "22:00" });
-    await addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "07:00", endTime: "09:00" });
+    await addProfileAvailabilityWindow(userId, {
+      dayOfWeek: TUESDAY,
+      startTime: "08:00",
+      endTime: "10:00",
+    });
+    await addProfileAvailabilityWindow(userId, {
+      dayOfWeek: MONDAY,
+      startTime: "19:00",
+      endTime: "22:00",
+    });
+    await addProfileAvailabilityWindow(userId, {
+      dayOfWeek: MONDAY,
+      startTime: "07:00",
+      endTime: "09:00",
+    });
 
     const windows = await getProfileAvailability(userId);
     assert.deepEqual(
       windows.map((w) => `${w.dayOfWeek}-${w.startTime}`),
-      ["1-07:00:00", "1-19:00:00", "2-08:00:00"]
+      ["1-07:00:00", "1-19:00:00", "2-08:00:00"],
     );
-  }
+  },
 );
 
 test(
@@ -163,7 +183,7 @@ test(
     assert.equal(updated.endTime, "21:00:00");
     assert.equal(updated.startTime, "19:00:00", "unspecified startTime must be unchanged");
     assert.equal(updated.dayOfWeek, MONDAY, "unspecified dayOfWeek must be unchanged");
-  }
+  },
 );
 
 test(
@@ -183,7 +203,7 @@ test(
 
     const stillOriginal = await getProfileAvailability(ownerId);
     assert.equal(stillOriginal[0].endTime, "22:00:00");
-  }
+  },
 );
 
 test(
@@ -203,7 +223,7 @@ test(
 
     const stillThere = await getProfileAvailability(ownerId);
     assert.equal(stillThere.length, 1);
-  }
+  },
 );
 
 test(
@@ -212,13 +232,17 @@ test(
   async () => {
     const userA = await makeUser();
     const userB = await makeUser();
-    await addProfileAvailabilityWindow(userA, { dayOfWeek: MONDAY, startTime: "19:00", endTime: "22:00" });
+    await addProfileAvailabilityWindow(userA, {
+      dayOfWeek: MONDAY,
+      startTime: "19:00",
+      endTime: "22:00",
+    });
 
     const windowsA = await getProfileAvailability(userA);
     const windowsB = await getProfileAvailability(userB);
     assert.equal(windowsA.length, 1);
     assert.equal(windowsB.length, 0);
-  }
+  },
 );
 
 test(
@@ -234,7 +258,7 @@ test(
     const deleted = await deleteProfileAvailabilityWindow(userId, created.id);
     assert.equal(deleted, true);
     assert.deepEqual(await getProfileAvailability(userId), []);
-  }
+  },
 );
 
 test(
@@ -243,13 +267,18 @@ test(
   async () => {
     const userId = await makeUser();
     await assert.rejects(
-      () => addProfileAvailabilityWindow(userId, { dayOfWeek: 7, startTime: "19:00", endTime: "22:00" }),
+      () =>
+        addProfileAvailabilityWindow(userId, {
+          dayOfWeek: 7,
+          startTime: "19:00",
+          endTime: "22:00",
+        }),
       (err) => {
         assert.equal(err.code, "23514"); // check_violation
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -258,9 +287,9 @@ test(
   async () => {
     const userId = await makeUser();
     await assert.rejects(() =>
-      addProfileAvailabilityWindow(userId, { dayOfWeek: -1, startTime: "19:00", endTime: "22:00" })
+      addProfileAvailabilityWindow(userId, { dayOfWeek: -1, startTime: "19:00", endTime: "22:00" }),
     );
-  }
+  },
 );
 
 test(
@@ -270,13 +299,17 @@ test(
     const userId = await makeUser();
     await assert.rejects(
       () =>
-        addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "19:00", endTime: "19:00" }),
+        addProfileAvailabilityWindow(userId, {
+          dayOfWeek: MONDAY,
+          startTime: "19:00",
+          endTime: "19:00",
+        }),
       (err) => {
         assert.equal(err.code, "23514");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -286,13 +319,17 @@ test(
     const userId = await makeUser();
     await assert.rejects(
       () =>
-        addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "23:00", endTime: "01:00" }),
+        addProfileAvailabilityWindow(userId, {
+          dayOfWeek: MONDAY,
+          startTime: "23:00",
+          endTime: "01:00",
+        }),
       (err) => {
         assert.equal(err.code, "23514");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -300,17 +337,25 @@ test(
   { skip: !dbReachable && "test DB not reachable — run `npm run test:db:up` first" },
   async () => {
     const userId = await makeUser();
-    await addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "18:00", endTime: "20:00" });
+    await addProfileAvailabilityWindow(userId, {
+      dayOfWeek: MONDAY,
+      startTime: "18:00",
+      endTime: "20:00",
+    });
 
     await assert.rejects(
       () =>
-        addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "19:00", endTime: "21:00" }),
+        addProfileAvailabilityWindow(userId, {
+          dayOfWeek: MONDAY,
+          startTime: "19:00",
+          endTime: "21:00",
+        }),
       (err) => {
         assert.equal(err.message, "OVERLAP");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -318,12 +363,20 @@ test(
   { skip: !dbReachable && "test DB not reachable — run `npm run test:db:up` first" },
   async () => {
     const userId = await makeUser();
-    await addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "18:00", endTime: "19:00" });
-    await addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "19:00", endTime: "20:00" });
+    await addProfileAvailabilityWindow(userId, {
+      dayOfWeek: MONDAY,
+      startTime: "18:00",
+      endTime: "19:00",
+    });
+    await addProfileAvailabilityWindow(userId, {
+      dayOfWeek: MONDAY,
+      startTime: "19:00",
+      endTime: "20:00",
+    });
 
     const windows = await getProfileAvailability(userId);
     assert.equal(windows.length, 2);
-  }
+  },
 );
 
 test(
@@ -331,7 +384,11 @@ test(
   { skip: !dbReachable && "test DB not reachable — run `npm run test:db:up` first" },
   async () => {
     const userId = await makeUser();
-    await addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "18:00", endTime: "20:00" });
+    await addProfileAvailabilityWindow(userId, {
+      dayOfWeek: MONDAY,
+      startTime: "18:00",
+      endTime: "20:00",
+    });
     await addProfileAvailabilityWindow(userId, {
       dayOfWeek: TUESDAY,
       startTime: "18:00",
@@ -339,7 +396,7 @@ test(
     });
     const windows = await getProfileAvailability(userId);
     assert.equal(windows.length, 2);
-  }
+  },
 );
 
 test(
@@ -348,12 +405,20 @@ test(
   async () => {
     const userA = await makeUser();
     const userB = await makeUser();
-    await addProfileAvailabilityWindow(userA, { dayOfWeek: MONDAY, startTime: "18:00", endTime: "20:00" });
-    await addProfileAvailabilityWindow(userB, { dayOfWeek: MONDAY, startTime: "18:00", endTime: "20:00" });
+    await addProfileAvailabilityWindow(userA, {
+      dayOfWeek: MONDAY,
+      startTime: "18:00",
+      endTime: "20:00",
+    });
+    await addProfileAvailabilityWindow(userB, {
+      dayOfWeek: MONDAY,
+      startTime: "18:00",
+      endTime: "20:00",
+    });
 
     assert.equal((await getProfileAvailability(userA)).length, 1);
     assert.equal((await getProfileAvailability(userB)).length, 1);
-  }
+  },
 );
 
 test(
@@ -361,7 +426,11 @@ test(
   { skip: !dbReachable && "test DB not reachable — run `npm run test:db:up` first" },
   async () => {
     const userId = await makeUser();
-    await addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "07:00", endTime: "09:00" });
+    await addProfileAvailabilityWindow(userId, {
+      dayOfWeek: MONDAY,
+      startTime: "07:00",
+      endTime: "09:00",
+    });
     const second = await addProfileAvailabilityWindow(userId, {
       dayOfWeek: MONDAY,
       startTime: "19:00",
@@ -374,7 +443,7 @@ test(
       (err) => {
         assert.equal(err.message, "OVERLAP");
         return true;
-      }
+      },
     );
 
     // The second window must be exactly as it was before the failed update —
@@ -383,7 +452,7 @@ test(
     const unchanged = windows.find((w) => w.id === second.id);
     assert.equal(unchanged.startTime, "19:00:00");
     assert.equal(unchanged.endTime, "22:00:00");
-  }
+  },
 );
 
 test(
@@ -397,7 +466,11 @@ test(
     await addProfilePhotos(userId, [{ photoUrl: "https://cdn/g1.jpg", publicId: "g1" }]);
     const scoreBefore = await getReliabilityScore(userId);
 
-    await addProfileAvailabilityWindow(userId, { dayOfWeek: MONDAY, startTime: "19:00", endTime: "22:00" });
+    await addProfileAvailabilityWindow(userId, {
+      dayOfWeek: MONDAY,
+      startTime: "19:00",
+      endTime: "22:00",
+    });
 
     const profile = await getFullProfile(userId);
     assert.equal(profile.firstName, "Riya");
@@ -405,5 +478,5 @@ test(
     assert.equal((await getProfilePlayingAreas(userId)).length, 1);
     assert.equal((await getProfilePhotos(userId)).length, 1);
     assert.equal(await getReliabilityScore(userId), scoreBefore);
-  }
+  },
 );

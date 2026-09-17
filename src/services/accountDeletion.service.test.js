@@ -22,9 +22,8 @@ try {
 
 if (dbReachable) {
   ({ deleteMyAccount } = await import("./profile.services.js"));
-  ({ getUserByFirebaseUid, getUserIdByFirebaseUid, getAnyUserByFirebaseUid } = await import(
-    "./auth.service.js"
-  ));
+  ({ getUserByFirebaseUid, getUserIdByFirebaseUid, getAnyUserByFirebaseUid } =
+    await import("./auth.service.js"));
 }
 
 // Own IDs, isolated from every other test file's fixture range.
@@ -127,21 +126,25 @@ test("deletes private preference data, de-identifies the users row, and sets del
 test("resolves pending Play Calls direction-aware: outgoing withdrawn, incoming declined", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
 
-  const outgoing = await sql`SELECT status FROM play_calls WHERE sender_id = ${userA} AND recipient_id = ${userB}`;
+  const outgoing =
+    await sql`SELECT status FROM play_calls WHERE sender_id = ${userA} AND recipient_id = ${userB}`;
   assert.equal(outgoing[0].status, "withdrawn");
 
-  const incoming = await sql`SELECT status FROM play_calls WHERE sender_id = ${userB} AND recipient_id = ${userA}`;
+  const incoming =
+    await sql`SELECT status FROM play_calls WHERE sender_id = ${userB} AND recipient_id = ${userA}`;
   assert.equal(incoming[0].status, "declined");
 });
 
 test("leaves relationship/history data other users need untouched — referential integrity preserved", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
 
-  const joinRequestRows = await sql`SELECT status FROM match_join_requests WHERE match_id = ${matchId} AND requester_id = ${userA}`;
+  const joinRequestRows =
+    await sql`SELECT status FROM match_join_requests WHERE match_id = ${matchId} AND requester_id = ${userA}`;
   assert.equal(joinRequestRows.length, 1, "the join request row must still exist");
   assert.equal(joinRequestRows[0].status, "pending");
 
-  const matchRows = await sql`SELECT 1 FROM matches WHERE id = ${matchId} AND creator_id = ${userB}`;
+  const matchRows =
+    await sql`SELECT 1 FROM matches WHERE id = ${matchId} AND creator_id = ${userB}`;
   assert.equal(matchRows.length, 1, "userB's match must be completely unaffected");
 });
 
@@ -192,6 +195,6 @@ test("rejects deleting a nonexistent account", async (t) => {
 
   await assert.rejects(
     () => deleteMyAccount("99999999-9999-9999-9999-000000000099"),
-    /USER_NOT_FOUND/
+    /USER_NOT_FOUND/,
   );
 });

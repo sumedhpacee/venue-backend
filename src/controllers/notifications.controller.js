@@ -35,7 +35,12 @@ export const getNotifications = async (req, res) => {
 
     return res.json(result);
   } catch (err) {
-    return sendUnexpectedError(res, "Get notifications error", err, "Failed to fetch notifications");
+    return sendUnexpectedError(
+      res,
+      "Get notifications error",
+      err,
+      "Failed to fetch notifications",
+    );
   }
 };
 
@@ -62,7 +67,12 @@ export const markAsRead = async (req, res) => {
     if (!success) return res.status(404).json({ error: "Notification not found" });
     return res.json({ ok: true });
   } catch (err) {
-    return sendUnexpectedError(res, "Mark as read error", err, "Failed to mark notification as read");
+    return sendUnexpectedError(
+      res,
+      "Mark as read error",
+      err,
+      "Failed to mark notification as read",
+    );
   }
 };
 
@@ -74,7 +84,12 @@ export const markAllAsRead = async (req, res) => {
     const count = await markAllAsReadService(req.userId);
     return res.json({ markedRead: count });
   } catch (err) {
-    return sendUnexpectedError(res, "Mark all as read error", err, "Failed to mark notifications as read");
+    return sendUnexpectedError(
+      res,
+      "Mark all as read error",
+      err,
+      "Failed to mark notifications as read",
+    );
   }
 };
 
@@ -89,7 +104,12 @@ export const deleteNotification = async (req, res) => {
     if (!success) return res.status(404).json({ error: "Notification not found" });
     return res.json({ ok: true });
   } catch (err) {
-    return sendUnexpectedError(res, "Delete notification error", err, "Failed to delete notification");
+    return sendUnexpectedError(
+      res,
+      "Delete notification error",
+      err,
+      "Failed to delete notification",
+    );
   }
 };
 
@@ -148,7 +168,12 @@ export const handleNotificationAction = async (req, res) => {
       }
     }
   } catch (err) {
-    return sendUnexpectedError(res, "Handle notification action error", err, "Failed to perform action");
+    return sendUnexpectedError(
+      res,
+      "Handle notification action error",
+      err,
+      "Failed to perform action",
+    );
   }
 };
 
@@ -253,7 +278,6 @@ async function _handleMatchJoinRequest(req, res, notification, actionKey) {
   }
 }
 
-
 // ─── Resolve which chat to open for a "chat" actionKey ────────────────────────
 
 /**
@@ -268,11 +292,19 @@ async function _resolveChatTarget(notification) {
   // Match join request: referenceId = join_request UUID, need to resolve to matchId
   if (type === "match_join_request" && referenceType === "join_request") {
     try {
-      const rows = await sql`SELECT match_id FROM match_join_requests WHERE id = ${referenceId}::uuid LIMIT 1`;
+      const rows =
+        await sql`SELECT match_id FROM match_join_requests WHERE id = ${referenceId}::uuid LIMIT 1`;
       if (rows.length > 0) {
-        return { actionKey: "chat", actorId, referenceId: rows[0].match_id, referenceType: "match" };
+        return {
+          actionKey: "chat",
+          actorId,
+          referenceId: rows[0].match_id,
+          referenceType: "match",
+        };
       }
-    } catch { /* fall through */ }
+    } catch {
+      /* fall through */
+    }
   }
 
   // Match/merge types: referenceId is already the matchId

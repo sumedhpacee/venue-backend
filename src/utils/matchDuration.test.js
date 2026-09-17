@@ -8,14 +8,14 @@ import { validateMatchDuration, parseTimeToMinutes } from "./matchDuration.js";
 test("Badminton 1-minute match is rejected", () => {
   assert.throws(
     () => validateMatchDuration("Badminton", "18:00", "18:01"),
-    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 40
+    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 40,
   );
 });
 
 test("Badminton 39-minute match is rejected", () => {
   assert.throws(
     () => validateMatchDuration("Badminton", "18:00", "18:39"),
-    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 40
+    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 40,
   );
 });
 
@@ -28,7 +28,7 @@ test("Badminton 40-minute match is accepted", () => {
 test("Football 59-minute match is rejected", () => {
   assert.throws(
     () => validateMatchDuration("Football", "18:00", "18:59"),
-    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 60
+    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 60,
   );
 });
 
@@ -41,7 +41,7 @@ test("Football 60-minute match is accepted", () => {
 test("Cricket 59-minute match is rejected", () => {
   assert.throws(
     () => validateMatchDuration("Cricket", "18:00", "18:59"),
-    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 60
+    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 60,
   );
 });
 
@@ -54,7 +54,7 @@ test("Cricket 60-minute match is accepted", () => {
 test("Table Tennis 39-minute match is rejected", () => {
   assert.throws(
     () => validateMatchDuration("Table Tennis", "18:00", "18:39"),
-    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 40
+    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 40,
   );
 });
 
@@ -67,7 +67,7 @@ test("Table Tennis 40-minute match is accepted", () => {
 test("Basketball 59-minute match is rejected", () => {
   assert.throws(
     () => validateMatchDuration("Basketball", "18:00", "18:59"),
-    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 60
+    (err) => err.message === "DURATION_TOO_SHORT" && err.minDuration === 60,
   );
 });
 
@@ -80,25 +80,25 @@ test("Basketball 60-minute match is accepted", () => {
 test("end time equal to start time is rejected (zero duration)", () => {
   assert.throws(
     () => validateMatchDuration("Badminton", "18:00", "18:00"),
-    (err) => err.message === "END_NOT_AFTER_START"
+    (err) => err.message === "END_NOT_AFTER_START",
   );
 });
 
 test("end time before start time is rejected (negative duration)", () => {
   assert.throws(
     () => validateMatchDuration("Badminton", "18:30", "18:00"),
-    (err) => err.message === "END_NOT_AFTER_START"
+    (err) => err.message === "END_NOT_AFTER_START",
   );
 });
 
 test("malformed start/end time strings are rejected, not silently coerced", () => {
   assert.throws(
     () => validateMatchDuration("Badminton", "not-a-time", "18:40"),
-    (err) => err.message === "INVALID_TIME_FORMAT"
+    (err) => err.message === "INVALID_TIME_FORMAT",
   );
   assert.throws(
     () => validateMatchDuration("Badminton", "18:00", "25:00"),
-    (err) => err.message === "INVALID_TIME_FORMAT"
+    (err) => err.message === "INVALID_TIME_FORMAT",
   );
 });
 
@@ -119,7 +119,7 @@ test("a sport with no defined minimum (e.g. Tennis) is never rejected for durati
   assert.doesNotThrow(() => validateMatchDuration("Tennis", "18:00", "18:05"));
   assert.throws(
     () => validateMatchDuration("Tennis", "18:00", "18:00"),
-    (err) => err.message === "END_NOT_AFTER_START"
+    (err) => err.message === "END_NOT_AFTER_START",
   );
 });
 

@@ -26,7 +26,12 @@ export const getOrCreateConversation = async (req, res) => {
     const conversationId = await getOrCreateDmConversation(userId, recipientId);
     return res.status(201).json({ conversation: { id: conversationId } });
   } catch (err) {
-    return sendUnexpectedError(res, "getOrCreateConversation error", err, "Failed to get or create conversation");
+    return sendUnexpectedError(
+      res,
+      "getOrCreateConversation error",
+      err,
+      "Failed to get or create conversation",
+    );
   }
 };
 
@@ -49,7 +54,12 @@ export const searchConversations = async (req, res) => {
     const { conversations, hasMore } = await searchUserConversations(req.userId, q, limit, offset);
     return res.json({ conversations, pagination: { hasMore } });
   } catch (err) {
-    return sendUnexpectedError(res, "searchConversations error", err, "Failed to search conversations");
+    return sendUnexpectedError(
+      res,
+      "searchConversations error",
+      err,
+      "Failed to search conversations",
+    );
   }
 };
 
@@ -157,7 +167,12 @@ export const getConversationDetails = async (req, res) => {
       return res.status(403).json({ error: "Not a participant" });
     if (err.message === "CONVERSATION_NOT_FOUND")
       return res.status(404).json({ error: "Conversation not found" });
-    return sendUnexpectedError(res, "getConversationDetails error", err, "Failed to fetch conversation details");
+    return sendUnexpectedError(
+      res,
+      "getConversationDetails error",
+      err,
+      "Failed to fetch conversation details",
+    );
   }
 };
 
@@ -188,7 +203,12 @@ export const updateConversation = async (req, res) => {
     };
     const mapped = map[err.message];
     if (mapped) return res.status(mapped.status).json({ error: mapped.message });
-    return sendUnexpectedError(res, "updateConversation error", err, "Failed to update conversation");
+    return sendUnexpectedError(
+      res,
+      "updateConversation error",
+      err,
+      "Failed to update conversation",
+    );
   }
 };
 

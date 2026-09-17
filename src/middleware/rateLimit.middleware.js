@@ -39,7 +39,9 @@ export const createPaymentOrderLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   handler: (req, res) => {
-    res.status(429).json({ error: "Too many payment order requests. Please try again in 15 minutes." });
+    res
+      .status(429)
+      .json({ error: "Too many payment order requests. Please try again in 15 minutes." });
   },
 });
 
@@ -56,7 +58,9 @@ export const verifyPaymentLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   handler: (req, res) => {
-    res.status(429).json({ error: "Too many payment verification attempts. Please try again in 15 minutes." });
+    res
+      .status(429)
+      .json({ error: "Too many payment verification attempts. Please try again in 15 minutes." });
   },
 });
 

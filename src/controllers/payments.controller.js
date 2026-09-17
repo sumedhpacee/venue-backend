@@ -34,7 +34,12 @@ export const postCreatePaymentOrder = async (req, res) => {
       console.error("Create payment order error: Razorpay is not configured");
       return res.status(500).json({ error: "Payment gateway is not configured" });
     }
-    return sendUnexpectedError(res, "Create payment order error", err, "Failed to create payment order");
+    return sendUnexpectedError(
+      res,
+      "Create payment order error",
+      err,
+      "Failed to create payment order",
+    );
   }
 };
 

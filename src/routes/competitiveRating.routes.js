@@ -393,7 +393,12 @@ router.put("/matches/:matchId/result/correct", requireAuth, requireAdmin, correc
  *       500:
  *         description: Server error
  */
-router.put("/competitive-rating/disputes/:disputeId/resolve", requireAuth, requireAdmin, resolveMatchResultDispute);
+router.put(
+  "/competitive-rating/disputes/:disputeId/resolve",
+  requireAuth,
+  requireAdmin,
+  resolveMatchResultDispute,
+);
 
 /**
  * @swagger
