@@ -31,6 +31,10 @@ const options = {
     "./src/routes/payments.routes.js",
     "./src/routes/chat.routes.js",
     "./src/routes/matches.routes.js",
+    "./src/routes/competitiveRating.routes.js",
+    "./src/routes/playCalls.routes.js",
+    "./src/routes/blocks.routes.js",
+    "./src/routes/reports.routes.js",
     "./src/routes/notifications.routes.js",
   ],
 };

@@ -12,6 +12,10 @@ import {
   getMyJoinRequests as getMyJoinRequestsService,
   getAllIncomingJoinRequests as getAllIncomingJoinRequestsService,
   dismissMatch as dismissMatchService,
+  getMatchAttendance as getMatchAttendanceService,
+  recordMatchAttendance as recordMatchAttendanceService,
+  getMatchMvp as getMatchMvpService,
+  setMatchMvp as setMatchMvpService,
 } from "../services/matches.service.js";
 import { notifyUser } from "../utils/notify.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
@@ -100,6 +104,17 @@ export const createMatch = async (req, res) => {
     if (err.message === "GROUP_TOO_LARGE") {
       return res.status(400).json({ error: "Group has more members than the max players allowed" });
     }
+    if (err.message === "INVALID_TIME_FORMAT") {
+      return res.status(400).json({ error: "startTime/endTime must be valid times" });
+    }
+    if (err.message === "END_NOT_AFTER_START") {
+      return res.status(400).json({ error: "endTime must be after startTime" });
+    }
+    if (err.message === "DURATION_TOO_SHORT") {
+      return res.status(400).json({
+        error: `Match duration must be at least ${err.minDuration} minutes for ${err.sportName}.`,
+      });
+    }
     // Not routed through sendUnexpectedError: this catch already logs
     // unconditionally above (for the known-error branches too), so calling
     // the helper here would double-log. Just drop the err.message leak.
@@ -186,6 +201,17 @@ export const updateMatch = async (req, res) => {
     }
     return res.json({ match });
   } catch (err) {
+    if (err.message === "INVALID_TIME_FORMAT") {
+      return res.status(400).json({ error: "startTime/endTime must be valid times" });
+    }
+    if (err.message === "END_NOT_AFTER_START") {
+      return res.status(400).json({ error: "endTime must be after startTime" });
+    }
+    if (err.message === "DURATION_TOO_SHORT") {
+      return res.status(400).json({
+        error: `Match duration must be at least ${err.minDuration} minutes for ${err.sportName}.`,
+      });
+    }
     return sendUnexpectedError(res, "Update match error", err, "Failed to update match");
   }
 };
@@ -345,6 +371,135 @@ export const getJoinRequestsForMatch = async (req, res) => {
     return res.json({ joinRequests: requests });
   } catch (err) {
     return sendUnexpectedError(res, "Get join requests error", err, "Failed to fetch join requests");
+  }
+};
+
+/**
+ * GET /matches/:matchId/attendance
+ * Get the full attendance sheet for a match (creator-only) — every genuine
+ * participant (creator + accepted joiners), with their current attendance
+ * status or null if not yet marked.
+ */
+export const getMatchAttendance = async (req, res) => {
+  const { matchId } = req.params;
+
+  try {
+    const attendance = await getMatchAttendanceService(matchId, req.userId);
+    if (attendance === null) {
+      return res.status(404).json({ error: "Match not found or you are not the creator" });
+    }
+    return res.json({ attendance });
+  } catch (err) {
+    return sendUnexpectedError(res, "Get match attendance error", err, "Failed to fetch attendance");
+  }
+};
+
+/**
+ * POST /matches/:matchId/attendance
+ * Record attendance for one or more genuine participants (creator-only).
+ * Body: { attendance: [{ userId, status }] } — status is one of
+ * 'attended' | 'no_show' | 'late_cancel'. Every entry is validated against
+ * the match's real participants (creator + accepted joiners) before
+ * anything is written; a single invalid entry rejects the whole request.
+ */
+export const recordMatchAttendance = async (req, res) => {
+  const { matchId } = req.params;
+  const { attendance } = req.body;
+
+  if (!Array.isArray(attendance) || attendance.length === 0) {
+    return res.status(400).json({ error: "attendance must be a non-empty array" });
+  }
+
+  try {
+    const result = await recordMatchAttendanceService(matchId, req.userId, attendance);
+    return res.json({ attendance: result });
+  } catch (err) {
+    if (err.message === "MATCH_NOT_FOUND_OR_NOT_CREATOR") {
+      return res.status(404).json({ error: "Match not found or you are not the creator" });
+    }
+    if (err.message === "EMPTY_ATTENDANCE") {
+      return res.status(400).json({ error: "attendance must be a non-empty array" });
+    }
+    if (err.message === "INVALID_STATUS") {
+      return res.status(400).json({
+        error: `status must be one of: attended, no_show, late_cancel`,
+      });
+    }
+    if (err.message === "INVALID_PARTICIPANT") {
+      return res.status(400).json({
+        error: "Every user in attendance must be the match creator or an accepted participant",
+      });
+    }
+    return sendUnexpectedError(res, "Record match attendance error", err, "Failed to record attendance");
+  }
+};
+
+/**
+ * GET /matches/:matchId/mvp
+ * Current MVP for a match, or { mvp: null } if none has been awarded yet.
+ * No creator restriction — visible to any authenticated user.
+ */
+export const getMatchMvp = async (req, res) => {
+  const { matchId } = req.params;
+
+  try {
+    const mvp = await getMatchMvpService(matchId);
+    return res.json({ mvp });
+  } catch (err) {
+    if (err.message === "MATCH_NOT_FOUND") {
+      return res.status(404).json({ error: "Match not found" });
+    }
+    return sendUnexpectedError(res, "Get match MVP error", err, "Failed to fetch MVP");
+  }
+};
+
+/**
+ * PUT /matches/:matchId/mvp
+ * Set or change a match's MVP (creator-only, upsert). Body: { userId }.
+ * Every eligibility rule (past match, not cancelled, real participant, not
+ * the creator, attendance status exactly 'attended') is enforced
+ * server-side in the service — the client's own UI filtering of eligible
+ * candidates is never trusted as the actual authorization.
+ */
+export const setMatchMvp = async (req, res) => {
+  const { matchId } = req.params;
+  const { userId } = req.body;
+
+  if (!userId || typeof userId !== "string") {
+    return res.status(400).json({ error: "userId is required" });
+  }
+
+  try {
+    const mvp = await setMatchMvpService(matchId, req.userId, userId);
+    return res.json({ mvp });
+  } catch (err) {
+    if (err.message === "MATCH_NOT_FOUND_OR_NOT_CREATOR") {
+      return res.status(404).json({ error: "Match not found or you are not the creator" });
+    }
+    if (err.message === "MATCH_CANCELLED") {
+      return res.status(400).json({ error: "MVP cannot be awarded for a cancelled match" });
+    }
+    if (err.message === "MATCH_NOT_PAST") {
+      return res.status(400).json({ error: "MVP can only be awarded after the match has taken place" });
+    }
+    if (err.message === "MVP_CANNOT_BE_CREATOR") {
+      return res.status(400).json({ error: "The match creator cannot be awarded MVP" });
+    }
+    if (err.message === "MVP_NOT_PARTICIPANT") {
+      return res.status(400).json({ error: "MVP must be a participant in this match" });
+    }
+    if (err.message === "MVP_NO_ATTENDANCE_RECORD") {
+      return res
+        .status(400)
+        .json({ error: "This participant has no recorded attendance for this match" });
+    }
+    if (err.message === "MVP_NO_SHOW") {
+      return res.status(400).json({ error: "A participant marked as no-show cannot be MVP" });
+    }
+    if (err.message === "MVP_LATE_CANCEL") {
+      return res.status(400).json({ error: "A participant marked as late-cancel cannot be MVP" });
+    }
+    return sendUnexpectedError(res, "Set match MVP error", err, "Failed to set MVP");
   }
 };
 

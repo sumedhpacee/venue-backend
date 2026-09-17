@@ -83,22 +83,34 @@ export const updateOnboardingStep = async (firebaseUid, step) => {
 };
 
 /**
- * Get user by firebase_uid.
+ * Get user by firebase_uid. Excludes soft-deleted accounts (Phase P12) —
+ * a deleted account must never be usable as an active PACEE account again.
  */
 export const getUserByFirebaseUid = async (firebaseUid) => {
   const result = await sql`
-    SELECT * FROM users WHERE firebase_uid = ${firebaseUid} LIMIT 1;
+    SELECT * FROM users WHERE firebase_uid = ${firebaseUid} AND deleted_at IS NULL LIMIT 1;
   `;
   return result[0] || null;
 };
 
 /**
  * Get the UUID `id` from users table by firebase_uid.
- * Used for FK-based inserts into profiles, user_sports, etc.
+ * Used for FK-based inserts into profiles, user_sports, etc. — and by
+ * requireAuth for every authenticated request, so excluding soft-deleted
+ * accounts (Phase P12) here is what actually blocks a deleted account from
+ * continuing to authenticate, not just a UI-level restriction.
  */
 export const getUserIdByFirebaseUid = async (firebaseUid) => {
   const result = await sql`
-    SELECT id FROM users WHERE firebase_uid = ${firebaseUid} LIMIT 1;
+    SELECT id FROM users WHERE firebase_uid = ${firebaseUid} AND deleted_at IS NULL LIMIT 1;
   `;
   return result[0]?.id || null;
+};
+
+/** Raw lookup, INCLUDING soft-deleted accounts — used only to detect the ACCOUNT_DELETED case in syncUser. */
+export const getAnyUserByFirebaseUid = async (firebaseUid) => {
+  const result = await sql`
+    SELECT id, deleted_at FROM users WHERE firebase_uid = ${firebaseUid} LIMIT 1;
+  `;
+  return result[0] || null;
 };

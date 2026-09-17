@@ -87,6 +87,15 @@ export const getDiscoverPlayers = async (userId, limit = 30) => {
       AND u.id NOT IN (
         SELECT swipee_id FROM player_swipes WHERE swiper_id = ${userId}::uuid
       )
+      -- Phase P11.8: a blocked relationship (either direction) must never
+      -- surface as a Discover/Play Call target — this used to be enforced
+      -- only at Play Call creation time, which meant a blocked user could
+      -- still be *shown* in the feed even though calling them would fail.
+      AND u.id NOT IN (
+        SELECT blocked_id FROM user_blocks WHERE blocker_id = ${userId}::uuid
+        UNION
+        SELECT blocker_id FROM user_blocks WHERE blocked_id = ${userId}::uuid
+      )
       AND p.first_name IS NOT NULL
     GROUP BY u.id, p.first_name, p.last_name, p.age, p.city, p.latitude, p.longitude,
              p.bio, p.skill_level, p.reliability_score, p.respect_score, p.matches_played

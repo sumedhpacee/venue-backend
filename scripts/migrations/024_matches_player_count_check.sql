@@ -29,6 +29,17 @@
 -- To revert:
 --   ALTER TABLE matches DROP CONSTRAINT IF EXISTS chk_matches_player_count;
 
-ALTER TABLE matches
-  ADD CONSTRAINT chk_matches_player_count
-  CHECK (current_players <= max_players) NOT VALID;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'chk_matches_player_count'
+      AND conrelid = 'matches'::regclass
+  ) THEN
+    ALTER TABLE matches
+      ADD CONSTRAINT chk_matches_player_count
+      CHECK (current_players <= max_players) NOT VALID;
+  END IF;
+END
+$$;

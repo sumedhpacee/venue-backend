@@ -1,4 +1,5 @@
 import { sql } from "../config/db.js";
+import { validateMatchDuration } from "../utils/matchDuration.js";
 
 /**
  * Resolve a sport name to its ID.
@@ -34,6 +35,11 @@ export const createMatch = async ({
 }) => {
   const sportId = await resolveSportId(sportName);
   if (!sportId) throw new Error("SPORT_NOT_FOUND");
+
+  // Duration is always derived from start_time/end_time, never trusted from
+  // a client-supplied field. No-op for flexible-time matches with no
+  // end_time — nothing to validate without both ends.
+  validateMatchDuration(sportName, startTime, endTime);
 
   const title = customTitle?.trim() || `${sportName} pickup`;
 
@@ -456,13 +462,187 @@ export const getMyJoinedMatches = async (userId) => {
   }));
 };
 
+// India-based product — business-time comparisons ("has this match already
+// happened?") use this timezone, matching the existing convention in
+// venues.service.js rather than the DB server's raw clock.
+const BUSINESS_TZ = "Asia/Kolkata";
+
+/**
+ * Count of matches "played" by a user: matches they created OR have an
+ * accepted join request for, excluding cancelled matches, counting only
+ * matches whose date/time has already passed.
+ *
+ * Deliberately does NOT use profiles.matches_played (confirmed dead — never
+ * written anywhere) or matches.status = 'completed' (never set by any
+ * service; matches never auto-transition after their date passes since
+ * expireOldMatches() isn't wired to any scheduler). match_date/start_time
+ * compared against business-time "now" is the only currently-reliable signal.
+ *
+ * Single query, UNION (not UNION ALL) so the result is correct even if the
+ * creator/joiner sets were ever not disjoint, defense-in-depth alongside the
+ * existing CANNOT_JOIN_OWN_MATCH guard in createJoinRequest.
+ */
+export const getMatchesPlayedCount = async (userId) => {
+  const rows = await sql`
+    SELECT COUNT(*)::int AS count
+    FROM (
+      SELECT m.id
+      FROM matches m
+      WHERE m.creator_id = ${userId}
+        AND m.status != 'cancelled'
+        AND (
+          m.match_date < (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+          OR (
+            m.match_date = (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+            AND m.start_time <= (NOW() AT TIME ZONE ${BUSINESS_TZ})::time
+          )
+        )
+
+      UNION
+
+      SELECT m.id
+      FROM matches m
+      JOIN match_join_requests jr ON jr.match_id = m.id
+      WHERE jr.requester_id = ${userId}
+        AND jr.status = 'accepted'
+        AND m.status != 'cancelled'
+        AND (
+          m.match_date < (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+          OR (
+            m.match_date = (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+            AND m.start_time <= (NOW() AT TIME ZONE ${BUSINESS_TZ})::time
+          )
+        )
+    ) AS played_matches
+  `;
+  return rows[0]?.count ?? 0;
+};
+
+/**
+ * Shared query builder for the Profile "Upcoming"/"Recent" match preview
+ * (GET /profile/me/matches-preview). Same ownership definition as
+ * getMatchesPlayedCount (created OR accepted-joined, never cancelled),
+ * just flipping the date direction and returning full display rows instead
+ * of a count.
+ *
+ * time_flexible handling: matches.start_time is NOT NULL at the schema
+ * level (scripts/migrations/008_matches.sql) and every row createMatch()
+ * ever inserts carries a real value — the mobile client always submits a
+ * concrete start/end time regardless of the "time is flexible" toggle,
+ * which is purely an advisory display flag, not a signal of a missing/
+ * unreliable time. So match_date/start_time is always safe to compare here
+ * without a null-guard, for both flexible and fixed-time matches alike —
+ * verified against the schema before writing this, not assumed.
+ *
+ * @param {string} userId
+ * @param {"upcoming"|"recent"} direction
+ * @param {number} limit
+ */
+const queryMatchesPreview = async (userId, direction, limit) => {
+  const futureCheck = sql`
+    (
+      m.match_date > (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+      OR (
+        m.match_date = (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+        AND m.start_time > (NOW() AT TIME ZONE ${BUSINESS_TZ})::time
+      )
+    )
+  `;
+  const pastCheck = sql`
+    (
+      m.match_date < (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+      OR (
+        m.match_date = (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+        AND m.start_time <= (NOW() AT TIME ZONE ${BUSINESS_TZ})::time
+      )
+    )
+  `;
+  const dateCheck = direction === "upcoming" ? futureCheck : pastCheck;
+  const order =
+    direction === "upcoming"
+      ? sql`ORDER BY m.match_date ASC, m.start_time ASC`
+      : sql`ORDER BY m.match_date DESC, m.start_time DESC`;
+
+  const rows = await sql`
+    WITH relevant_matches AS (
+      SELECT m.id
+      FROM matches m
+      WHERE m.creator_id = ${userId}
+        AND m.status != 'cancelled'
+        AND ${dateCheck}
+
+      UNION
+
+      SELECT m.id
+      FROM matches m
+      JOIN match_join_requests jr ON jr.match_id = m.id
+      WHERE jr.requester_id = ${userId}
+        AND jr.status = 'accepted'
+        AND m.status != 'cancelled'
+        AND ${dateCheck}
+    )
+    SELECT
+      m.*,
+      s.name AS sport_name,
+      (m.creator_id = ${userId}) AS is_creator,
+      COALESCE(NULLIF(TRIM(COALESCE(creator_p.first_name, '') || ' ' || COALESCE(creator_p.last_name, '')), ''), u.display_name) AS creator_display_name,
+      u.photo_url AS creator_photo_url,
+      g.name AS group_name
+    FROM matches m
+    JOIN relevant_matches rm ON rm.id = m.id
+    JOIN sports s ON s.id = m.sport_id
+    JOIN users u ON u.id = m.creator_id
+    LEFT JOIN profiles creator_p ON creator_p.user_id = m.creator_id
+    LEFT JOIN groups g ON g.id = m.group_id
+    ${order}
+    LIMIT ${limit}
+  `;
+
+  return rows.map((r) => ({
+    ...formatMatch(r),
+    sport: r.sport_name,
+    isCreator: r.is_creator,
+    // Real creator info — only meaningful for matches the user joined
+    // rather than created (mobile decides whether to render it based on
+    // isCreator). Never a fabricated "opponent."
+    creator: {
+      id: r.creator_id,
+      displayName: r.creator_display_name,
+      photoUrl: r.creator_photo_url,
+    },
+    groupName: r.group_name ?? null,
+  }));
+};
+
+/**
+ * Up to `limit` of a user's upcoming matches (created or accepted-joined,
+ * not cancelled, not yet started), soonest first.
+ */
+export const getUpcomingMatchesForUser = (userId, limit = 5) =>
+  queryMatchesPreview(userId, "upcoming", limit);
+
+/**
+ * Up to `limit` of a user's most recent past matches (created or
+ * accepted-joined, not cancelled, already started), most recent first.
+ */
+export const getRecentMatchesForUser = (userId, limit = 4) =>
+  queryMatchesPreview(userId, "recent", limit);
+
 /**
  * Update a match (creator-only, partial update).
  */
 export const updateMatch = async (matchId, creatorId, fields) => {
-  // Verify ownership
+  // Verify ownership — also pulls the sport name + current start/end time so
+  // a partial update (e.g. only endTime changed) can be validated against
+  // the EFFECTIVE post-update duration, not just whichever field happened
+  // to be sent. Sport itself is not editable via this API, so it's always
+  // the existing one.
   const existing = await sql`
-    SELECT id FROM matches WHERE id = ${matchId} AND creator_id = ${creatorId} LIMIT 1
+    SELECT m.id, s.name AS sport_name, m.start_time, m.end_time
+    FROM matches m
+    JOIN sports s ON s.id = m.sport_id
+    WHERE m.id = ${matchId} AND m.creator_id = ${creatorId}
+    LIMIT 1
   `;
   if (existing.length === 0) return null;
 
@@ -481,6 +661,12 @@ export const updateMatch = async (matchId, creatorId, fields) => {
     longitude,
     groupId,
   } = fields;
+
+  // Duration is always derived from the effective start/end time, never
+  // trusted from a client-supplied field — same rule as createMatch.
+  const effectiveStartTime = startTime ?? existing[0].start_time;
+  const effectiveEndTime = endTime ?? existing[0].end_time;
+  validateMatchDuration(existing[0].sport_name, effectiveStartTime, effectiveEndTime);
 
   const rows = await sql`
     UPDATE matches SET
@@ -702,6 +888,323 @@ export const getJoinRequestsForMatch = async (matchId, creatorId) => {
   }));
 };
 
+const ATTENDANCE_STATUSES = ["attended", "no_show", "late_cancel"];
+
+// Per-record attendance score (product rule — do not change without a
+// product decision): attended=100, late_cancel=50, no_show=0. A user's
+// reliability_score is the plain average of this across every finalized
+// match_attendance row they have, project-wide (not per-match/per-sport).
+const ATTENDANCE_SCORE_SQL = sql`
+  CASE status
+    WHEN 'attended' THEN 100
+    WHEN 'late_cancel' THEN 50
+    WHEN 'no_show' THEN 0
+  END
+`;
+
+/**
+ * Recompute and persist a user's reliability_score from their current
+ * match_attendance records (average of ATTENDANCE_SCORE_SQL across every
+ * row for that user; 0 if they have none — unmarked participants never
+ * have a match_attendance row at all, so they're naturally excluded).
+ * profiles.reliability_score is NUMERIC(5,2) — rounded to 2 decimals here
+ * to match, not left for Postgres's implicit cast to silently truncate.
+ *
+ * Upserts (INSERT ... ON CONFLICT (user_id)) because a profiles row isn't
+ * guaranteed to exist yet for every user (see getFullProfile's LEFT JOIN)
+ * — a plain UPDATE would silently no-op for a user who hasn't completed
+ * onboarding.
+ *
+ * Returns a lazy sql`...` query object, NOT a Promise — callers append it
+ * to a sql.transaction([...]) array (see recordMatchAttendance) so the
+ * attendance write and the reliability recompute commit atomically and the
+ * recompute sees the just-written rows (same transaction, sequential).
+ */
+const buildReliabilityRecalcQuery = (userId) => sql`
+  INSERT INTO profiles (user_id, reliability_score, updated_at)
+  VALUES (
+    ${userId},
+    COALESCE(
+      (SELECT ROUND(AVG(${ATTENDANCE_SCORE_SQL}), 2) FROM match_attendance WHERE user_id = ${userId}),
+      0
+    ),
+    NOW()
+  )
+  ON CONFLICT (user_id) DO UPDATE SET
+    reliability_score = EXCLUDED.reliability_score,
+    updated_at = NOW()
+  RETURNING reliability_score
+`;
+
+/**
+ * The set of user ids who are genuine participants in a match: the creator,
+ * plus every requester with an accepted match_join_requests row. This is
+ * the single source of truth for "who can receive an attendance record" —
+ * used by both getMatchAttendance (to build the full participant list,
+ * including those never yet marked) and recordMatchAttendance (to validate
+ * every submitted user id before writing anything).
+ */
+const getMatchParticipantIds = async (matchId) => {
+  const rows = await sql`
+    SELECT m.creator_id AS user_id FROM matches m WHERE m.id = ${matchId}
+    UNION
+    SELECT jr.requester_id AS user_id FROM match_join_requests jr
+    WHERE jr.match_id = ${matchId} AND jr.status = 'accepted'
+  `;
+  return new Set(rows.map((r) => r.user_id));
+};
+
+/**
+ * Get the full attendance sheet for a match (creator-only): every genuine
+ * participant (creator + accepted joiners), each with their current
+ * attendance status if the creator has already recorded one, or null if
+ * not yet marked. Returns null if the match doesn't exist or the caller
+ * isn't its creator — same "not found or not yours" convention as
+ * getJoinRequestsForMatch, no separate 403.
+ */
+export const getMatchAttendance = async (matchId, creatorId) => {
+  const matchRows = await sql`
+    SELECT id FROM matches WHERE id = ${matchId} AND creator_id = ${creatorId} LIMIT 1
+  `;
+  if (matchRows.length === 0) return null;
+
+  const rows = await sql`
+    SELECT
+      p.user_id,
+      COALESCE(NULLIF(TRIM(COALESCE(prof.first_name, '') || ' ' || COALESCE(prof.last_name, '')), ''), u.display_name) AS display_name,
+      u.photo_url,
+      (p.user_id = m.creator_id) AS is_creator,
+      ma.status,
+      ma.marked_at,
+      ma.marked_by
+    FROM matches m
+    CROSS JOIN LATERAL (
+      SELECT m.creator_id AS user_id
+      UNION
+      SELECT jr.requester_id AS user_id FROM match_join_requests jr
+      WHERE jr.match_id = m.id AND jr.status = 'accepted'
+    ) p
+    JOIN users u ON u.id = p.user_id
+    LEFT JOIN profiles prof ON prof.user_id = p.user_id
+    LEFT JOIN match_attendance ma ON ma.match_id = m.id AND ma.user_id = p.user_id
+    WHERE m.id = ${matchId}
+    ORDER BY is_creator DESC, display_name ASC
+  `;
+
+  return rows.map((r) => ({
+    userId: r.user_id,
+    displayName: r.display_name,
+    photoUrl: r.photo_url,
+    isCreator: r.is_creator,
+    status: r.status ?? null,
+    markedAt: r.marked_at ?? null,
+    markedBy: r.marked_by ?? null,
+  }));
+};
+
+/**
+ * Record attendance for one or more participants of a match (creator-only).
+ * `attendance` is an array of { userId, status }. Every entry is validated
+ * — status must be one of ATTENDANCE_STATUSES, and userId must be a
+ * genuine participant (creator or accepted joiner) — BEFORE anything is
+ * written, so a single invalid entry rejects the whole submission rather
+ * than partially applying it. The actual writes then run inside one
+ * sql.transaction so they're atomic as well (all rows land or none do).
+ *
+ * Upserts on the (match_id, user_id) unique constraint — safe to call
+ * repeatedly / to correct a previous mark, never silently accepting a
+ * participant who was never validated.
+ *
+ * Throws: MATCH_NOT_FOUND_OR_NOT_CREATOR, EMPTY_ATTENDANCE,
+ * INVALID_STATUS, INVALID_PARTICIPANT (the last two carry .detail with the
+ * offending entry, for a precise 400 message).
+ */
+export const recordMatchAttendance = async (matchId, creatorId, attendance) => {
+  const matchRows = await sql`
+    SELECT id FROM matches WHERE id = ${matchId} AND creator_id = ${creatorId} LIMIT 1
+  `;
+  if (matchRows.length === 0) throw new Error("MATCH_NOT_FOUND_OR_NOT_CREATOR");
+
+  if (!Array.isArray(attendance) || attendance.length === 0) {
+    throw new Error("EMPTY_ATTENDANCE");
+  }
+
+  const participantIds = await getMatchParticipantIds(matchId);
+
+  for (const entry of attendance) {
+    if (!ATTENDANCE_STATUSES.includes(entry?.status)) {
+      const err = new Error("INVALID_STATUS");
+      err.detail = entry;
+      throw err;
+    }
+    if (!entry?.userId || !participantIds.has(entry.userId)) {
+      // Covers: pending/rejected requesters, and any unrelated user —
+      // neither is in participantIds, which only contains the creator and
+      // ACCEPTED requesters.
+      const err = new Error("INVALID_PARTICIPANT");
+      err.detail = entry;
+      throw err;
+    }
+  }
+
+  const attendanceQueries = attendance.map(
+    (entry) => sql`
+      INSERT INTO match_attendance (match_id, user_id, status, marked_by, marked_at, updated_at)
+      VALUES (${matchId}, ${entry.userId}, ${entry.status}, ${creatorId}, NOW(), NOW())
+      ON CONFLICT (match_id, user_id) DO UPDATE SET
+        status = EXCLUDED.status,
+        marked_by = EXCLUDED.marked_by,
+        marked_at = NOW(),
+        updated_at = NOW()
+      RETURNING user_id, status, marked_at, marked_by
+    `
+  );
+
+  // One recalc per distinct affected user (not per attendance entry — a
+  // batch can mark the same user only once since userId+status pairs come
+  // from a plain array, but this stays correct even if that ever changes).
+  // Appended after the attendance upserts in the SAME transaction, so each
+  // recalc's average sees this call's just-written rows.
+  const affectedUserIds = [...new Set(attendance.map((entry) => entry.userId))];
+  const reliabilityQueries = affectedUserIds.map((userId) => buildReliabilityRecalcQuery(userId));
+
+  const results = await sql.transaction([...attendanceQueries, ...reliabilityQueries]);
+  const attendanceResults = results.slice(0, attendanceQueries.length);
+
+  return attendanceResults.flat().map((r) => ({
+    userId: r.user_id,
+    status: r.status,
+    markedAt: r.marked_at,
+    markedBy: r.marked_by,
+  }));
+};
+
+// ─── Match MVP (Player Recognition) ────────────────────────────────────────
+// Creator-chosen, one MVP per match, no voting (Phase 6D-6). Deliberately
+// does NOT affect reliability_score, attendance, skill (global or
+// per-sport), matches_played, groups, Discover, or matching — this section
+// only ever reads/writes match_mvp_awards.
+
+/**
+ * Get the current MVP for a match, with enough display data for the mobile
+ * UI (display name, photo — same name-fallback convention as
+ * getMatchById's creator/getMatchAttendance's participants). No creator
+ * restriction — an MVP is a visible fact about a match's outcome, not
+ * creator-private data like the attendance sheet. Throws MATCH_NOT_FOUND if
+ * the match itself doesn't exist; returns null (not an error) if the match
+ * exists but has no MVP yet.
+ */
+export const getMatchMvp = async (matchId) => {
+  const matchRows = await sql`SELECT id FROM matches WHERE id = ${matchId} LIMIT 1`;
+  if (matchRows.length === 0) throw new Error("MATCH_NOT_FOUND");
+
+  const rows = await sql`
+    SELECT
+      a.user_id,
+      a.awarded_by,
+      a.created_at,
+      COALESCE(NULLIF(TRIM(COALESCE(p.first_name, '') || ' ' || COALESCE(p.last_name, '')), ''), u.display_name) AS display_name,
+      u.photo_url
+    FROM match_mvp_awards a
+    JOIN users u ON u.id = a.user_id
+    LEFT JOIN profiles p ON p.user_id = a.user_id
+    WHERE a.match_id = ${matchId}
+    LIMIT 1
+  `;
+  if (rows.length === 0) return null;
+
+  const r = rows[0];
+  return {
+    userId: r.user_id,
+    displayName: r.display_name,
+    photoUrl: r.photo_url,
+    awardedBy: r.awarded_by,
+    createdAt: r.created_at,
+  };
+};
+
+/**
+ * Set (or change) a match's MVP — creator-only. Every eligibility rule is
+ * enforced here, server-side, before anything is written:
+ *   - MATCH_NOT_FOUND_OR_NOT_CREATOR: match doesn't exist, or caller isn't
+ *     its creator (same "not found or not yours" shape as every other
+ *     creator-scoped match mutation in this file).
+ *   - MATCH_CANCELLED: matches.status = 'cancelled'.
+ *   - MATCH_NOT_PAST: match_date/start_time hasn't passed yet (business
+ *     time, Asia/Kolkata) — same comparison already used by
+ *     getMatchesPlayedCount/queryMatchesPreview, not a new completion
+ *     concept (this project has no reliable matches.status='completed'
+ *     signal — see the 6D-6 analysis).
+ *   - MVP_CANNOT_BE_CREATOR: the creator can't award themselves.
+ *   - MVP_NOT_PARTICIPANT: selected user isn't the creator or an accepted
+ *     joiner (getMatchParticipantIds — same source of truth attendance
+ *     validation already uses).
+ *   - MVP_NO_ATTENDANCE_RECORD / MVP_NO_SHOW / MVP_LATE_CANCEL: the
+ *     selected user's own match_attendance row (not just "some attendance
+ *     exists for this match") must be exactly 'attended'.
+ *
+ * The write itself is a single INSERT ... ON CONFLICT (match_id) DO UPDATE
+ * — one atomic statement (never a DELETE-then-INSERT), safe to call
+ * repeatedly to change the MVP; UNIQUE(match_id) is the final DB-level
+ * guarantee behind it.
+ */
+export const setMatchMvp = async (matchId, creatorId, mvpUserId) => {
+  const matchRows = await sql`
+    SELECT
+      id,
+      status,
+      (
+        match_date < (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+        OR (
+          match_date = (NOW() AT TIME ZONE ${BUSINESS_TZ})::date
+          AND start_time <= (NOW() AT TIME ZONE ${BUSINESS_TZ})::time
+        )
+      ) AS is_past
+    FROM matches
+    WHERE id = ${matchId} AND creator_id = ${creatorId}
+    LIMIT 1
+  `;
+  if (matchRows.length === 0) throw new Error("MATCH_NOT_FOUND_OR_NOT_CREATOR");
+
+  const match = matchRows[0];
+  if (match.status === "cancelled") throw new Error("MATCH_CANCELLED");
+  if (!match.is_past) throw new Error("MATCH_NOT_PAST");
+
+  if (mvpUserId === creatorId) throw new Error("MVP_CANNOT_BE_CREATOR");
+
+  const participantIds = await getMatchParticipantIds(matchId);
+  if (!participantIds.has(mvpUserId)) throw new Error("MVP_NOT_PARTICIPANT");
+
+  const attendanceRows = await sql`
+    SELECT status FROM match_attendance WHERE match_id = ${matchId} AND user_id = ${mvpUserId}
+  `;
+  const attendanceStatus = attendanceRows[0]?.status ?? null;
+  if (attendanceStatus === null) throw new Error("MVP_NO_ATTENDANCE_RECORD");
+  if (attendanceStatus === "no_show") throw new Error("MVP_NO_SHOW");
+  if (attendanceStatus === "late_cancel") throw new Error("MVP_LATE_CANCEL");
+
+  await sql`
+    INSERT INTO match_mvp_awards (match_id, user_id, awarded_by)
+    VALUES (${matchId}, ${mvpUserId}, ${creatorId})
+    ON CONFLICT (match_id) DO UPDATE SET
+      user_id    = EXCLUDED.user_id,
+      awarded_by = EXCLUDED.awarded_by,
+      updated_at = NOW()
+  `;
+
+  return getMatchMvp(matchId);
+};
+
+/**
+ * Number of MVP awards a user has received, derived live from
+ * match_mvp_awards (never a denormalized profiles counter — see the
+ * migration's own comment for why).
+ */
+export const getMvpCount = async (userId) => {
+  const rows = await sql`SELECT COUNT(*)::int AS count FROM match_mvp_awards WHERE user_id = ${userId}`;
+  return rows[0]?.count ?? 0;
+};
+
 /**
  * Get all join requests sent by a user.
  */
@@ -727,7 +1230,7 @@ export const getMyJoinRequests = async (userId) => {
     match: {
       id: r.match_id,
       title: r.match_title,
-      matchDate: r.match_date,
+      matchDate: formatDateOnly(r.match_date),
       startTime: r.start_time,
       endTime: r.end_time,
       status: r.match_status,
@@ -767,7 +1270,7 @@ export const getAllIncomingJoinRequests = async (userId) => {
     match: {
       id: r.match_id,
       title: r.match_title,
-      matchDate: r.match_date,
+      matchDate: formatDateOnly(r.match_date),
       startTime: r.start_time,
       endTime: r.end_time,
       status: r.match_status,
@@ -817,6 +1320,43 @@ export const expireOldMatches = async () => {
 // ─── Helpers ──────────────────────────────────────────
 
 /**
+ * Normalizes a `matches.match_date` (a plain Postgres DATE — no time, no
+ * timezone) to an unambiguous "YYYY-MM-DD" string for the API response.
+ *
+ * Root-cause fix (debug session, Sept 2026): matchDate was previously
+ * returned as-is, which is whatever shape the driver hands back. When that
+ * happens to be a JS Date object (node-postgres's own default DATE parser
+ * constructs one via `new Date(year, month, day)` — the LOCAL constructor
+ * form, using the *server's* runtime timezone), Express's res.json() then
+ * calls the Date's toJSON()/toISOString(), producing a full UTC instant
+ * string like "2025-09-16T00:00:00.000Z". On mobile, that string was then
+ * naively template-concatenated with a bare time ("...T00:00:00.000ZT19:00"
+ * — malformed) in isMatchPast(), and separately re-parsed via `new
+ * Date(...)` + local getters for display — both timezone-dependent on
+ * whatever zone the *device* happens to be set to, neither of which is
+ * guaranteed to be Asia/Kolkata. A DATE column has no time-of-day/timezone
+ * meaning at all, so the fix is to make the wire format unambiguous at the
+ * source: always a plain date-only string, never something that round-trips
+ * through toISOString()/UTC.
+ *
+ * Handles both possible driver shapes defensively (string already, or a
+ * Date object) without assuming which this environment's driver returns:
+ *   - string: already the intended digits, just take the date part.
+ *   - Date object: pg-types' default `date` parser builds it via the local
+ *     `new Date(year, month, day)` constructor form, so LOCAL getters (not
+ *     UTC ones — those would re-introduce the exact bug this fixes) recover
+ *     the original calendar date Postgres actually stored.
+ */
+const formatDateOnly = (value) => {
+  if (value == null) return null;
+  if (typeof value === "string") return value.slice(0, 10);
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+/**
  * Format a raw match DB row into a camelCase API response object.
  */
 const formatMatch = (row) => ({
@@ -825,7 +1365,7 @@ const formatMatch = (row) => ({
   sportId: row.sport_id,
   title: row.title,
   matchType: row.match_type,
-  matchDate: row.match_date,
+  matchDate: formatDateOnly(row.match_date),
   startTime: row.start_time,
   endTime: row.end_time,
   timeFlexible: row.time_flexible ?? false,

@@ -133,3 +133,72 @@ export const chatMessageLimiter = rateLimit({
     res.status(429).json({ error: "Too many messages. Please slow down." });
   },
 });
+
+/**
+ * Play Calls (Phase P11.2) reach another person directly — unlike
+ * matchWriteLimiter's target (a match, already capacity/duplicate-guarded
+ * at the DB level), a Play Call's "abuse" surface is unwanted repeated
+ * contact with a specific human, so this is deliberately tighter than
+ * matchWriteLimiter (60/15min) despite covering fewer, lighter-weight
+ * write endpoints. 20 per 15 minutes comfortably covers a legitimate
+ * session of browsing Discover and sending several calls, accepting/
+ * declining a few, while bounding a flood of calls to many recipients.
+ */
+export const playCallWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many requests. Please try again later." });
+  },
+});
+
+/**
+ * Block/unblock — a safety action, not a high-frequency one. Loose enough
+ * that legitimate rapid use (blocking several unwanted senders in a row)
+ * never gets in the way, while still bounding a scripted flood.
+ */
+export const blockWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many requests. Please try again later." });
+  },
+});
+
+/**
+ * Reports (Phase P11.8) — tighter than block/unblock. A report is a
+ * heavier, human-reviewed signal, and a flood of them (against one user
+ * or many) is itself a form of abuse this limiter exists to bound. The
+ * DB's own duplicate-open-report constraint already stops the same
+ * reporter from repeatedly reporting the same user/context; this covers
+ * the broader case of reporting many different users/contexts quickly.
+ */
+export const reportWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many reports. Please try again later." });
+  },
+});
+
+/**
+ * Account deletion (Phase P12) — a single legitimate user only ever needs
+ * this once. Kept tight purely as a defensive/abuse bound (e.g. a broken
+ * client retry-looping the request), not because repeated legitimate use
+ * is expected.
+ */
+export const accountDeleteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({ error: "Too many requests. Please try again later." });
+  },
+});
