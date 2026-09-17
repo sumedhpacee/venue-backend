@@ -17,11 +17,6 @@ import {
 // per the "one file per feature" project rule.
 const BUSINESS_TZ = "Asia/Kolkata";
 
-const resolveSportId = async (sportName) => {
-  const rows = await sql`SELECT id FROM sports WHERE name = ${sportName} LIMIT 1`;
-  return rows[0]?.id ?? null;
-};
-
 /**
  * Genuine participants of a match — identical definition to
  * matches.service.js's getMatchParticipantIds (creator + accepted
@@ -188,7 +183,8 @@ const getSidePlayers = async (matchId) => {
 const assertResultEligible = async (match) => {
   if (match.match_type !== "competitive") throw new Error("MATCH_NOT_COMPETITIVE");
   if (!match.format) throw new Error("FORMAT_NOT_SET");
-  if (!isRatingSupported(match.sport_name, match.format)) throw new Error("SPORT_FORMAT_NOT_RATED_V1");
+  if (!isRatingSupported(match.sport_name, match.format))
+    throw new Error("SPORT_FORMAT_NOT_RATED_V1");
   if (match.status === "cancelled") throw new Error("MATCH_CANCELLED");
   if (!match.is_past) throw new Error("MATCH_NOT_PAST");
 
@@ -211,7 +207,8 @@ const assertResultEligible = async (match) => {
   `;
   const attendanceByUser = new Map(attendanceRows.map((r) => [r.user_id, r.status]));
   for (const userId of allSideUserIds) {
-    if (attendanceByUser.get(userId) !== "attended") throw new Error("ACTUAL_PARTICIPATION_NOT_CONFIRMED");
+    if (attendanceByUser.get(userId) !== "attended")
+      throw new Error("ACTUAL_PARTICIPATION_NOT_CONFIRMED");
   }
 
   return { sideA, sideB };
@@ -493,8 +490,12 @@ const applyEloForMatchResult = async (matchResultId) => {
 
   const { sideA, sideB } = await getSidePlayers(result.match_id);
 
-  const sideARatings = await Promise.all(sideA.map((u) => getCurrentRating(u, result.sport_id, result.format)));
-  const sideBRatings = await Promise.all(sideB.map((u) => getCurrentRating(u, result.sport_id, result.format)));
+  const sideARatings = await Promise.all(
+    sideA.map((u) => getCurrentRating(u, result.sport_id, result.format)),
+  );
+  const sideBRatings = await Promise.all(
+    sideB.map((u) => getCurrentRating(u, result.sport_id, result.format)),
+  );
 
   const avgA = averageRating(sideARatings.map((r) => r.rating));
   const avgB = averageRating(sideBRatings.map((r) => r.rating));
@@ -554,7 +555,11 @@ const applyEloForMatchResult = async (matchResultId) => {
  * make a previously-rated match become newly ineligible/unrated — that
  * "un-rate" case is out of scope for V1's correction flow.
  */
-export const correctMatchResult = async (matchId, correctorId, { outcome, resultDetail = null, correctionReason }) => {
+export const correctMatchResult = async (
+  matchId,
+  correctorId,
+  { outcome, resultDetail = null, correctionReason },
+) => {
   if (!["side_a_win", "side_b_win", "draw"].includes(outcome)) throw new Error("INVALID_OUTCOME");
   if (!correctionReason || !correctionReason.trim()) throw new Error("CORRECTION_REASON_REQUIRED");
 
@@ -602,16 +607,20 @@ export const correctMatchResult = async (matchId, correctorId, { outcome, result
  * (they were not touched, so it is still correct).
  */
 const replayRatingChain = async (correctedMatchId, newResultId) => {
-  const matchRow = (await sql`SELECT sport_id, format FROM matches WHERE id = ${correctedMatchId}`)[0];
+  const matchRow = (
+    await sql`SELECT sport_id, format FROM matches WHERE id = ${correctedMatchId}`
+  )[0];
   const { sport_id: sportId, format } = matchRow;
   const { sideA: seedSideA, sideB: seedSideB } = await getSidePlayers(correctedMatchId);
   const seedUserIds = [...seedSideA, ...seedSideB];
 
   // Every active rating_event for this dimension touching any seed user,
   // at or after the corrected match's own chronological position.
-  const correctedMatchMeta = (await sql`
+  const correctedMatchMeta = (
+    await sql`
     SELECT match_date, start_time FROM matches WHERE id = ${correctedMatchId}
-  `)[0];
+  `
+  )[0];
 
   // Not SELECT DISTINCT — a match can appear once per affected side player,
   // so rows are deduped by match_id in JS below (a plain DISTINCT can't
@@ -772,7 +781,8 @@ export const getMatchRatingStatus = async (matchId, userId) => {
   if (!match) throw new Error("MATCH_NOT_FOUND");
 
   const participantIds = await getMatchParticipantIds(matchId);
-  if (match.creator_id !== userId && !participantIds.has(userId)) throw new Error("NOT_A_MATCH_PARTICIPANT");
+  if (match.creator_id !== userId && !participantIds.has(userId))
+    throw new Error("NOT_A_MATCH_PARTICIPANT");
 
   const { sideA, sideB } = await getSidePlayers(matchId);
   const resultRows = await sql`
@@ -785,8 +795,10 @@ export const getMatchRatingStatus = async (matchId, userId) => {
   let disputes = [];
   let myRatingEvent = null;
   if (result) {
-    confirmations = await sql`SELECT user_id, confirmed_at FROM match_result_confirmations WHERE match_result_id = ${result.id}`;
-    disputes = await sql`SELECT id, raised_by, reason, detail, status, raised_at FROM match_result_disputes WHERE match_result_id = ${result.id}`;
+    confirmations =
+      await sql`SELECT user_id, confirmed_at FROM match_result_confirmations WHERE match_result_id = ${result.id}`;
+    disputes =
+      await sql`SELECT id, raised_by, reason, detail, status, raised_at FROM match_result_disputes WHERE match_result_id = ${result.id}`;
 
     // The calling user's own rating outcome for THIS match, if the result
     // has actually been rated — this is what powers the mobile "1216 →
@@ -838,7 +850,10 @@ export const getMatchRatingStatus = async (matchId, userId) => {
           status: result.status,
           submittedAt: result.submitted_at,
           validationDeadline: result.validation_deadline,
-          confirmations: confirmations.map((c) => ({ userId: c.user_id, confirmedAt: c.confirmed_at })),
+          confirmations: confirmations.map((c) => ({
+            userId: c.user_id,
+            confirmedAt: c.confirmed_at,
+          })),
           disputes: disputes.map((d) => ({
             id: d.id,
             raisedBy: d.raised_by,

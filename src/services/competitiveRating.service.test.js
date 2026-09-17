@@ -21,9 +21,8 @@ try {
 }
 
 if (dbReachable) {
-  ({ createMatch, createJoinRequest, respondToJoinRequest, recordMatchAttendance } = await import(
-    "./matches.service.js"
-  ));
+  ({ createMatch, createJoinRequest, respondToJoinRequest, recordMatchAttendance } =
+    await import("./matches.service.js"));
   ({
     setMatchFormat,
     setMatchSides,
@@ -47,7 +46,7 @@ const outsider = "eeee0009-0000-0000-0000-000000000009"; // never joined any mat
 
 const allUserIds = [p1, p2, p3, p4, p5, outsider];
 
-let badmintonSport, footballSport, cricketSport;
+let badmintonSport, cricketSport;
 
 const cleanup = async () => {
   await sql`DELETE FROM rating_events WHERE user_id = ANY(${allUserIds}::uuid[])`;
@@ -68,7 +67,6 @@ before(async () => {
   await cleanup();
 
   badmintonSport = (await sql`SELECT name FROM sports WHERE name = 'Badminton' LIMIT 1`)[0].name;
-  footballSport = (await sql`SELECT name FROM sports WHERE name = 'Football' LIMIT 1`)[0]?.name;
   cricketSport = (await sql`SELECT name FROM sports WHERE name = 'Cricket' LIMIT 1`)[0]?.name;
 
   for (const id of allUserIds) {
@@ -161,7 +159,7 @@ test("singles 1v1 match: winner gains, loser loses, symmetric magnitude", async 
   if (!dbReachable) return t.skip("DB not reachable");
   const matchId = await makeRatedMatch({ format: "singles", sideA: [p1], sideB: [p2] });
 
-  const result = await submitMatchResult(matchId, p1, { outcome: "side_a_win" });
+  await submitMatchResult(matchId, p1, { outcome: "side_a_win" });
   await confirmMatchResult(matchId, p1);
   const res = await confirmMatchResult(matchId, p2);
   assert.equal(res.status, "confirmed");
@@ -189,8 +187,10 @@ test("doubles 2v2: both players on the winning side receive the SAME delta added
   const res = await confirmMatchResult(matchId, p4);
   assert.equal(res.status, "confirmed");
 
-  const eventsP1 = await sql`SELECT rating_delta FROM rating_events WHERE user_id = ${p1} AND match_id = ${matchId}`;
-  const eventsP3 = await sql`SELECT rating_delta FROM rating_events WHERE user_id = ${p3} AND match_id = ${matchId}`;
+  const eventsP1 =
+    await sql`SELECT rating_delta FROM rating_events WHERE user_id = ${p1} AND match_id = ${matchId}`;
+  const eventsP3 =
+    await sql`SELECT rating_delta FROM rating_events WHERE user_id = ${p3} AND match_id = ${matchId}`;
   assert.equal(Number(eventsP1[0].rating_delta), Number(eventsP3[0].rating_delta));
 });
 
@@ -220,7 +220,7 @@ test("unsupported sport/format (Cricket) is rejected — never produces a rating
   ]);
   await assert.rejects(
     () => submitMatchResult(match.id, p1, { outcome: "side_a_win" }),
-    /SPORT_FORMAT_NOT_RATED_V1/
+    /SPORT_FORMAT_NOT_RATED_V1/,
   );
 });
 
@@ -245,7 +245,10 @@ test("casual match_type is never rating-eligible even with format+sides+attendan
     { userId: p2, status: "attended" },
   ]);
 
-  await assert.rejects(() => submitMatchResult(match.id, p1, { outcome: "side_a_win" }), /MATCH_NOT_COMPETITIVE/);
+  await assert.rejects(
+    () => submitMatchResult(match.id, p1, { outcome: "side_a_win" }),
+    /MATCH_NOT_COMPETITIVE/,
+  );
 });
 
 test("invalid side size is rejected before any side is written", async (t) => {
@@ -281,15 +284,23 @@ test("a guest/non-participant cannot be placed on a side", async (t) => {
     visibility: "public",
   });
   await setMatchFormat(match.id, p1, "singles");
-  await assert.rejects(() => setMatchSides(match.id, p1, [p1], [outsider]), /NOT_A_MATCH_PARTICIPANT/);
+  await assert.rejects(
+    () => setMatchSides(match.id, p1, [p1], [outsider]),
+    /NOT_A_MATCH_PARTICIPANT/,
+  );
 });
 
 test("a no-show rostered player blocks the whole match from being rated (never partially rated)", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
-  const matchId = await makeRatedMatch({ format: "doubles", sideA: [p1, p3], sideB: [p2, p5], noShowIds: [p5] });
+  const matchId = await makeRatedMatch({
+    format: "doubles",
+    sideA: [p1, p3],
+    sideB: [p2, p5],
+    noShowIds: [p5],
+  });
   await assert.rejects(
     () => submitMatchResult(matchId, p1, { outcome: "side_a_win" }),
-    /ACTUAL_PARTICIPATION_NOT_CONFIRMED/
+    /ACTUAL_PARTICIPATION_NOT_CONFIRMED/,
   );
 });
 
@@ -300,7 +311,10 @@ test("racket sport requires ALL rostered players to confirm before rating is app
   assert.equal(submitted.status, "pending_confirmation"); // p1 auto-confirmed as a player, but p2 has not yet
 
   const noRatingYet = await getMyCompetitiveRatings(p2);
-  assert.equal(noRatingYet.find((r) => r.format === "singles"), undefined);
+  assert.equal(
+    noRatingYet.find((r) => r.format === "singles"),
+    undefined,
+  );
 
   await confirmMatchResult(matchId, p2);
   const finalRatings = await getMyCompetitiveRatings(p2);
@@ -311,7 +325,10 @@ test("duplicate result submission is rejected", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
   const matchId = await makeRatedMatch({ format: "singles", sideA: [p1], sideB: [p2] });
   await submitMatchResult(matchId, p1, { outcome: "side_a_win" });
-  await assert.rejects(() => submitMatchResult(matchId, p1, { outcome: "side_b_win" }), /RESULT_ALREADY_SUBMITTED/);
+  await assert.rejects(
+    () => submitMatchResult(matchId, p1, { outcome: "side_b_win" }),
+    /RESULT_ALREADY_SUBMITTED/,
+  );
 });
 
 test("duplicate confirmation from the same player is a no-op, not an error", async (t) => {
@@ -329,7 +346,7 @@ test("an unauthorised (non-participant) user cannot submit or confirm a result",
   const matchId = await makeRatedMatch({ format: "singles", sideA: [p1], sideB: [p2] });
   await assert.rejects(
     () => submitMatchResult(matchId, outsider, { outcome: "side_a_win" }),
-    /ONLY_CREATOR_CAN_SUBMIT_RESULT/
+    /ONLY_CREATOR_CAN_SUBMIT_RESULT/,
   );
   await submitMatchResult(matchId, p1, { outcome: "side_a_win" });
   await assert.rejects(() => confirmMatchResult(matchId, outsider), /NOT_A_SIDE_PLAYER/);
@@ -363,7 +380,10 @@ test("resolving a dispute as invalid reverts to pending_confirmation and normal 
   const dispute = await disputeMatchResult(matchId, p2, "wrong_result");
 
   const adminId = p3; // stand-in; resolveMatchResultDispute itself doesn't re-check admin role (route-level requireAdmin does)
-  await resolveMatchResultDispute(dispute.id, adminId, { valid: false, resolution: "Checked with both players, result was correct" });
+  await resolveMatchResultDispute(dispute.id, adminId, {
+    valid: false,
+    resolution: "Checked with both players, result was correct",
+  });
 
   const res = await confirmMatchResult(matchId, p2);
   assert.equal(res.status, "confirmed");
@@ -390,7 +410,10 @@ test("rating dimensions stay separate: a Badminton singles result does not affec
 
   const ratings = await getMyCompetitiveRatings(p1);
   assert.ok(ratings.find((r) => r.format === "singles"));
-  assert.equal(ratings.find((r) => r.format === "doubles"), undefined);
+  assert.equal(
+    ratings.find((r) => r.format === "doubles"),
+    undefined,
+  );
 });
 
 test("placement period: fewer than 5 rated matches is not placementComplete, 5+ is", async (t) => {
@@ -418,11 +441,22 @@ test("placement period: fewer than 5 rated matches is not placementComplete, 5+ 
 test("correction + deterministic replay: correcting an earlier match's outcome changes a later match's recorded pre_rating", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
 
-  const match1 = await makeRatedMatch({ format: "singles", sideA: [p1], sideB: [p2], startTime: "10:00" });
+  const match1 = await makeRatedMatch({
+    format: "singles",
+    sideA: [p1],
+    sideB: [p2],
+    startTime: "10:00",
+  });
   await submitMatchResult(match1, p1, { outcome: "side_a_win" }); // p1 beats p2
   await confirmMatchResult(match1, p2);
 
-  const match2 = await makeRatedMatch({ format: "singles", sideA: [p1], sideB: [p2], startTime: "14:00", endTime: "15:00" });
+  const match2 = await makeRatedMatch({
+    format: "singles",
+    sideA: [p1],
+    sideB: [p2],
+    startTime: "14:00",
+    endTime: "15:00",
+  });
   await submitMatchResult(match2, p1, { outcome: "side_a_win" }); // p1 beats p2 again
   await confirmMatchResult(match2, p2);
 
@@ -431,7 +465,10 @@ test("correction + deterministic replay: correcting an earlier match's outcome c
   )[0];
 
   // Correct match1: actually p2 won, not p1.
-  await correctMatchResult(match1, p3, { outcome: "side_b_win", correctionReason: "Scoresheet was recorded backwards" });
+  await correctMatchResult(match1, p3, {
+    outcome: "side_b_win",
+    correctionReason: "Scoresheet was recorded backwards",
+  });
 
   const afterMatch2Event = (
     await sql`SELECT pre_rating, post_rating FROM rating_events WHERE user_id = ${p1} AND match_id = ${match2} AND event_status = 'active'`
@@ -458,7 +495,9 @@ test("duplicate rating event application is prevented at the DB level (partial u
   await submitMatchResult(matchId, p1, { outcome: "side_a_win" });
   await confirmMatchResult(matchId, p2);
 
-  const resultRow = (await sql`SELECT id FROM match_results WHERE match_id = ${matchId} AND is_current`)[0];
+  const resultRow = (
+    await sql`SELECT id FROM match_results WHERE match_id = ${matchId} AND is_current`
+  )[0];
   await assert.rejects(
     () =>
       Promise.resolve(
@@ -469,9 +508,9 @@ test("duplicate rating event application is prevented at the DB level (partial u
       ) SELECT user_id, sport_id, format, match_id, match_result_id, side_label,
         pre_rating, opponent_side_rating, expected_outcome, actual_outcome,
         rating_delta, post_rating, k_factor
-        FROM rating_events WHERE match_result_id = ${resultRow.id} AND user_id = ${p1} LIMIT 1`
+        FROM rating_events WHERE match_result_id = ${resultRow.id} AND user_id = ${p1} LIMIT 1`,
       ),
-    /duplicate key|unique/i
+    /duplicate key|unique/i,
   );
 });
 
@@ -481,7 +520,10 @@ test("no rating change occurs while a result is unconfirmed — profile shows no
   await submitMatchResult(matchId, p1, { outcome: "side_a_win" }); // p2 has not confirmed yet
 
   const ratings = await getMyCompetitiveRatings(p2);
-  assert.equal(ratings.find((r) => r.format === "singles"), undefined);
+  assert.equal(
+    ratings.find((r) => r.format === "singles"),
+    undefined,
+  );
 });
 
 test("getMatchRatingStatus exposes myRatingEvent only once the result is confirmed — the source for the mobile result card", async (t) => {

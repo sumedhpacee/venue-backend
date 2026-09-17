@@ -13,10 +13,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # pnpm/action-setup@v4 reads the pnpm version from package.json's
+      # "packageManager" field (pnpm@9.0.0) automatically. Passing an
+      # explicit `version:` input here as well makes it refuse to run
+      # ("Multiple versions of pnpm specified") — the exact failure that
+      # has broken every CI run on this repo since April. Do not add a
+      # version input back without removing "packageManager" from
+      # package.json first.
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 9
 
       - name: Setup Node
         uses: actions/setup-node@v4
