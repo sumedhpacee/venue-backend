@@ -64,7 +64,7 @@ test(
     const userId = await makeUser();
     const profile = await getFullProfile(userId);
     assert.equal(profile.travelRadiusKm, null);
-  }
+  },
 );
 
 test(
@@ -75,8 +75,12 @@ test(
     await updateProfileFields(userId, { travelRadiusKm: 15 });
     const profile = await getFullProfile(userId);
     assert.equal(profile.travelRadiusKm, 15);
-    assert.equal(typeof profile.travelRadiusKm, "number", "must not leak the raw NUMERIC string type");
-  }
+    assert.equal(
+      typeof profile.travelRadiusKm,
+      "number",
+      "must not leak the raw NUMERIC string type",
+    );
+  },
 );
 
 test(
@@ -88,7 +92,7 @@ test(
     await updateProfileFields(userId, { travelRadiusKm: 25.5 });
     const profile = await getFullProfile(userId);
     assert.equal(profile.travelRadiusKm, 25.5);
-  }
+  },
 );
 
 test(
@@ -104,7 +108,7 @@ test(
     const profile = await getFullProfile(userId);
     assert.equal(profile.travelRadiusKm, 20, "must be preserved, not erased by omission");
     assert.equal(profile.bio, "Loves badminton");
-  }
+  },
 );
 
 test(
@@ -117,9 +121,9 @@ test(
       (err) => {
         assert.equal(err.code, "23514"); // check_violation
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -132,9 +136,9 @@ test(
       (err) => {
         assert.equal(err.code, "23514");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -149,7 +153,7 @@ test(
     const profileB = await getFullProfile(userB);
     assert.equal(profileA.travelRadiusKm, 10);
     assert.equal(profileB.travelRadiusKm, null);
-  }
+  },
 );
 
 test(
@@ -171,7 +175,7 @@ test(
     assert.equal(profile.latitude, 18.52);
     assert.equal(profile.longitude, 73.85);
     assert.equal(profile.travelRadiusKm, 12);
-  }
+  },
 );
 
 test(
@@ -196,5 +200,5 @@ test(
 
     const profile = await getFullProfile(userId);
     assert.equal(profile.travelRadiusKm, 30);
-  }
+  },
 );

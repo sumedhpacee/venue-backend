@@ -168,7 +168,12 @@ export const completeOnboarding = async (req, res) => {
     await updateOnboardingStep(req.firebaseUid, 9);
     return res.json({ message: "Onboarding complete" });
   } catch (err) {
-    return sendUnexpectedError(res, "Complete onboarding error", err, "Failed to complete onboarding");
+    return sendUnexpectedError(
+      res,
+      "Complete onboarding error",
+      err,
+      "Failed to complete onboarding",
+    );
   }
 };
 

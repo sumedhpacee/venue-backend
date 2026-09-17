@@ -106,19 +106,25 @@ test("1. create a valid Play Call", async (t) => {
 
 test("2. sender not playing the sport is rejected", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
-  await assert.rejects(() => createPlayCall(p3, p2, { sportId: badmintonSportId }), /SPORT_NOT_SELECTED/);
+  await assert.rejects(
+    () => createPlayCall(p3, p2, { sportId: badmintonSportId }),
+    /SPORT_NOT_SELECTED/,
+  );
 });
 
 test("3. self Play Call is rejected", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
-  await assert.rejects(() => createPlayCall(p1, p1, { sportId: badmintonSportId }), /SELF_PLAY_CALL/);
+  await assert.rejects(
+    () => createPlayCall(p1, p1, { sportId: badmintonSportId }),
+    /SELF_PLAY_CALL/,
+  );
 });
 
 test("4. nonexistent recipient is rejected", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
   await assert.rejects(
     () => createPlayCall(p1, "cccc9999-0000-0000-0000-000000000099", { sportId: badmintonSportId }),
-    /USER_NOT_FOUND/
+    /USER_NOT_FOUND/,
   );
 });
 
@@ -139,7 +145,10 @@ test("6. recipient has blocked sender rejects the call", async (t) => {
 test("7. duplicate pending Play Call (same sender/recipient/sport) is rejected", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
   await createPlayCall(p1, p2, { sportId: badmintonSportId });
-  await assert.rejects(() => createPlayCall(p1, p2, { sportId: badmintonSportId }), /PLAY_CALL_ALREADY_PENDING/);
+  await assert.rejects(
+    () => createPlayCall(p1, p2, { sportId: badmintonSportId }),
+    /PLAY_CALL_ALREADY_PENDING/,
+  );
 });
 
 test("8. reverse-direction call resolves into one mutual accepted connection, not two pending rows", async (t) => {
@@ -350,7 +359,10 @@ test("27. concurrent accept vs withdraw: exactly one wins, no corrupted state", 
   if (!dbReachable) return t.skip("DB not reachable");
   const pc = await createPlayCall(p1, p2, { sportId: badmintonSportId });
 
-  const results = await Promise.allSettled([acceptPlayCall(pc.id, p2), withdrawPlayCall(pc.id, p1)]);
+  const results = await Promise.allSettled([
+    acceptPlayCall(pc.id, p2),
+    withdrawPlayCall(pc.id, p1),
+  ]);
   const fulfilled = results.filter((r) => r.status === "fulfilled");
   assert.equal(fulfilled.length, 1); // exactly one of the two operations won
 
@@ -415,7 +427,7 @@ test("31. format validation reuses the exact P10 format vocabulary", async (t) =
 
   await assert.rejects(
     () => createPlayCall(p1, p2, { sportId: badmintonSportId, format: "not_a_real_format" }),
-    /INVALID_FORMAT/
+    /INVALID_FORMAT/,
   );
 });
 
@@ -424,10 +436,13 @@ test("32. context note length validation", async (t) => {
   const tooLong = "x".repeat(281);
   await assert.rejects(
     () => createPlayCall(p1, p2, { sportId: badmintonSportId, contextNote: tooLong }),
-    /INVALID_CONTEXT_NOTE/
+    /INVALID_CONTEXT_NOTE/,
   );
 
-  const ok = await createPlayCall(p1, p2, { sportId: badmintonSportId, contextNote: "  Free this weekend?  " });
+  const ok = await createPlayCall(p1, p2, {
+    sportId: badmintonSportId,
+    contextNote: "  Free this weekend?  ",
+  });
   assert.equal(ok.contextNote, "Free this weekend?"); // trimmed
 });
 
@@ -436,13 +451,25 @@ test("32. context note length validation", async (t) => {
 test("33. rate limiter is wired on the Play Call write routes", async (t) => {
   if (!dbReachable) return t.skip("DB not reachable");
   const routesSrc = await import("node:fs/promises").then((fs) =>
-    fs.readFile(new URL("../routes/playCalls.routes.js", import.meta.url), "utf8")
+    fs.readFile(new URL("../routes/playCalls.routes.js", import.meta.url), "utf8"),
   );
   assert.match(routesSrc, /playCallWriteLimiter/);
-  assert.match(routesSrc, /router\.post\("\/", requireAuth, playCallWriteLimiter, createPlayCall\)/);
-  assert.match(routesSrc, /router\.post\("\/:id\/accept", requireAuth, playCallWriteLimiter, acceptPlayCall\)/);
-  assert.match(routesSrc, /router\.post\("\/:id\/decline", requireAuth, playCallWriteLimiter, declinePlayCall\)/);
-  assert.match(routesSrc, /router\.delete\("\/:id", requireAuth, playCallWriteLimiter, withdrawPlayCall\)/);
+  assert.match(
+    routesSrc,
+    /router\.post\("\/", requireAuth, playCallWriteLimiter, createPlayCall\)/,
+  );
+  assert.match(
+    routesSrc,
+    /router\.post\("\/:id\/accept", requireAuth, playCallWriteLimiter, acceptPlayCall\)/,
+  );
+  assert.match(
+    routesSrc,
+    /router\.post\("\/:id\/decline", requireAuth, playCallWriteLimiter, declinePlayCall\)/,
+  );
+  assert.match(
+    routesSrc,
+    /router\.delete\("\/:id", requireAuth, playCallWriteLimiter, withdrawPlayCall\)/,
+  );
 });
 
 // ─── 34: public profile leakage ─────────────────────────────────────────
@@ -453,7 +480,15 @@ test("34. public profile (as surfaced on a Play Call) never leaks private fields
   const senderProfileOnCall = pc.sender ?? (await getPlayCallById(pc.id, p2)).sender;
 
   const keys = Object.keys(senderProfileOnCall);
-  for (const forbidden of ["email", "phone", "phoneNumber", "latitude", "longitude", "firebaseUid", "travelRadiusKm"]) {
+  for (const forbidden of [
+    "email",
+    "phone",
+    "phoneNumber",
+    "latitude",
+    "longitude",
+    "firebaseUid",
+    "travelRadiusKm",
+  ]) {
     assert.ok(!keys.includes(forbidden), `leaked field: ${forbidden}`);
   }
   assert.equal(typeof senderProfileOnCall.verified, "boolean");
@@ -554,7 +589,10 @@ test("41. a non-participant cannot link any match to the Play Call", async (t) =
   await acceptPlayCall(pc.id, p2);
   const match = await makeMatch(outsider);
 
-  await assert.rejects(() => linkPlayCallToMatch(pc.id, outsider, match.id), /PLAY_CALL_NOT_ACCESSIBLE/);
+  await assert.rejects(
+    () => linkPlayCallToMatch(pc.id, outsider, match.id),
+    /PLAY_CALL_NOT_ACCESSIBLE/,
+  );
 });
 
 test("42. a still-pending Play Call cannot be linked to a match", async (t) => {

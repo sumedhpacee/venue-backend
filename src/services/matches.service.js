@@ -1057,7 +1057,7 @@ export const recordMatchAttendance = async (matchId, creatorId, attendance) => {
         marked_at = NOW(),
         updated_at = NOW()
       RETURNING user_id, status, marked_at, marked_by
-    `
+    `,
   );
 
   // One recalc per distinct affected user (not per attendance entry — a
@@ -1201,7 +1201,8 @@ export const setMatchMvp = async (matchId, creatorId, mvpUserId) => {
  * migration's own comment for why).
  */
 export const getMvpCount = async (userId) => {
-  const rows = await sql`SELECT COUNT(*)::int AS count FROM match_mvp_awards WHERE user_id = ${userId}`;
+  const rows =
+    await sql`SELECT COUNT(*)::int AS count FROM match_mvp_awards WHERE user_id = ${userId}`;
   return rows[0]?.count ?? 0;
 };
 

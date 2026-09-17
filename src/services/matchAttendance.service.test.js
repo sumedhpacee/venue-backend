@@ -7,11 +7,7 @@ const TEST_DATABASE_URL =
 process.env.DATABASE_URL = TEST_DATABASE_URL;
 
 let sql;
-let createMatch,
-  createJoinRequest,
-  respondToJoinRequest,
-  getMatchAttendance,
-  recordMatchAttendance;
+let createMatch, createJoinRequest, respondToJoinRequest, getMatchAttendance, recordMatchAttendance;
 let dbReachable = true;
 
 try {
@@ -107,7 +103,7 @@ test(
     assert.ok(!userIds.includes(unrelatedId), "unrelated user must not be listed");
     const creatorRow = attendance.find((a) => a.userId === creatorId);
     assert.equal(creatorRow.isCreator, true);
-  }
+  },
 );
 
 test(
@@ -116,7 +112,7 @@ test(
   async () => {
     const attendance = await getMatchAttendance(matchId, otherCreatorId);
     assert.equal(attendance, null);
-  }
+  },
 );
 
 test(
@@ -134,7 +130,7 @@ test(
     const row = attendance.find((a) => a.userId === acceptedId);
     assert.equal(row.status, "attended");
     assert.equal(row.markedBy, creatorId);
-  }
+  },
 );
 
 test(
@@ -145,7 +141,7 @@ test(
     const attendance = await getMatchAttendance(matchId, creatorId);
     const row = attendance.find((a) => a.userId === acceptedId);
     assert.equal(row.status, "no_show");
-  }
+  },
 );
 
 test(
@@ -158,7 +154,7 @@ test(
     const attendance = await getMatchAttendance(matchId, creatorId);
     const row = attendance.find((a) => a.userId === acceptedId);
     assert.equal(row.status, "late_cancel");
-  }
+  },
 );
 
 test(
@@ -170,9 +166,9 @@ test(
       (err) => {
         assert.equal(err.message, "INVALID_PARTICIPANT");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -180,14 +176,13 @@ test(
   { skip: !dbReachable && "test DB not reachable — run `npm run test:db:up` first" },
   async () => {
     await assert.rejects(
-      () =>
-        recordMatchAttendance(matchId, creatorId, [{ userId: rejectedId, status: "attended" }]),
+      () => recordMatchAttendance(matchId, creatorId, [{ userId: rejectedId, status: "attended" }]),
       (err) => {
         assert.equal(err.message, "INVALID_PARTICIPANT");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -200,9 +195,9 @@ test(
       (err) => {
         assert.equal(err.message, "INVALID_PARTICIPANT");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -217,9 +212,9 @@ test(
       (err) => {
         assert.equal(err.message, "MATCH_NOT_FOUND_OR_NOT_CREATOR");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -234,7 +229,7 @@ test(
     `;
     assert.equal(rows.length, 1, "must be exactly one row, not two");
     assert.equal(rows[0].status, "no_show", "must reflect the latest submitted status");
-  }
+  },
 );
 
 test(
@@ -248,7 +243,7 @@ test(
       recordMatchAttendance(matchId, creatorId, [
         { userId: acceptedId, status: "no_show" }, // valid
         { userId: unrelatedId, status: "attended" }, // invalid — not a participant
-      ])
+      ]),
     );
 
     // The valid entry must NOT have been written either — validation runs
@@ -256,8 +251,12 @@ test(
     const rows = await sql`
       SELECT status FROM match_attendance WHERE match_id = ${matchId} AND user_id = ${acceptedId}
     `;
-    assert.equal(rows[0].status, "attended", "unrelated batch member's rejection must not partially apply");
-  }
+    assert.equal(
+      rows[0].status,
+      "attended",
+      "unrelated batch member's rejection must not partially apply",
+    );
+  },
 );
 
 test(
@@ -278,9 +277,9 @@ test(
       (err) => {
         assert.equal(err.code, "23505"); // unique_violation
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -295,7 +294,7 @@ test(
       (err) => {
         assert.equal(err.message, "INVALID_STATUS");
         return true;
-      }
+      },
     );
-  }
+  },
 );

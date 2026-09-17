@@ -72,7 +72,7 @@ test(
   async () => {
     const count = await getMatchesPlayedCount(loneUserId);
     assert.equal(count, 0);
-  }
+  },
 );
 
 test(
@@ -82,7 +82,7 @@ test(
     await createMatch(baseMatch());
     const count = await getMatchesPlayedCount(creatorId);
     assert.equal(count, 1);
-  }
+  },
 );
 
 test(
@@ -95,7 +95,7 @@ test(
 
     const count = await getMatchesPlayedCount(joinerId);
     assert.equal(count, 1);
-  }
+  },
 );
 
 test(
@@ -109,7 +109,7 @@ test(
     // third), confirming created-match counting doesn't drift.
     const count = await getMatchesPlayedCount(creatorId);
     assert.equal(count, 2, "creatorId should have exactly 2 played matches (both created)");
-  }
+  },
 );
 
 test(
@@ -120,7 +120,7 @@ test(
     await createMatch(baseMatch({ matchDate: "2099-01-01" }));
     const after_ = await getMatchesPlayedCount(creatorId);
     assert.equal(after_, before_, "a future match must not increase the played count");
-  }
+  },
 );
 
 test(
@@ -132,7 +132,7 @@ test(
     await cancelMatch(match.id, creatorId);
     const after_ = await getMatchesPlayedCount(creatorId);
     assert.equal(after_, before_, "a cancelled match must not increase the played count");
-  }
+  },
 );
 
 test(
@@ -143,5 +143,5 @@ test(
     // never created a match themselves.
     const count = await getMatchesPlayedCount(joinerId);
     assert.equal(count, 1);
-  }
+  },
 );

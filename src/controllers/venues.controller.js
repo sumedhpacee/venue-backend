@@ -7,10 +7,7 @@ import {
   softDeleteVenue,
   getVenueImages,
 } from "../services/venues.service.js";
-import {
-  uploadBufferToCloudinary,
-  destroyCloudinaryUrls,
-} from "../utils/cloudinary.js";
+import { uploadBufferToCloudinary, destroyCloudinaryUrls } from "../utils/cloudinary.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 /**
@@ -121,14 +118,18 @@ const uploadVenueImages = async (files) => {
  */
 export const parseVenueBody = (body) => {
   const { name, address, city, lat, lng, openTime, closeTime, description } = body;
-  if (!name?.trim() || !address?.trim() || !city?.trim()) return { error: "name, address and city are required" };
+  if (!name?.trim() || !address?.trim() || !city?.trim())
+    return { error: "name, address and city are required" };
 
   const latNum = Number(lat);
   const lngNum = Number(lng);
-  if (!Number.isFinite(latNum) || latNum < -90 || latNum > 90) return { error: "lat must be between -90 and 90" };
-  if (!Number.isFinite(lngNum) || lngNum < -180 || lngNum > 180) return { error: "lng must be between -180 and 180" };
+  if (!Number.isFinite(latNum) || latNum < -90 || latNum > 90)
+    return { error: "lat must be between -90 and 90" };
+  if (!Number.isFinite(lngNum) || lngNum < -180 || lngNum > 180)
+    return { error: "lng must be between -180 and 180" };
 
-  if (!TIME_RE.test(openTime || "") || !TIME_RE.test(closeTime || "")) return { error: "openTime/closeTime must be HH:MM" };
+  if (!TIME_RE.test(openTime || "") || !TIME_RE.test(closeTime || ""))
+    return { error: "openTime/closeTime must be HH:MM" };
   if (openTime >= closeTime) return { error: "openTime must be before closeTime" };
 
   let sportIds;
@@ -137,7 +138,11 @@ export const parseVenueBody = (body) => {
   } catch {
     return { error: "sports must be a JSON array of ids" };
   }
-  if (!Array.isArray(sportIds) || sportIds.length === 0 || !sportIds.every((n) => Number.isInteger(n))) {
+  if (
+    !Array.isArray(sportIds) ||
+    sportIds.length === 0 ||
+    !sportIds.every((n) => Number.isInteger(n))
+  ) {
     return { error: "select at least one sport" };
   }
   // Dedupe so a repeated id can't hit the venue_sports PK and 500.
@@ -149,9 +154,11 @@ export const parseVenueBody = (body) => {
   } catch {
     return { error: "pricing must be a JSON array" };
   }
-  if (!Array.isArray(pricing) || pricing.length === 0) return { error: "add at least one pricing row" };
+  if (!Array.isArray(pricing) || pricing.length === 0)
+    return { error: "add at least one pricing row" };
   for (const p of pricing) {
-    if (!TIME_RE.test(p.startTime || "") || !TIME_RE.test(p.endTime || "")) return { error: "pricing times must be HH:MM" };
+    if (!TIME_RE.test(p.startTime || "") || !TIME_RE.test(p.endTime || ""))
+      return { error: "pricing times must be HH:MM" };
     if (p.startTime >= p.endTime) return { error: "pricing startTime must be before endTime" };
     if (String(p.price).trim() === "" || !(Number(p.price) >= 0))
       return { error: "pricing price must be >= 0" };
@@ -168,7 +175,11 @@ export const parseVenueBody = (body) => {
       closeTime,
       description: (description || "").trim(),
       sportIds,
-      pricing: pricing.map((p) => ({ startTime: p.startTime, endTime: p.endTime, price: Number(p.price) })),
+      pricing: pricing.map((p) => ({
+        startTime: p.startTime,
+        endTime: p.endTime,
+        price: Number(p.price),
+      })),
     },
   };
 };

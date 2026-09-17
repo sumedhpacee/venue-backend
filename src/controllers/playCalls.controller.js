@@ -13,14 +13,20 @@ import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 const KNOWN_ERROR = {
   SELF_PLAY_CALL: [400, "You cannot send a Play Call to yourself"],
-  SPORT_NOT_SELECTED: [400, "You need to add this sport to your profile before sending a Play Call for it"],
+  SPORT_NOT_SELECTED: [
+    400,
+    "You need to add this sport to your profile before sending a Play Call for it",
+  ],
   SPORT_NOT_FOUND: [400, "sportId does not match a known sport"],
   INVALID_FORMAT: [400, "format must be one of: singles, doubles, five_a_side"],
   INVALID_CONTEXT_NOTE: [400, "contextNote must be 280 characters or fewer"],
   SENDER_PROFILE_INCOMPLETE: [400, "Complete your profile before sending a Play Call"],
   USER_NOT_FOUND: [404, "User not found"],
   USER_BLOCKED: [403, "You can't send a Play Call to this user"],
-  PLAY_CALL_ALREADY_PENDING: [409, "You already have a pending Play Call with this player for this sport"],
+  PLAY_CALL_ALREADY_PENDING: [
+    409,
+    "You already have a pending Play Call with this player for this sport",
+  ],
   PLAY_CALL_NOT_ACCESSIBLE: [404, "Play Call not found"],
   NOT_PLAY_CALL_RECIPIENT: [403, "This Play Call isn't addressed to you"],
   NOT_PLAY_CALL_SENDER: [403, "Only the sender can withdraw a Play Call"],
@@ -69,7 +75,12 @@ export const listIncoming = async (req, res) => {
     const playCalls = await listIncomingPlayCallsService(req.userId);
     return res.json({ playCalls });
   } catch (err) {
-    return sendUnexpectedError(res, "List incoming Play Calls error", err, "Failed to fetch Play Calls");
+    return sendUnexpectedError(
+      res,
+      "List incoming Play Calls error",
+      err,
+      "Failed to fetch Play Calls",
+    );
   }
 };
 
@@ -79,7 +90,12 @@ export const listOutgoing = async (req, res) => {
     const playCalls = await listOutgoingPlayCallsService(req.userId);
     return res.json({ playCalls });
   } catch (err) {
-    return sendUnexpectedError(res, "List outgoing Play Calls error", err, "Failed to fetch Play Calls");
+    return sendUnexpectedError(
+      res,
+      "List outgoing Play Calls error",
+      err,
+      "Failed to fetch Play Calls",
+    );
   }
 };
 
@@ -108,7 +124,12 @@ export const getPlayCallByConversation = async (req, res) => {
     const playCall = await getPlayCallByConversationIdService(conversationId, req.userId);
     return res.json({ playCall });
   } catch (err) {
-    return sendUnexpectedError(res, "Get Play Call by conversation error", err, "Failed to fetch Play Call");
+    return sendUnexpectedError(
+      res,
+      "Get Play Call by conversation error",
+      err,
+      "Failed to fetch Play Call",
+    );
   }
 };
 
@@ -119,7 +140,12 @@ export const acceptPlayCall = async (req, res) => {
     const playCall = await acceptPlayCallService(id, req.userId);
     return res.json({ playCall });
   } catch (err) {
-    return handleKnownOrUnexpected(res, err, "Accept Play Call error", "Failed to accept Play Call");
+    return handleKnownOrUnexpected(
+      res,
+      err,
+      "Accept Play Call error",
+      "Failed to accept Play Call",
+    );
   }
 };
 
@@ -130,7 +156,12 @@ export const declinePlayCall = async (req, res) => {
     const playCall = await declinePlayCallService(id, req.userId);
     return res.json({ playCall });
   } catch (err) {
-    return handleKnownOrUnexpected(res, err, "Decline Play Call error", "Failed to decline Play Call");
+    return handleKnownOrUnexpected(
+      res,
+      err,
+      "Decline Play Call error",
+      "Failed to decline Play Call",
+    );
   }
 };
 
@@ -141,7 +172,12 @@ export const withdrawPlayCall = async (req, res) => {
     const playCall = await withdrawPlayCallService(id, req.userId);
     return res.json({ playCall });
   } catch (err) {
-    return handleKnownOrUnexpected(res, err, "Withdraw Play Call error", "Failed to withdraw Play Call");
+    return handleKnownOrUnexpected(
+      res,
+      err,
+      "Withdraw Play Call error",
+      "Failed to withdraw Play Call",
+    );
   }
 };
 
@@ -156,6 +192,11 @@ export const linkPlayCallToMatch = async (req, res) => {
     const playCall = await linkPlayCallToMatchService(id, req.userId, matchId);
     return res.json({ playCall });
   } catch (err) {
-    return handleKnownOrUnexpected(res, err, "Link Play Call to match error", "Failed to link Play Call to match");
+    return handleKnownOrUnexpected(
+      res,
+      err,
+      "Link Play Call to match error",
+      "Failed to link Play Call to match",
+    );
   }
 };

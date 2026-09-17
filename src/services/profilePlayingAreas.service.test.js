@@ -71,7 +71,7 @@ test(
     const userId = await makeUser();
     const areas = await getProfilePlayingAreas(userId);
     assert.deepEqual(areas, []);
-  }
+  },
 );
 
 test(
@@ -85,7 +85,7 @@ test(
     assert.equal(area.latitude, 18.553);
     assert.equal(area.longitude, 73.947);
     assert.ok(area.id);
-  }
+  },
 );
 
 test(
@@ -97,7 +97,7 @@ test(
     const a2 = await addProfilePlayingArea(userId, VIMAN_NAGAR);
     const a3 = await addProfilePlayingArea(userId, HINJEWADI);
     assert.deepEqual([a1.position, a2.position, a3.position], [0, 1, 2]);
-  }
+  },
 );
 
 test(
@@ -110,13 +110,13 @@ test(
     const areas = await getProfilePlayingAreas(userId);
     assert.deepEqual(
       areas.map((a) => a.position),
-      [0, 1]
+      [0, 1],
     );
     assert.deepEqual(
       areas.map((a) => a.name),
-      ["Kharadi", "Viman Nagar"]
+      ["Kharadi", "Viman Nagar"],
     );
-  }
+  },
 );
 
 test(
@@ -130,7 +130,7 @@ test(
     assert.equal(updated.name, "Kharadi Central");
     assert.equal(updated.latitude, KHARADI.latitude, "unspecified latitude must be unchanged");
     assert.equal(updated.longitude, KHARADI.longitude, "unspecified longitude must be unchanged");
-  }
+  },
 );
 
 test(
@@ -146,7 +146,7 @@ test(
 
     const stillOriginal = await getProfilePlayingAreas(ownerId);
     assert.equal(stillOriginal[0].name, "Kharadi");
-  }
+  },
 );
 
 test(
@@ -162,7 +162,7 @@ test(
 
     const stillThere = await getProfilePlayingAreas(ownerId);
     assert.equal(stillThere.length, 1);
-  }
+  },
 );
 
 test(
@@ -181,14 +181,14 @@ test(
     assert.equal(remaining.length, 2);
     assert.deepEqual(
       remaining.map((a) => a.id),
-      [a1.id, a3.id]
+      [a1.id, a3.id],
     );
     assert.deepEqual(
       remaining.map((a) => a.position),
       [0, 1],
-      "positions must be renumbered contiguously, not left as [0, 2]"
+      "positions must be renumbered contiguously, not left as [0, 2]",
     );
-  }
+  },
 );
 
 test(
@@ -203,13 +203,13 @@ test(
     const reordered = await reorderProfilePlayingAreas(userId, [a3.id, a1.id, a2.id]);
     assert.deepEqual(
       reordered.map((a) => a.id),
-      [a3.id, a1.id, a2.id]
+      [a3.id, a1.id, a2.id],
     );
     assert.deepEqual(
       reordered.map((a) => a.position),
-      [0, 1, 2]
+      [0, 1, 2],
     );
-  }
+  },
 );
 
 test(
@@ -225,9 +225,9 @@ test(
     const second = await reorderProfilePlayingAreas(userId, order);
     assert.deepEqual(
       first.map((a) => a.id),
-      second.map((a) => a.id)
+      second.map((a) => a.id),
     );
-  }
+  },
 );
 
 test(
@@ -241,9 +241,9 @@ test(
       (err) => {
         assert.equal(err.message, "EMPTY_ORDER");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -258,9 +258,9 @@ test(
       (err) => {
         assert.equal(err.message, "DUPLICATE_IDS");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -277,9 +277,9 @@ test(
       (err) => {
         assert.equal(err.message, "FOREIGN_ID");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -295,9 +295,9 @@ test(
       (err) => {
         assert.equal(err.message, "INCOMPLETE_SET");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -305,9 +305,13 @@ test(
   { skip: !dbReachable && "test DB not reachable — run `npm run test:db:up` first" },
   async () => {
     const userId = await makeUser();
-    const area = await addProfilePlayingArea(userId, { name: "North Pole-ish", latitude: 90, longitude: 0 });
+    const area = await addProfilePlayingArea(userId, {
+      name: "North Pole-ish",
+      latitude: 90,
+      longitude: 0,
+    });
     assert.equal(area.latitude, 90);
-  }
+  },
 );
 
 test(
@@ -320,9 +324,9 @@ test(
       (err) => {
         assert.equal(err.code, "23514"); // check_violation
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -335,9 +339,9 @@ test(
       (err) => {
         assert.equal(err.code, "23514"); // check_violation
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -350,9 +354,9 @@ test(
       (err) => {
         assert.equal(err.code, "23502"); // not_null_violation
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -370,7 +374,7 @@ test(
     assert.equal(areasB.length, 1);
     assert.equal(areasA[0].name, "Kharadi");
     assert.equal(areasB[0].name, "Viman Nagar");
-  }
+  },
 );
 
 test(
@@ -388,5 +392,5 @@ test(
     assert.equal(photos.length, 1);
     const areas = await getProfilePlayingAreas(userId);
     assert.equal(areas.length, 1);
-  }
+  },
 );

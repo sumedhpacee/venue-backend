@@ -7,19 +7,19 @@ import { notifyUser } from "../utils/notify.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 const ERROR_MAP = {
-  MATCH_NOT_FOUND:         { status: 404, message: "Match not found" },
-  CANNOT_MERGE_OWN_MATCH:  { status: 400, message: "You cannot merge into your own match" },
-  MATCH_NOT_OPEN:          { status: 400, message: "Match is not open" },
-  GROUP_ALREADY_LINKED:    { status: 400, message: "This group is already linked to the match" },
-  NOT_GROUP_ADMIN:         { status: 403, message: "Only a group admin can request a merge" },
-  GROUP_NOT_FOUND:         { status: 404, message: "Group not found" },
-  NOT_ENOUGH_SLOTS:        { status: 400, message: "Not enough open slots for your group" },
-  ALREADY_MERGED:          { status: 409, message: "This group has already been merged" },
-  MERGE_REQUEST_PENDING:   { status: 409, message: "A merge request is already pending" },
-  REQUEST_NOT_FOUND:       { status: 404, message: "Merge request not found" },
-  NOT_MATCH_CREATOR:       { status: 403, message: "Only the match creator can respond" },
+  MATCH_NOT_FOUND: { status: 404, message: "Match not found" },
+  CANNOT_MERGE_OWN_MATCH: { status: 400, message: "You cannot merge into your own match" },
+  MATCH_NOT_OPEN: { status: 400, message: "Match is not open" },
+  GROUP_ALREADY_LINKED: { status: 400, message: "This group is already linked to the match" },
+  NOT_GROUP_ADMIN: { status: 403, message: "Only a group admin can request a merge" },
+  GROUP_NOT_FOUND: { status: 404, message: "Group not found" },
+  NOT_ENOUGH_SLOTS: { status: 400, message: "Not enough open slots for your group" },
+  ALREADY_MERGED: { status: 409, message: "This group has already been merged" },
+  MERGE_REQUEST_PENDING: { status: 409, message: "A merge request is already pending" },
+  REQUEST_NOT_FOUND: { status: 404, message: "Merge request not found" },
+  NOT_MATCH_CREATOR: { status: 403, message: "Only the match creator can respond" },
   REQUEST_ALREADY_HANDLED: { status: 400, message: "This request has already been handled" },
-  INVALID_ACTION:          { status: 400, message: "action must be accept or decline" },
+  INVALID_ACTION: { status: 400, message: "action must be accept or decline" },
 };
 
 const handle = (res, err, label) => {
@@ -87,9 +87,10 @@ export const respondMerge = async (req, res) => {
     // Notify the requester
     const notifType = action === "accept" ? "merge_accepted" : "merge_declined";
     const notifTitle = action === "accept" ? "Merge request accepted!" : "Merge request declined";
-    const notifMessage = action === "accept"
-      ? `Your group "${result.groupName}" can now join "${result.matchTitle}". Members can find it in the feed.`
-      : `Your merge request for "${result.matchTitle}" was declined.`;
+    const notifMessage =
+      action === "accept"
+        ? `Your group "${result.groupName}" can now join "${result.matchTitle}". Members can find it in the feed.`
+        : `Your merge request for "${result.matchTitle}" was declined.`;
 
     await notifyUser(result.requesterId, {
       type: notifType,

@@ -3,7 +3,10 @@ import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 const KNOWN_ERROR = {
   SELF_REPORT: [400, "You cannot report yourself"],
-  INVALID_REASON: [400, "reason must be one of: harassment, spam, inappropriate_behavior, impersonation, scam, other"],
+  INVALID_REASON: [
+    400,
+    "reason must be one of: harassment, spam, inappropriate_behavior, impersonation, scam, other",
+  ],
   INVALID_DETAILS: [400, "details must be 1000 characters or fewer"],
   INVALID_CONTEXT_TYPE: [400, "contextType must be one of: profile, play_call, chat"],
   USER_NOT_FOUND: [404, "User not found"],

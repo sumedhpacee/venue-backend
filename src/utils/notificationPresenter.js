@@ -57,9 +57,9 @@ const computeActions = (type, actionStatus) => {
           : [];
 
       // Match/merge — opens the match group chat
-      case "match_join_request":  // after creator accepts → group chat
+      case "match_join_request": // after creator accepts → group chat
       case "match_request_accepted": // your request was accepted → group chat
-      case "merge_accepted":     // merge approved → group chat
+      case "merge_accepted": // merge approved → group chat
         return [action("chat", "Chat", "neutral")];
 
       // Play Call — after you accept, its own record already carries the
@@ -91,7 +91,10 @@ const computeActions = (type, actionStatus) => {
       return [action("chat", "Chat", "neutral")];
 
     case "merge_request":
-      return [action("accept", "Accept Merge", "positive"), action("decline", "Decline", "destructive")];
+      return [
+        action("accept", "Accept Merge", "positive"),
+        action("decline", "Decline", "destructive"),
+      ];
 
     case "match_request_accepted":
     case "merge_accepted":
@@ -141,7 +144,7 @@ const computeIconType = (type) => {
     case "connection_accepted":
     case "group_joined_via_invite":
     case "play_call_accepted":
-      return "chat";   // show chat icon since they can now message
+      return "chat"; // show chat icon since they can now message
 
     case "play_call_declined":
     case "play_call_expired":

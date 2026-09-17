@@ -62,7 +62,7 @@ test(
     const userId = await makeUser();
     const photos = await getProfilePhotos(userId);
     assert.deepEqual(photos, []);
-  }
+  },
 );
 
 test(
@@ -77,7 +77,7 @@ test(
     assert.equal(created[0].position, 0);
     assert.equal(created[0].photoUrl, "https://cdn/1.jpg");
     assert.ok(created[0].id);
-  }
+  },
 );
 
 test(
@@ -92,13 +92,13 @@ test(
     ]);
     assert.deepEqual(
       created.map((p) => p.position),
-      [0, 1, 2]
+      [0, 1, 2],
     );
     assert.deepEqual(
       created.map((p) => p.photoUrl),
-      ["https://cdn/a.jpg", "https://cdn/b.jpg", "https://cdn/c.jpg"]
+      ["https://cdn/a.jpg", "https://cdn/b.jpg", "https://cdn/c.jpg"],
     );
-  }
+  },
 );
 
 test(
@@ -114,7 +114,7 @@ test(
       { photoUrl: "https://cdn/3.jpg", publicId: "pub-3" },
     ]);
     assert.equal(secondBatch[0].position, 2);
-  }
+  },
 );
 
 test(
@@ -129,9 +129,9 @@ test(
     const photos = await getProfilePhotos(userId);
     assert.deepEqual(
       photos.map((p) => p.position),
-      [0, 1]
+      [0, 1],
     );
-  }
+  },
 );
 
 test(
@@ -145,11 +145,15 @@ test(
     ]);
 
     const resultForOther = await deleteProfilePhoto(otherId, photo.id);
-    assert.equal(resultForOther, null, "a non-owner must not be able to delete another user's photo");
+    assert.equal(
+      resultForOther,
+      null,
+      "a non-owner must not be able to delete another user's photo",
+    );
 
     const stillThere = await getProfilePhotos(ownerId);
     assert.equal(stillThere.length, 1, "the photo must still exist");
-  }
+  },
 );
 
 test(
@@ -166,7 +170,7 @@ test(
 
     const remaining = await getProfilePhotos(userId);
     assert.equal(remaining.length, 0);
-  }
+  },
 );
 
 test(
@@ -184,13 +188,13 @@ test(
     const reordered = await reorderProfilePhotos(userId, [id3, id1, id2]);
     assert.deepEqual(
       reordered.map((p) => p.id),
-      [id3, id1, id2]
+      [id3, id1, id2],
     );
     assert.deepEqual(
       reordered.map((p) => p.position),
-      [0, 1, 2]
+      [0, 1, 2],
     );
-  }
+  },
 );
 
 test(
@@ -208,9 +212,9 @@ test(
     const second = await reorderProfilePhotos(userId, order);
     assert.deepEqual(
       first.map((p) => p.id),
-      second.map((p) => p.id)
+      second.map((p) => p.id),
     );
-  }
+  },
 );
 
 test(
@@ -219,7 +223,9 @@ test(
   async () => {
     const userId = await makeUser();
     const otherId = await makeUser();
-    const [mine] = await addProfilePhotos(userId, [{ photoUrl: "https://cdn/mine.jpg", publicId: "pm" }]);
+    const [mine] = await addProfilePhotos(userId, [
+      { photoUrl: "https://cdn/mine.jpg", publicId: "pm" },
+    ]);
     const [theirs] = await addProfilePhotos(otherId, [
       { photoUrl: "https://cdn/theirs.jpg", publicId: "pt" },
     ]);
@@ -229,9 +235,9 @@ test(
       (err) => {
         assert.equal(err.message, "FOREIGN_ID");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -249,9 +255,9 @@ test(
       (err) => {
         assert.equal(err.message, "INCOMPLETE_SET");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -269,9 +275,9 @@ test(
       (err) => {
         assert.equal(err.message, "DUPLICATE_IDS");
         return true;
-      }
+      },
     );
-  }
+  },
 );
 
 test(
@@ -296,5 +302,5 @@ test(
     // And removing the avatar must not touch the gallery.
     const photos = await getProfilePhotos(userId);
     assert.equal(photos.length, 1);
-  }
+  },
 );

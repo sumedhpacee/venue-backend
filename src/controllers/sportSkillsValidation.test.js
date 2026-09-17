@@ -58,14 +58,14 @@ test("PUT rejects an empty-string skillLevel", async () => {
   assert.equal(res.statusCode, 400);
 });
 
-test("PUT rejects an out-of-enum skillLevel (\"expert\")", async () => {
+test('PUT rejects an out-of-enum skillLevel ("expert")', async () => {
   const req = { userId: "u1", params: { sportId: "1" }, body: { skillLevel: "expert" } };
   const res = fakeRes();
   await updateMyProfileSportSkill(req, res);
   assert.equal(res.statusCode, 400);
 });
 
-test("PUT rejects a capitalized skillLevel (\"Beginner\") — no silent case coercion", async () => {
+test('PUT rejects a capitalized skillLevel ("Beginner") — no silent case coercion', async () => {
   const req = { userId: "u1", params: { sportId: "1" }, body: { skillLevel: "Beginner" } };
   const res = fakeRes();
   await updateMyProfileSportSkill(req, res);

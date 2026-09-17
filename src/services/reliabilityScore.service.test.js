@@ -19,9 +19,8 @@ try {
 }
 
 if (dbReachable) {
-  ({ createMatch, createJoinRequest, respondToJoinRequest, recordMatchAttendance } = await import(
-    "./matches.service.js"
-  ));
+  ({ createMatch, createJoinRequest, respondToJoinRequest, recordMatchAttendance } =
+    await import("./matches.service.js"));
   ({ getReliabilityScore } = await import("./profile.services.js"));
 }
 
@@ -78,7 +77,7 @@ test(
     const userId = await makeUser();
     const score = await getReliabilityScore(userId);
     assert.equal(score, 0);
-  }
+  },
 );
 
 test(
@@ -89,7 +88,7 @@ test(
     await createAndMarkSelf(userId, "attended");
     const score = await getReliabilityScore(userId);
     assert.equal(score, 100);
-  }
+  },
 );
 
 test(
@@ -100,7 +99,7 @@ test(
     await createAndMarkSelf(userId, "late_cancel");
     const score = await getReliabilityScore(userId);
     assert.equal(score, 50);
-  }
+  },
 );
 
 test(
@@ -111,7 +110,7 @@ test(
     await createAndMarkSelf(userId, "no_show");
     const score = await getReliabilityScore(userId);
     assert.equal(score, 0);
-  }
+  },
 );
 
 test(
@@ -126,7 +125,7 @@ test(
     await createAndMarkSelf(userId, "late_cancel");
     const score = await getReliabilityScore(userId);
     assert.equal(score, 90);
-  }
+  },
 );
 
 test(
@@ -141,7 +140,7 @@ test(
     await createAndMarkSelf(userId, "no_show");
     const score = await getReliabilityScore(userId);
     assert.equal(score, 70);
-  }
+  },
 );
 
 test(
@@ -158,7 +157,7 @@ test(
 
     await recordMatchAttendance(matchId, userId, [{ userId, status: "late_cancel" }]);
     assert.equal(await getReliabilityScore(userId), 50);
-  }
+  },
 );
 
 test(
@@ -181,7 +180,9 @@ test(
     });
     const { joinRequest } = await createJoinRequest(markedMatch.id, joinerId);
     await respondToJoinRequest(joinRequest.id, creatorId, "accept");
-    await recordMatchAttendance(markedMatch.id, creatorId, [{ userId: joinerId, status: "attended" }]);
+    await recordMatchAttendance(markedMatch.id, creatorId, [
+      { userId: joinerId, status: "attended" },
+    ]);
 
     // ...and is ALSO an accepted participant of a second match the creator
     // never records attendance for. That second, unmarked match must not
@@ -203,7 +204,7 @@ test(
 
     const score = await getReliabilityScore(joinerId);
     assert.equal(score, 100, "the unmarked match must not affect the average");
-  }
+  },
 );
 
 test(
@@ -218,7 +219,7 @@ test(
 
     assert.equal(await getReliabilityScore(userA), 0);
     assert.equal(await getReliabilityScore(userB), 100);
-  }
+  },
 );
 
 test(
@@ -236,5 +237,5 @@ test(
 
     const rows = await sql`SELECT reliability_score FROM profiles WHERE user_id = ${userId}`;
     assert.equal(Number(rows[0].reliability_score), 66.67);
-  }
+  },
 );

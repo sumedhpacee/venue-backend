@@ -87,13 +87,14 @@ export const getMyProfileStats = async (req, res) => {
   }
 
   try {
-    const [matchesPlayed, myGroups, reliabilityScore, mvpCount, competitiveRatings] = await Promise.all([
-      getMatchesPlayedCount(userId),
-      getMyGroups(userId),
-      getReliabilityScore(userId),
-      getMvpCount(userId),
-      getMyCompetitiveRatings(userId),
-    ]);
+    const [matchesPlayed, myGroups, reliabilityScore, mvpCount, competitiveRatings] =
+      await Promise.all([
+        getMatchesPlayedCount(userId),
+        getMyGroups(userId),
+        getReliabilityScore(userId),
+        getMvpCount(userId),
+        getMyCompetitiveRatings(userId),
+      ]);
 
     return res.json({
       matchesPlayed,
@@ -103,7 +104,12 @@ export const getMyProfileStats = async (req, res) => {
       competitiveRatings,
     });
   } catch (err) {
-    return sendUnexpectedError(res, "Get profile stats error", err, "Failed to fetch profile stats");
+    return sendUnexpectedError(
+      res,
+      "Get profile stats error",
+      err,
+      "Failed to fetch profile stats",
+    );
   }
 };
 
@@ -133,7 +139,7 @@ export const getMyProfileMatchesPreview = async (req, res) => {
       res,
       "Get profile matches preview error",
       err,
-      "Failed to fetch matches preview"
+      "Failed to fetch matches preview",
     );
   }
 };
@@ -175,9 +181,7 @@ export const updateMyProfile = async (req, res) => {
   // updateProfileFields's COALESCE). Present (including explicit null) ->
   // must be a valid positive finite number, no silent coercion of strings.
   if (travelRadiusKm !== undefined && !isValidTravelRadiusKm(travelRadiusKm)) {
-    return res
-      .status(400)
-      .json({ error: "travelRadiusKm must be a finite number greater than 0" });
+    return res.status(400).json({ error: "travelRadiusKm must be a finite number greater than 0" });
   }
 
   try {
@@ -368,10 +372,10 @@ export const deleteProfilePhoto = async (req, res) => {
  */
 export const uploadGalleryPhotos = async (
   files,
-  uploadFn = uploadBufferToCloudinaryWithPublicId
+  uploadFn = uploadBufferToCloudinaryWithPublicId,
 ) => {
   const results = await Promise.allSettled(
-    (files || []).map((file) => uploadFn(file.buffer, "pacee/gallery_photos"))
+    (files || []).map((file) => uploadFn(file.buffer, "pacee/gallery_photos")),
   );
 
   const uploaded = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
@@ -463,7 +467,12 @@ export const reorderMyProfilePhotos = async (req, res) => {
         .status(400)
         .json({ error: "order must include every one of your current photos exactly once" });
     }
-    return sendUnexpectedError(res, "Reorder profile photos error", err, "Failed to reorder photos");
+    return sendUnexpectedError(
+      res,
+      "Reorder profile photos error",
+      err,
+      "Failed to reorder photos",
+    );
   }
 };
 
@@ -500,7 +509,12 @@ export const getMyProfilePlayingAreas = async (req, res) => {
     const areas = await getProfilePlayingAreas(req.userId);
     return res.json({ areas });
   } catch (err) {
-    return sendUnexpectedError(res, "Get playing areas error", err, "Failed to fetch playing areas");
+    return sendUnexpectedError(
+      res,
+      "Get playing areas error",
+      err,
+      "Failed to fetch playing areas",
+    );
   }
 };
 
@@ -520,7 +534,9 @@ export const addMyProfilePlayingArea = async (req, res) => {
     return res.status(400).json({ error: "latitude must be a finite number between -90 and 90" });
   }
   if (!isValidLongitude(longitude)) {
-    return res.status(400).json({ error: "longitude must be a finite number between -180 and 180" });
+    return res
+      .status(400)
+      .json({ error: "longitude must be a finite number between -180 and 180" });
   }
 
   try {
@@ -561,7 +577,9 @@ export const updateMyProfilePlayingArea = async (req, res) => {
     return res.status(400).json({ error: "latitude must be a finite number between -90 and 90" });
   }
   if (longitude !== undefined && !isValidLongitude(longitude)) {
-    return res.status(400).json({ error: "longitude must be a finite number between -180 and 180" });
+    return res
+      .status(400)
+      .json({ error: "longitude must be a finite number between -180 and 180" });
   }
 
   try {
@@ -575,7 +593,12 @@ export const updateMyProfilePlayingArea = async (req, res) => {
     }
     return res.json({ area });
   } catch (err) {
-    return sendUnexpectedError(res, "Update playing area error", err, "Failed to update playing area");
+    return sendUnexpectedError(
+      res,
+      "Update playing area error",
+      err,
+      "Failed to update playing area",
+    );
   }
 };
 
@@ -592,7 +615,12 @@ export const deleteMyProfilePlayingArea = async (req, res) => {
     }
     return res.json({ message: "Playing area removed" });
   } catch (err) {
-    return sendUnexpectedError(res, "Delete playing area error", err, "Failed to remove playing area");
+    return sendUnexpectedError(
+      res,
+      "Delete playing area error",
+      err,
+      "Failed to remove playing area",
+    );
   }
 };
 
@@ -628,7 +656,7 @@ export const reorderMyProfilePlayingAreas = async (req, res) => {
       res,
       "Reorder playing areas error",
       err,
-      "Failed to reorder playing areas"
+      "Failed to reorder playing areas",
     );
   }
 };
@@ -684,7 +712,11 @@ export const addMyProfileAvailabilityWindow = async (req, res) => {
   }
 
   try {
-    const window = await addProfileAvailabilityWindow(req.userId, { dayOfWeek, startTime, endTime });
+    const window = await addProfileAvailabilityWindow(req.userId, {
+      dayOfWeek,
+      startTime,
+      endTime,
+    });
     return res.status(201).json({ window });
   } catch (err) {
     if (err.message === "OVERLAP") {
@@ -692,7 +724,12 @@ export const addMyProfileAvailabilityWindow = async (req, res) => {
         .status(400)
         .json({ error: "This window overlaps an existing availability window for that day" });
     }
-    return sendUnexpectedError(res, "Add availability error", err, "Failed to add availability window");
+    return sendUnexpectedError(
+      res,
+      "Add availability error",
+      err,
+      "Failed to add availability window",
+    );
   }
 };
 
@@ -761,7 +798,7 @@ export const updateMyProfileAvailabilityWindow = async (req, res) => {
       res,
       "Update availability error",
       err,
-      "Failed to update availability window"
+      "Failed to update availability window",
     );
   }
 };
@@ -783,7 +820,7 @@ export const deleteMyProfileAvailabilityWindow = async (req, res) => {
       res,
       "Delete availability error",
       err,
-      "Failed to remove availability window"
+      "Failed to remove availability window",
     );
   }
 };
@@ -796,8 +833,7 @@ export const deleteMyProfileAvailabilityWindow = async (req, res) => {
 
 const VALID_SPORT_SKILL_LEVELS = ["beginner", "intermediate", "advanced"];
 
-const isValidSportSkillLevel = (v) =>
-  typeof v === "string" && VALID_SPORT_SKILL_LEVELS.includes(v);
+const isValidSportSkillLevel = (v) => typeof v === "string" && VALID_SPORT_SKILL_LEVELS.includes(v);
 
 /**
  * Parses a route param expected to be a positive integer sport id. Returns
@@ -852,7 +888,12 @@ export const updateMyProfileSportSkill = async (req, res) => {
     if (err.message === "SPORT_NOT_SELECTED") {
       return res.status(400).json({ error: "Select this sport before rating it" });
     }
-    return sendUnexpectedError(res, "Update sport skill error", err, "Failed to update sport skill");
+    return sendUnexpectedError(
+      res,
+      "Update sport skill error",
+      err,
+      "Failed to update sport skill",
+    );
   }
 };
 
@@ -874,7 +915,12 @@ export const deleteMyProfileSportSkill = async (req, res) => {
     }
     return res.json({ message: "Sport skill removed" });
   } catch (err) {
-    return sendUnexpectedError(res, "Delete sport skill error", err, "Failed to remove sport skill");
+    return sendUnexpectedError(
+      res,
+      "Delete sport skill error",
+      err,
+      "Failed to remove sport skill",
+    );
   }
 };
 

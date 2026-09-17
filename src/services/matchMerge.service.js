@@ -34,7 +34,7 @@ const resolveGroup = async (groupId) => {
   `;
   if (convRows.length > 0) {
     return {
-      id: convRows[0].id,        // this IS the conversationId
+      id: convRows[0].id, // this IS the conversationId
       name: convRows[0].name,
       memberCount: convRows[0].member_count,
       conversationId: convRows[0].id,
@@ -138,7 +138,7 @@ export const createMergeRequest = async (matchId, requesterId, groupId, message 
     id: rows[0].id,
     matchId: rows[0].match_id,
     requesterId: rows[0].requester_id,
-    groupId,                         // original ID passed by client
+    groupId, // original ID passed by client
     conversationId,
     groupName: group.name,
     groupMemberCount: group.memberCount,
