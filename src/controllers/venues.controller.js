@@ -2,6 +2,8 @@ import {
   getVenueById,
   getSlotsForVenue,
   listVenues,
+  listAmenities,
+  listVenueCities,
   createVenue,
   updateVenue,
   softDeleteVenue,
@@ -10,12 +12,43 @@ import {
 import { uploadBufferToCloudinary, destroyCloudinaryUrls } from "../utils/cloudinary.js";
 import { sendUnexpectedError } from "../utils/errorResponse.js";
 
+const VENUE_TYPES = ["indoor", "outdoor", "both"];
+
 /**
- * GET /api/v1/venues?city=...
+ * GET /api/v1/venues?city=&sport=&priceRange=&minRating=&lat=&lng=&radius=&amenities=&venueType=&availableDate=&availableFrom=&availableTo=&search=
+ *
+ * See docs above router.get("/", ...) in venues.routes.js for the full documented contract.
  */
 export const getVenues = async (req, res) => {
   try {
-    const { city, sport, priceRange, minRating, lat, lng, radius } = req.query;
+    const {
+      city,
+      sport,
+      priceRange,
+      minRating,
+      lat,
+      lng,
+      radius,
+      amenities,
+      venueType,
+      availableDate,
+      availableFrom,
+      availableTo,
+      search,
+    } = req.query;
+
+    // Explicit, fail-fast validation: malformed input must be rejected with a 400, not
+    // silently coerced into a filter condition that matches nothing (the previously
+    // confirmed bug — parseFloat("abc") is NaN, and `rating >= NaN` is always false in
+    // Postgres, returning an empty result set with no indication anything was wrong).
+    let minRatingVal;
+    if (minRating !== undefined) {
+      const n = Number(minRating);
+      if (!Number.isFinite(n)) {
+        return res.status(400).json({ error: "minRating must be a number" });
+      }
+      minRatingVal = n;
+    }
 
     // Distance is opt-in: both lat and lng must be present and numeric.
     let coords = {};
@@ -31,10 +64,75 @@ export const getVenues = async (req, res) => {
       // Partial coords (only one present) are silently ignored.
     }
 
-    const venues = await listVenues({ city, sport, priceRange, minRating, ...coords });
+    if (venueType !== undefined && !VENUE_TYPES.includes(venueType)) {
+      return res.status(400).json({ error: `venueType must be one of: ${VENUE_TYPES.join(", ")}` });
+    }
+
+    // Comma-separated list, e.g. "parking,washroom" — trimmed/lowercased/deduped in the
+    // service layer; an empty/whitespace-only value here is treated as "no filter".
+    const amenityKeys =
+      typeof amenities === "string" && amenities.trim()
+        ? amenities
+            .split(",")
+            .map((a) => a.trim())
+            .filter(Boolean)
+        : undefined;
+
+    if (availableDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(availableDate)) {
+      return res.status(400).json({ error: "availableDate must be YYYY-MM-DD" });
+    }
+    if (availableFrom !== undefined && !TIME_RE.test(availableFrom)) {
+      return res.status(400).json({ error: "availableFrom must be HH:MM" });
+    }
+    if (availableTo !== undefined && !TIME_RE.test(availableTo)) {
+      return res.status(400).json({ error: "availableTo must be HH:MM" });
+    }
+    if ((availableFrom !== undefined || availableTo !== undefined) && availableDate === undefined) {
+      return res
+        .status(400)
+        .json({ error: "availableDate is required when availableFrom or availableTo is set" });
+    }
+
+    const venues = await listVenues({
+      city,
+      sport,
+      priceRange,
+      minRating: minRatingVal,
+      ...coords,
+      amenities: amenityKeys,
+      venueType,
+      availableDate,
+      availableFrom,
+      availableTo,
+      search,
+    });
     return res.json({ venues });
   } catch (err) {
     return sendUnexpectedError(res, "Get venues error", err, "Failed to fetch venues");
+  }
+};
+
+/**
+ * GET /api/v1/venues/amenities
+ */
+export const getAmenities = async (req, res) => {
+  try {
+    const amenities = await listAmenities();
+    return res.json({ amenities });
+  } catch (err) {
+    return sendUnexpectedError(res, "Get amenities error", err, "Failed to fetch amenities");
+  }
+};
+
+/**
+ * GET /api/v1/venues/cities
+ */
+export const getCities = async (req, res) => {
+  try {
+    const cities = await listVenueCities();
+    return res.json({ cities });
+  } catch (err) {
+    return sendUnexpectedError(res, "Get venue cities error", err, "Failed to fetch cities");
   }
 };
 
