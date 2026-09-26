@@ -9,12 +9,21 @@ const BUSINESS_TZ = "Asia/Kolkata";
  * @param {string} [filters.city]
  * @param {string} [filters.sport]
  * @param {string} [filters.priceRange] - "budget" | "mid" | "premium"
- * @param {string} [filters.minRating]  - "3.5" | "4.0" | "4.5"
+ * @param {number|string} [filters.minRating] - already validated to a finite number by the
+ *   controller; a raw string is still accepted (and safely re-validated here) for callers
+ *   that go directly through the service, e.g. tests.
+ * @param {string[]} [filters.amenities] - amenity keys; venue must have ALL of them
+ * @param {string} [filters.venueType] - "indoor" | "outdoor" | "both"
+ * @param {string} [filters.availableDate] - "YYYY-MM-DD"
+ * @param {string} [filters.availableFrom] - "HH:MM", defaults to start of day
+ * @param {string} [filters.availableTo] - "HH:MM", defaults to end of day
+ * @param {string} [filters.search] - matched against name/address/city
  */
 export const listVenues = async (filters = {}) => {
-  const { city, sport, priceRange, minRating } = filters;
+  const { city, sport, priceRange, search } = filters;
   const trimmedCity = typeof city === "string" && city.trim() ? city.trim() : null;
   const trimmedSport = typeof sport === "string" && sport.trim() ? sport.trim() : null;
+  const trimmedSearch = typeof search === "string" && search.trim() ? search.trim() : null;
 
   let maxPrice = null;
   let minPrice = null;
@@ -22,7 +31,18 @@ export const listVenues = async (filters = {}) => {
   else if (priceRange === "mid") maxPrice = 1000;
   else if (priceRange === "premium") minPrice = 1000;
 
-  const minRatingVal = minRating ? parseFloat(minRating) : null;
+  // Defensive re-validation independent of the controller's own check (see
+  // venues.controller.js) — a direct caller (tests, another future route) must not be able
+  // to smuggle a non-finite value into `>= NaN`, which Postgres treats as "greater than
+  // everything" (i.e. never true), silently returning zero rows instead of erroring or
+  // behaving as "no filter". Invalid input here is treated as "no filter" rather than
+  // thrown, since the controller is the layer responsible for rejecting the request with a
+  // 400 — this is a safety net, not the primary validation path.
+  const parsedMinRating =
+    filters.minRating !== undefined && filters.minRating !== null && filters.minRating !== ""
+      ? Number(filters.minRating)
+      : null;
+  const minRatingVal = Number.isFinite(parsedMinRating) ? parsedMinRating : null;
 
   // Empty / whitespace-only / nullish coords are "absent", but a real 0 (equator /
   // prime meridian) is valid.
@@ -42,6 +62,24 @@ export const listVenues = async (filters = {}) => {
   const radiusKm =
     hasCoords && Number.isFinite(radiusNum) && radiusNum > 0 ? Math.min(radiusNum, 500) : null;
 
+  // Amenities: "venue has ALL selected amenities" (AND semantics per product spec).
+  const amenityKeys = Array.isArray(filters.amenities)
+    ? [...new Set(filters.amenities.map((a) => String(a).trim().toLowerCase()).filter(Boolean))]
+    : [];
+  const hasAmenityFilter = amenityKeys.length > 0;
+
+  // Indoor → indoor + both, Outdoor → outdoor + both, unset/"both" → no restriction.
+  let venueTypeValues = null;
+  if (filters.venueType === "indoor") venueTypeValues = ["indoor", "both"];
+  else if (filters.venueType === "outdoor") venueTypeValues = ["outdoor", "both"];
+
+  // Availability is opt-in on the date: without a date, from/to are meaningless and are
+  // ignored (mirrors the "radius without coords" precedent already established above).
+  const hasAvailabilityFilter =
+    typeof filters.availableDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(filters.availableDate);
+  const availableFromTime = filters.availableFrom || "00:00";
+  const availableToTime = filters.availableTo || "23:59";
+
   const rows = await sql`
     SELECT * FROM (
       SELECT
@@ -52,6 +90,11 @@ export const listVenues = async (filters = {}) => {
         COALESCE(ROUND(AVG(vf.rating), 1), 0)::double precision AS rating,
         v.images,
         v.city,
+        v.venue_type,
+        -- FILTER excludes the single NULL row a venue with zero amenities produces via
+        -- the LEFT JOIN below, so it gets '[]' not '[null]'. DISTINCT guards against the
+        -- same row fanning out further via the unrelated sport/feedback LEFT JOINs.
+        COALESCE(JSON_AGG(DISTINCT am.name) FILTER (WHERE am.name IS NOT NULL), '[]') AS amenities,
         -- Informational venue-level count of free bookable hours today: priced
         -- hourly slots within open/close, minus hours already booked. bookings are
         -- per-sport, so we count DISTINCT booked hours (an hour booked by two sports
@@ -105,8 +148,10 @@ export const listVenues = async (filters = {}) => {
       LEFT JOIN venue_sports vs ON vs.venue_id = v.id
       LEFT JOIN sports s ON s.id = vs.sport_id
       LEFT JOIN venue_feedback vf ON vf.venue_id = v.id
+      LEFT JOIN venue_amenities va ON va.venue_id = v.id
+      LEFT JOIN amenities am ON am.id = va.amenity_id
       WHERE v.deleted_at IS NULL
-        ${trimmedCity ? sql`AND v.city = ${trimmedCity}` : sql``}
+        ${trimmedCity ? sql`AND LOWER(v.city) = LOWER(${trimmedCity})` : sql``}
         ${
           trimmedSport
             ? sql`AND EXISTS (
@@ -115,6 +160,61 @@ export const listVenues = async (filters = {}) => {
           JOIN sports s2 ON s2.id = vs2.sport_id
           WHERE vs2.venue_id = v.id
             AND LOWER(s2.name) = LOWER(${trimmedSport})
+        )`
+            : sql``
+        }
+        ${venueTypeValues ? sql`AND v.venue_type = ANY(${venueTypeValues}::text[])` : sql``}
+        ${
+          hasAmenityFilter
+            ? // "Venue has ALL selected amenities": count of this venue's amenities that
+              // match the requested set must equal the size of the requested set. A venue
+              // offering additional, non-requested amenities still matches.
+              sql`AND (
+          SELECT COUNT(DISTINCT a2.key)
+          FROM venue_amenities va2
+          JOIN amenities a2 ON a2.id = va2.amenity_id
+          WHERE va2.venue_id = v.id
+            AND a2.key = ANY(${amenityKeys}::text[])
+        ) = ${amenityKeys.length}`
+            : sql``
+        }
+        ${
+          hasAvailabilityFilter
+            ? // Mirrors getSlotsForVenue's own definition of "available" (priced hour,
+              // within open/close, not booked — respecting the same stale-pending-payment
+              // grace period) so the filter can never claim a venue is available when the
+              // per-venue slots endpoint would show every hour in that window as taken.
+              sql`AND EXISTS (
+          SELECT 1
+          FROM generate_series(0, 23) AS g(h)
+          WHERE make_time(g.h, 0, 0) >= GREATEST(v.open_time, ${availableFromTime}::time)
+            AND make_time(g.h + 1, 0, 0) <= LEAST(v.close_time, ${availableToTime}::time)
+            AND EXISTS (
+              SELECT 1 FROM venue_pricing vp3
+              WHERE vp3.venue_id = v.id
+                AND make_time(g.h, 0, 0) >= vp3.start_time
+                AND make_time(g.h, 0, 0) < vp3.end_time
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM bookings b
+              WHERE b.venue_id = v.id
+                AND b.booking_date = ${filters.availableDate}
+                AND b.start_time = make_time(g.h, 0, 0)
+                AND b.status != 'cancelled'
+                AND (
+                  b.payment_status != 'pending'
+                  OR b.created_at >= NOW() - (${STALE_PENDING_GRACE_MINUTES} * INTERVAL '1 minute')
+                )
+            )
+        )`
+            : sql``
+        }
+        ${
+          trimmedSearch
+            ? sql`AND (
+          v.name ILIKE ${"%" + trimmedSearch + "%"}
+          OR v.address ILIKE ${"%" + trimmedSearch + "%"}
+          OR v.city ILIKE ${"%" + trimmedSearch + "%"}
         )`
             : sql``
         }
@@ -135,11 +235,42 @@ export const listVenues = async (filters = {}) => {
     city: r.city,
     images: r.images ?? [],
     sport: r.sport,
+    venueType: r.venue_type,
+    // Both driver backends (Neon HTTP in prod, pg in tests/local — see config/db.js)
+    // auto-parse a `json` column into a JS value, but this stays defensive against either
+    // returning the raw text representation instead.
+    amenities: Array.isArray(r.amenities)
+      ? r.amenities
+      : typeof r.amenities === "string"
+        ? JSON.parse(r.amenities)
+        : [],
     rating: Number(r.rating),
     availableSlots: Number(r.available_slots),
     price: r.price == null ? null : Number(r.price),
     distance: r.distance == null ? null : Number(r.distance),
   }));
+};
+
+/**
+ * The canonical amenity list the mobile app renders as filter chips — a single source of
+ * truth (this table) rather than a hardcoded client-side list, so adding a new amenity is a
+ * data change, not an app release.
+ */
+export const listAmenities = async () => {
+  const rows = await sql`SELECT key, name FROM amenities ORDER BY name ASC`;
+  return rows.map((r) => ({ key: r.key, name: r.name }));
+};
+
+/**
+ * Distinct active-venue cities, for a controlled city picker (not a free-text field) — this
+ * must be independent of any currently-applied venue filters (including city itself), or
+ * selecting a city would collapse the picker's own option list down to just that one city.
+ */
+export const listVenueCities = async () => {
+  const rows = await sql`
+    SELECT DISTINCT city FROM venues WHERE deleted_at IS NULL ORDER BY city ASC
+  `;
+  return rows.map((r) => r.city);
 };
 
 export const getSlotsForVenue = async (venueId, sportId, date) => {
@@ -214,7 +345,7 @@ export const getSlotsForVenue = async (venueId, sportId, date) => {
  * @returns {Promise<object | null>}
  */
 export const getVenueById = async (id) => {
-  const [rows, sportsRows, pricingRows] = await Promise.all([
+  const [rows, sportsRows, pricingRows, amenitiesRows] = await Promise.all([
     sql`
       SELECT
         v.name,
@@ -225,6 +356,7 @@ export const getVenueById = async (id) => {
         v.description,
         v.open_time,
         v.close_time,
+        v.venue_type,
         (SELECT COUNT(*)::int FROM venue_feedback vf WHERE vf.venue_id = v.id) AS total_feedback,
         COALESCE(
           (SELECT ROUND(AVG(vf.rating), 1)::double precision
@@ -258,6 +390,19 @@ export const getVenueById = async (id) => {
       WHERE venue_id = ${id}
       ORDER BY start_time ASC
     `,
+    // Own parallel query, same shape/reasoning as sportsRows above — a venue's amenities
+    // are fetched independently of the main row rather than JSON_AGG'd into it, so there is
+    // no join fan-out to guard against here at all (unlike listVenues, which aggregates
+    // amenities alongside sports/feedback in one fanning-out GROUP BY). Returns the same
+    // amenity NAME strings listVenues exposes, for one consistent `amenities: string[]`
+    // API shape across both endpoints.
+    sql`
+      SELECT am.name
+      FROM venue_amenities va
+      JOIN amenities am ON am.id = va.amenity_id
+      WHERE va.venue_id = ${id}
+      ORDER BY am.name
+    `,
   ]);
 
   const r = rows[0];
@@ -272,6 +417,7 @@ export const getVenueById = async (id) => {
     description: r.description,
     openTime: r.open_time,
     closeTime: r.close_time,
+    venueType: r.venue_type,
     totalFeedback: Number(r.total_feedback),
     averageFeedback: Number(r.average_feedback),
     price: r.price != null ? Number(r.price) : null,
@@ -281,6 +427,7 @@ export const getVenueById = async (id) => {
       endTime: String(p.end_time).slice(0, 5),
       price: Number(p.price),
     })),
+    amenities: amenitiesRows.map((a) => a.name),
   };
 };
 
