@@ -7,6 +7,11 @@ import venuesRoutes from "./routes/venues.routes.js";
 import bookingsRoutes from "./routes/bookings.routes.js";
 import { sql } from "./config/db.js";
 
+// ── PACEE-Venue dashboard module ─────────────────────────────
+// All venue-owner (organisation) API routes live here.
+// Completely isolated from the consumer-app routes above.
+import venueModuleRoutes from "./pacee-venue/index.js";
+
 const app = express();
 
 app.use(
@@ -53,9 +58,15 @@ app.get("/", async (req, res) => {
   res.status(statusCode).json(health);
 });
 
+// ── Consumer-app routes (PACEE main app) ────────────────────
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/profile", profileRoutes);
 app.use("/api/v1/venues", venuesRoutes);
 app.use("/api/v1/bookings", bookingsRoutes);
+
+// ── PACEE-Venue dashboard routes ─────────────────────────────
+// Isolated module for the venue owner / organisation dashboard.
+// Base path: /api/v1/venue-dashboard
+app.use("/api/v1/venue-dashboard", venueModuleRoutes);
 
 export default app;
