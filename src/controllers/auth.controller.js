@@ -1,3 +1,4 @@
+import { sql } from "../config/db.js";
 import { verifyFirebaseIdToken } from "../config/firebase-admin.js";
 import {
   upsertUser,
@@ -36,6 +37,11 @@ export const syncUser = async (req, res) => {
         provider || (decoded.firebase?.sign_in_provider === "google.com" ? "google" : "email"),
     });
 
+    const venueCheck = await sql`
+      SELECT id FROM venues WHERE owner_id = ${result.id} AND deleted_at IS NULL LIMIT 1;
+    `;
+    const hasVenue = venueCheck.length > 0;
+
     return res.json({
       user: {
         id: result.id,
@@ -47,9 +53,13 @@ export const syncUser = async (req, res) => {
         provider: result.provider,
         onboardingStep: result.onboarding_step,
         emailVerified: result.email_verified,
+        role: result.role,
+        hasVenue,
       },
       isNewUser: result.isNewUser,
+      hasVenue,
     });
+
   } catch (err) {
     console.error("Sync user error:", err);
     return res.status(500).json({ error: err.message || "Failed to sync user" });

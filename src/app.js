@@ -12,14 +12,20 @@ const app = express();
 app.use(
   cors({
     origin: [
-      "http://localhost:3000", // local dev
-      "https://pacee.in", // production
-      "https://www.pacee.in", // production www
+      "http://localhost:3000",
+      "http://localhost:3001",
+      "http://localhost:3002",
+      "http://127.0.0.1:3000",
+      "http://127.0.0.1:3001",
+      "http://127.0.0.1:3002",
+      "https://pacee.in",
+      "https://www.pacee.in",
       "https://pacee-backend.onrender.com",
       "https://pacee-backend.onrender.com/",
     ],
     credentials: true,
   }),
+
 );
 
 app.use(express.json());

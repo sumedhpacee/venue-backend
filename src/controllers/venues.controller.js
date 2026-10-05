@@ -1,4 +1,104 @@
-import { getVenueById, getSlotsForVenue, listVenues } from "../services/venues.service.js";
+import {
+  getVenueById,
+  getSlotsForVenue,
+  listVenues,
+  getAllSports,
+  createVenue,
+  getMyVenues,
+} from "../services/venues.service.js";
+
+/**
+ * GET /api/v1/venues/sports
+ * Returns list of available sports for venue creation and filtering.
+ */
+export const getSports = async (req, res) => {
+  try {
+    const sports = await getAllSports();
+    return res.json({ sports });
+  } catch (err) {
+    console.error("Get sports error:", err);
+    return res.status(500).json({ error: "Failed to fetch sports" });
+  }
+};
+
+/**
+ * GET /api/v1/venues/mine
+ * Returns venues owned by authenticated user.
+ */
+export const getMyVenuesController = async (req, res) => {
+  const userId = req.userId;
+  if (!userId) {
+    return res.status(401).json({ error: "Unauthorized. Please login." });
+  }
+
+  try {
+    const venues = await getMyVenues(userId);
+    return res.json({ venues, hasVenue: venues.length > 0 });
+  } catch (err) {
+    console.error("Get my venues error:", err);
+    return res.status(500).json({ error: err.message || "Failed to fetch user venues" });
+  }
+};
+
+/**
+ * POST /api/v1/venues
+ * Creates first venue or new venue for the organization.
+ */
+export const createVenueController = async (req, res) => {
+  const userId = req.userId;
+  if (!userId) {
+    return res.status(401).json({ error: "Unauthorized. Please login." });
+  }
+
+  const {
+    name,
+    city,
+    state,
+    address,
+    phone,
+    sports,
+    openTime,
+    closeTime,
+    venueType,
+    description,
+    location,
+  } = req.body;
+
+  if (!name || !name.trim()) {
+    return res.status(400).json({ error: "Venue name is required" });
+  }
+  if (!city || !city.trim()) {
+    return res.status(400).json({ error: "City is required" });
+  }
+  if (!sports || !Array.isArray(sports) || sports.length === 0) {
+    return res.status(400).json({ error: "At least one available sport is required" });
+  }
+
+  try {
+    const venues = await createVenue(userId, {
+      name: name.trim(),
+      city: city.trim(),
+      state: state?.trim(),
+      address: address?.trim(),
+      phone: phone?.trim(),
+      sports,
+      openTime,
+      closeTime,
+      venueType,
+      description,
+      location,
+    });
+
+    return res.status(201).json({
+      message: "Venue created successfully",
+      venue: venues[0] || null,
+      venues,
+    });
+  } catch (err) {
+    console.error("Create venue error:", err);
+    return res.status(500).json({ error: err.message || "Failed to create venue" });
+  }
+};
 
 /**
  * GET /api/v1/venues?city=...
@@ -69,3 +169,4 @@ export const getVenueSlots = async (req, res) => {
     return res.status(500).json({ error: err.message || "Failed to fetch slots" });
   }
 };
+

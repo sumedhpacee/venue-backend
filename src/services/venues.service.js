@@ -190,3 +190,141 @@ export const getVenueById = async (id) => {
     sports: sportsRows.map((s) => ({ id: s.id, name: s.name })),
   };
 };
+
+export const getAllSports = async () => {
+  const rows = await sql`
+    SELECT id, name FROM sports ORDER BY id ASC;
+  `;
+  return rows;
+};
+
+export const createVenue = async (
+  ownerUserId,
+  {
+    name,
+    city,
+    state,
+    address,
+    phone,
+    sports = [],
+    openTime = "06:00:00",
+    closeTime = "23:00:00",
+    venueType = "both",
+    description = "",
+    location = null,
+  }
+) => {
+  const locX = Number(location?.x ?? location?.lng ?? 73.8567);
+  const locY = Number(location?.y ?? location?.lat ?? 18.5204);
+
+  const formattedOpenTime =
+    openTime && openTime.length === 5 ? `${openTime}:00` : openTime || "06:00:00";
+  const formattedCloseTime =
+    closeTime && closeTime.length === 5 ? `${closeTime}:00` : closeTime || "23:00:00";
+
+  const venueRows = await sql`
+    INSERT INTO venues (
+      name,
+      city,
+      state,
+      address,
+      phone,
+      location,
+      open_time,
+      close_time,
+      venue_type,
+      description,
+      owner_id,
+      created_at
+    ) VALUES (
+      ${name},
+      ${city},
+      ${state || null},
+      ${address || null},
+      ${phone || null},
+      point(${locX}, ${locY}),
+      ${formattedOpenTime}::time,
+      ${formattedCloseTime}::time,
+      ${venueType || "both"},
+      ${description || null},
+      ${ownerUserId},
+      NOW()
+    )
+    RETURNING *;
+  `;
+
+  const venue = venueRows[0];
+
+  if (Array.isArray(sports) && sports.length > 0) {
+    for (const sport of sports) {
+      let sportId = typeof sport === "number" ? sport : parseInt(sport, 10);
+      if (isNaN(sportId)) {
+        const sRow = await sql`SELECT id FROM sports WHERE LOWER(name) = LOWER(${sport}) LIMIT 1`;
+        if (sRow[0]) sportId = sRow[0].id;
+      }
+      if (sportId && !isNaN(sportId)) {
+        await sql`
+          INSERT INTO venue_sports (venue_id, sport_id)
+          VALUES (${venue.id}, ${sportId})
+          ON CONFLICT (venue_id, sport_id) DO NOTHING;
+        `;
+      }
+    }
+  }
+
+  // Update user's role to organization and onboarding_step to 9
+  await sql`
+    UPDATE users
+    SET role = 'organization', onboarding_step = 9, updated_at = NOW()
+    WHERE id = ${ownerUserId};
+  `;
+
+  return getMyVenues(ownerUserId);
+};
+
+export const getMyVenues = async (ownerUserId) => {
+  const rows = await sql`
+    SELECT 
+      v.id,
+      v.name,
+      v.address,
+      v.city,
+      v.state,
+      v.phone,
+      v.open_time,
+      v.close_time,
+      v.venue_type,
+      v.description,
+      v.created_at,
+      v.location,
+      COALESCE(
+        json_agg(
+          json_build_object('id', s.id, 'name', s.name)
+        ) FILTER (WHERE s.id IS NOT NULL),
+        '[]'
+      ) AS sports
+    FROM venues v
+    LEFT JOIN venue_sports vs ON vs.venue_id = v.id
+    LEFT JOIN sports s ON s.id = vs.sport_id
+    WHERE v.owner_id = ${ownerUserId} AND v.deleted_at IS NULL
+    GROUP BY v.id
+    ORDER BY v.created_at DESC;
+  `;
+
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    address: r.address,
+    city: r.city,
+    state: r.state,
+    phone: r.phone,
+    openTime: r.open_time,
+    closeTime: r.close_time,
+    venueType: r.venue_type,
+    description: r.description,
+    createdAt: r.created_at,
+    location: r.location,
+    sports: r.sports,
+  }));
+};
+
