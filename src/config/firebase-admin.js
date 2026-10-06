@@ -24,3 +24,34 @@ export const verifyFirebaseIdToken = async (idToken) => {
 
   return admin.auth().verifyIdToken(idToken);
 };
+
+/**
+ * Mint a Firebase custom token for a uid. The client exchanges it via
+ * signInWithCustomToken() to establish a session — used by the phone+password
+ * login flow so the backend can authenticate the user without the client ever
+ * learning the account's email (prevents email enumeration / PII leakage).
+ */
+export const createCustomToken = async (uid) => {
+  if (!admin.apps.length) {
+    throw new Error("Firebase Admin is not configured");
+  }
+
+  return admin.auth().createCustomToken(uid);
+};
+
+/**
+ * Delete a Firebase Auth user outright (Phase P12 — account deletion).
+ * Called as the final, best-effort step after the PACEE account itself has
+ * already been soft-deleted in our own DB — so even if this call fails
+ * (already deleted, transient error), the account is still correctly
+ * deactivated at the application layer via users.deleted_at. This step
+ * exists to make the underlying login credential itself unusable, not as
+ * the sole mechanism blocking access.
+ */
+export const deleteFirebaseUser = async (uid) => {
+  if (!admin.apps.length) {
+    throw new Error("Firebase Admin is not configured");
+  }
+
+  return admin.auth().deleteUser(uid);
+};
