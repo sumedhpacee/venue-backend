@@ -11,20 +11,16 @@
  * ============================================================
  */
 
-import { venueDb } from "../../config/db-venue.js";
+import { resolveVenueAccess } from "../services/venue-access.service.js";
 import {
   getCalendarSlots,
   getMonthOccupancy,
 }                           from "../services/venue-calendar.service.js";
 
-// ─────────────────────────────────────────────────────────────
-// Helper: resolveVenueId
-// ─────────────────────────────────────────────────────────────
-const resolveVenueId = async (userId) => {
-  const rows = await venueDb`
-    SELECT id FROM venues WHERE owner_id = ${userId} AND deleted_at IS NULL LIMIT 1;
-  `;
-  return rows[0]?.id ?? null;
+const resolve = async (req, res) => {
+  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
+  if (!access) { res.status(404).json({ error: "No venue found for this account." }); return null; }
+  return access;
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -38,15 +34,12 @@ const resolveVenueId = async (userId) => {
  */
 export const getDaySlots = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const { date } = req.query;
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return res.status(400).json({ error: "date query param is required (YYYY-MM-DD)" });
     }
-
-    const slots = await getCalendarSlots(venueId, date);
+    const slots = await getCalendarSlots(access.venueId, date);
     return res.json({ slots });
   } catch (err) {
     console.error("Get calendar slots error:", err);
@@ -65,18 +58,14 @@ export const getDaySlots = async (req, res) => {
  */
 export const getMonthView = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const year  = parseInt(req.query.year,  10);
     const month = parseInt(req.query.month, 10);
-
     if (!Number.isFinite(year)  || year  < 2020 || year  > 2100 ||
         !Number.isFinite(month) || month < 1    || month > 12) {
       return res.status(400).json({ error: "Valid year and month (1–12) are required" });
     }
-
-    const occupancy = await getMonthOccupancy(venueId, year, month);
+    const occupancy = await getMonthOccupancy(access.venueId, year, month);
     return res.json({ occupancy });
   } catch (err) {
     console.error("Get month view error:", err);

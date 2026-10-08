@@ -13,7 +13,7 @@
  * ============================================================
  */
 
-import { venueDb } from "../../config/db-venue.js";
+import { resolveVenueAccess } from "../services/venue-access.service.js";
 import {
   getVenueStaff,
   addStaffMember,
@@ -21,14 +21,10 @@ import {
   deactivateStaffMember,
 }                         from "../services/venue-staff.service.js";
 
-// ─────────────────────────────────────────────────────────────
-// Helper: resolveVenueId
-// ─────────────────────────────────────────────────────────────
-const resolveVenueId = async (userId) => {
-  const rows = await venueDb`
-    SELECT id FROM venues WHERE owner_id = ${userId} AND deleted_at IS NULL LIMIT 1;
-  `;
-  return rows[0]?.id ?? null;
+const resolve = async (req, res) => {
+  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
+  if (!access) { res.status(404).json({ error: "No venue found for this account." }); return null; }
+  return access;
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -40,10 +36,8 @@ const resolveVenueId = async (userId) => {
  */
 export const listStaff = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
-    const staff = await getVenueStaff(venueId);
+    const access = await resolve(req, res); if (!access) return;
+    const staff = await getVenueStaff(access.venueId);
     return res.json({ staff });
   } catch (err) {
     console.error("List staff error:", err);
@@ -62,19 +56,11 @@ export const listStaff = async (req, res) => {
  */
 export const addStaff = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const { name, role, phone, email } = req.body;
-
-    if (!name || !name.trim()) {
-      return res.status(400).json({ error: "Staff name is required" });
-    }
-    if (!role || !role.trim()) {
-      return res.status(400).json({ error: "Staff role is required" });
-    }
-
-    const member = await addStaffMember(venueId, { name: name.trim(), role: role.trim(), phone, email });
+    if (!name?.trim()) return res.status(400).json({ error: "Staff name is required" });
+    if (!role?.trim()) return res.status(400).json({ error: "Staff role is required" });
+    const member = await addStaffMember(access.venueId, { name: name.trim(), role: role.trim(), phone, email });
     return res.status(201).json({ member });
   } catch (err) {
     console.error("Add staff error:", err);
@@ -91,17 +77,11 @@ export const addStaff = async (req, res) => {
  */
 export const editStaff = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const staffId = parseInt(req.params.id, 10);
-    if (!Number.isFinite(staffId) || staffId < 1) {
-      return res.status(400).json({ error: "Invalid staff ID" });
-    }
-
+    if (!Number.isFinite(staffId) || staffId < 1) return res.status(400).json({ error: "Invalid staff ID" });
     const { name, role, phone, email } = req.body;
-    const member = await updateStaffMember(staffId, venueId, { name, role, phone, email });
-
+    const member = await updateStaffMember(staffId, access.venueId, { name, role, phone, email });
     if (!member) return res.status(404).json({ error: "Staff member not found" });
     return res.json({ member });
   } catch (err) {
@@ -119,17 +99,11 @@ export const editStaff = async (req, res) => {
  */
 export const removeStaff = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const staffId = parseInt(req.params.id, 10);
-    if (!Number.isFinite(staffId) || staffId < 1) {
-      return res.status(400).json({ error: "Invalid staff ID" });
-    }
-
-    const removed = await deactivateStaffMember(staffId, venueId);
+    if (!Number.isFinite(staffId) || staffId < 1) return res.status(400).json({ error: "Invalid staff ID" });
+    const removed = await deactivateStaffMember(staffId, access.venueId);
     if (!removed) return res.status(404).json({ error: "Staff member not found" });
-
     return res.json({ message: "Staff member removed successfully" });
   } catch (err) {
     console.error("Remove staff error:", err);

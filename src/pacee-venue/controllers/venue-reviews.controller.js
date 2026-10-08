@@ -11,20 +11,16 @@
  * ============================================================
  */
 
-import { venueDb } from "../../config/db-venue.js";
+import { resolveVenueAccess } from "../services/venue-access.service.js";
 import {
   getVenueReviews,
   respondToReview,
 }                        from "../services/venue-reviews.service.js";
 
-// ─────────────────────────────────────────────────────────────
-// Helper: resolveVenueId
-// ─────────────────────────────────────────────────────────────
-const resolveVenueId = async (userId) => {
-  const rows = await venueDb`
-    SELECT id FROM venues WHERE owner_id = ${userId} AND deleted_at IS NULL LIMIT 1;
-  `;
-  return rows[0]?.id ?? null;
+const resolve = async (req, res) => {
+  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
+  if (!access) { res.status(404).json({ error: "No venue found for this account." }); return null; }
+  return access;
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -41,13 +37,10 @@ const resolveVenueId = async (userId) => {
  */
 export const listReviews = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const limit  = Math.min(parseInt(req.query.limit  ?? 20, 10), 100);
     const offset = Math.max(parseInt(req.query.offset ?? 0,  10), 0);
-
-    const result = await getVenueReviews(venueId, { limit, offset });
+    const result = await getVenueReviews(access.venueId, { limit, offset });
     return res.json(result);
   } catch (err) {
     console.error("List reviews error:", err);
@@ -66,22 +59,13 @@ export const listReviews = async (req, res) => {
  */
 export const replyToReview = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const reviewId = parseInt(req.params.id, 10);
-    if (!Number.isFinite(reviewId) || reviewId < 1) {
-      return res.status(400).json({ error: "Invalid review ID" });
-    }
-
+    if (!Number.isFinite(reviewId) || reviewId < 1) return res.status(400).json({ error: "Invalid review ID" });
     const { response } = req.body;
-    if (!response || !response.trim()) {
-      return res.status(400).json({ error: "Response text is required" });
-    }
-
-    const saved = await respondToReview(reviewId, venueId, response.trim());
+    if (!response?.trim()) return res.status(400).json({ error: "Response text is required" });
+    const saved = await respondToReview(reviewId, access.venueId, response.trim());
     if (!saved) return res.status(404).json({ error: "Review not found" });
-
     return res.json({ message: "Response saved successfully" });
   } catch (err) {
     console.error("Reply to review error:", err);

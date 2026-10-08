@@ -11,8 +11,8 @@
  * ============================================================
  */
 
-import express          from "express";
-import { requireAuth }  from "../../middleware/auth.middleware.js";
+import express               from "express";
+import { requireVenueAuth }  from "../../middleware/venue-auth.middleware.js";
 import {
   getDaySlots,
   getMonthView,
@@ -20,7 +20,7 @@ import {
 
 const router = express.Router();
 
-router.use(requireAuth);
+router.use(requireVenueAuth);
 
 router.get("/slots", getDaySlots);
 router.get("/month", getMonthView);

@@ -13,7 +13,7 @@
  * ============================================================
  */
 
-import { venueDb } from "../../config/db-venue.js";
+import { resolveVenueAccess } from "../services/venue-access.service.js";
 import {
   getRevenueReport,
   getSportPopularity,
@@ -21,14 +21,10 @@ import {
   getMonthlySummary,
 }                          from "../services/venue-reports.service.js";
 
-// ─────────────────────────────────────────────────────────────
-// Helper: resolveVenueId
-// ─────────────────────────────────────────────────────────────
-const resolveVenueId = async (userId) => {
-  const rows = await venueDb`
-    SELECT id FROM venues WHERE owner_id = ${userId} AND deleted_at IS NULL LIMIT 1;
-  `;
-  return rows[0]?.id ?? null;
+const resolve = async (req, res) => {
+  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
+  if (!access) { res.status(404).json({ error: "No venue found for this account." }); return null; }
+  return access;
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -53,13 +49,10 @@ const parseDateRange = (query) => {
  */
 export const getRevenue = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const { from, to, error } = parseDateRange(req.query);
     if (error) return res.status(400).json({ error });
-
-    const data = await getRevenueReport(venueId, from, to);
+    const data = await getRevenueReport(access.venueId, from, to);
     return res.json({ data });
   } catch (err) {
     console.error("Revenue report error:", err);
@@ -76,13 +69,10 @@ export const getRevenue = async (req, res) => {
  */
 export const getSports = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const { from, to, error } = parseDateRange(req.query);
     if (error) return res.status(400).json({ error });
-
-    const data = await getSportPopularity(venueId, from, to);
+    const data = await getSportPopularity(access.venueId, from, to);
     return res.json({ data });
   } catch (err) {
     console.error("Sports report error:", err);
@@ -99,13 +89,10 @@ export const getSports = async (req, res) => {
  */
 export const getPeakHoursController = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const { from, to, error } = parseDateRange(req.query);
     if (error) return res.status(400).json({ error });
-
-    const data = await getPeakHours(venueId, from, to);
+    const data = await getPeakHours(access.venueId, from, to);
     return res.json({ data });
   } catch (err) {
     console.error("Peak hours report error:", err);
@@ -126,15 +113,12 @@ export const getPeakHoursController = async (req, res) => {
  */
 export const getMonthly = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const months = Math.min(parseInt(req.query.months ?? 6, 10), 24);
     if (!Number.isFinite(months) || months < 1) {
       return res.status(400).json({ error: "months must be a number between 1 and 24" });
     }
-
-    const data = await getMonthlySummary(venueId, months);
+    const data = await getMonthlySummary(access.venueId, months);
     return res.json({ data });
   } catch (err) {
     console.error("Monthly report error:", err);

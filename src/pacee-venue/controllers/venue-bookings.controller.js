@@ -15,29 +15,17 @@
  * ============================================================
  */
 
-import { venueDb } from "../../config/db-venue.js";
+import { resolveVenueAccess } from "../services/venue-access.service.js";
 import {
   getVenueBookings,
   getBookingById,
   cancelVenueBooking,
 }                          from "../services/venue-bookings.service.js";
 
-// ─────────────────────────────────────────────────────────────
-// Helper: resolveVenueId
-// ─────────────────────────────────────────────────────────────
-/**
- * Returns the venue ID owned by the current user, or null.
- * @param {string} userId
- * @returns {Promise<number|null>}
- */
-const resolveVenueId = async (userId) => {
-  const rows = await venueDb`
-    SELECT id FROM venues
-    WHERE  owner_id  = ${userId}
-      AND  deleted_at IS NULL
-    LIMIT  1;
-  `;
-  return rows[0]?.id ?? null;
+const resolve = async (req, res) => {
+  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
+  if (!access) { res.status(404).json({ error: "No venue found for this account." }); return null; }
+  return access;
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -57,16 +45,11 @@ const resolveVenueId = async (userId) => {
  */
 export const listBookings = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) {
-      return res.status(404).json({ error: "No venue found for this account." });
-    }
-
+    const access = await resolve(req, res); if (!access) return;
     const { status, date, sport } = req.query;
-    const limit  = Math.min(parseInt(req.query.limit  ?? 50, 10), 200); // cap at 200
+    const limit  = Math.min(parseInt(req.query.limit  ?? 50, 10), 200);
     const offset = Math.max(parseInt(req.query.offset ?? 0,  10), 0);
-
-    const result = await getVenueBookings(venueId, { status, date, sport, limit, offset });
+    const result = await getVenueBookings(access.venueId, { status, date, sport, limit, offset });
     return res.json(result);
   } catch (err) {
     console.error("List bookings error:", err);
@@ -83,20 +66,10 @@ export const listBookings = async (req, res) => {
  */
 export const getBooking = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) {
-      return res.status(404).json({ error: "No venue found for this account." });
-    }
-
-    const bookingId = parseInt(req.params.id, 10);
-    if (!Number.isFinite(bookingId) || bookingId < 1) {
-      return res.status(400).json({ error: "Invalid booking ID" });
-    }
-
-    const booking = await getBookingById(bookingId, venueId);
-    if (!booking) {
-      return res.status(404).json({ error: "Booking not found" });
-    }
+    const access = await resolve(req, res); if (!access) return;
+    const bookingId = req.params.id;
+    const booking = await getBookingById(bookingId, access.venueId);
+    if (!booking) return res.status(404).json({ error: "Booking not found" });
     return res.json({ booking });
   } catch (err) {
     console.error("Get booking error:", err);
@@ -113,20 +86,10 @@ export const getBooking = async (req, res) => {
  */
 export const cancelBooking = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) {
-      return res.status(404).json({ error: "No venue found for this account." });
-    }
-
-    const bookingId = parseInt(req.params.id, 10);
-    if (!Number.isFinite(bookingId) || bookingId < 1) {
-      return res.status(400).json({ error: "Invalid booking ID" });
-    }
-
-    const cancelled = await cancelVenueBooking(bookingId, venueId);
-    if (!cancelled) {
-      return res.status(404).json({ error: "Booking not found or already cancelled" });
-    }
+    const access = await resolve(req, res); if (!access) return;
+    const bookingId = req.params.id;
+    const cancelled = await cancelVenueBooking(bookingId, access.venueId);
+    if (!cancelled) return res.status(404).json({ error: "Booking not found or already cancelled" });
     return res.json({ message: "Booking cancelled successfully" });
   } catch (err) {
     console.error("Cancel booking error:", err);

@@ -14,8 +14,8 @@
  * ============================================================
  */
 
-import express           from "express";
-import { requireAuth }   from "../../middleware/auth.middleware.js";
+import express                from "express";
+import { requireVenueAuth }  from "../../middleware/venue-auth.middleware.js";
 import {
   getOverview,
   getVenueProfile,
@@ -25,7 +25,7 @@ import {
 const router = express.Router();
 
 // Apply auth to all dashboard routes
-router.use(requireAuth);
+router.use(requireVenueAuth);
 
 router.get("/overview", getOverview);
 router.get("/venue",    getVenueProfile);

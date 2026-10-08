@@ -1,28 +1,18 @@
-/**
- * ============================================================
- * PACEE-Venue — Customers Routes
- * ============================================================
- *
- * Mounted at: /api/v1/venue-dashboard/customers
- *
- * Endpoints:
- *   GET  /              → Paginated customer list
- *   GET  /:id/history   → Booking history for a specific customer
- * ============================================================
- */
-
-import express          from "express";
-import { requireAuth }  from "../../middleware/auth.middleware.js";
+import express               from "express";
+import { requireVenueAuth }  from "../../middleware/venue-auth.middleware.js";
 import {
   listCustomers,
-  getCustomerHistory,
-}                       from "../controllers/venue-customers.controller.js";
+  walkIn,
+  patchGuestStatus,
+  customerHistory,
+} from "../controllers/venue-customers.controller.js";
 
 const router = express.Router();
+router.use(requireVenueAuth);
 
-router.use(requireAuth);
-
-router.get("/",              listCustomers);
-router.get("/:id/history",   getCustomerHistory);
+router.get("/",                listCustomers);
+router.post("/walk-in",        walkIn);
+router.put("/guests/:id",      patchGuestStatus);
+router.get("/:id/history",     customerHistory);
 
 export default router;

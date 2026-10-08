@@ -1,32 +1,42 @@
 /**
  * ============================================================
- * PACEE-Venue — Pricing Service
+ * VenueOS — Pricing Service (Rules 8, 9)
  * ============================================================
  *
- * DB queries for managing pricing slots on a venue.
- *
- * Responsibilities:
- *  - List existing pricing slots for a venue
- *  - Create a new pricing slot
- *  - Update an existing pricing slot
- *  - Delete a pricing slot
- *
- * Schema reference:
- *   venue_pricing (id, venue_id, start_time, end_time, price, created_at)
+ * Business rules:
+ *  - pricing_rules has status: draft | active
+ *  - Only ACTIVE rules affect PACEE / player-facing pricing
+ *  - Draft rules never touch venue_pricing
+ *  - When a rule is set to active, it syncs to venue_pricing
+ *  - No automatic priority winner — owner resolves conflicts
+ *  - pricing_rules.price is a DIRECT price (not a %)
+ *  - venue_pricing_rules hard delete is NOT done; they are
+ *    set to inactive/archived to preserve history
  * ============================================================
  */
 
 import { venueDb } from "../../config/db-venue.js";
 
+const VALID_STATUSES = ["draft", "active"];
+
 // ─────────────────────────────────────────────────────────────
-// getVenuePricing
+// getPricingRules
 // ─────────────────────────────────────────────────────────────
-/**
- * Returns all pricing slots for a venue, ordered by start_time.
- *
- * @param {number} venueId
- * @returns {Promise<object[]>}
- */
+/** Returns all pricing rules for a venue (draft + active). */
+export const getPricingRules = async (venueId) => {
+  const rows = await venueDb`
+    SELECT id, venue_id, start_time, end_time, price, status, created_at, updated_at
+    FROM   pricing_rules
+    WHERE  venue_id = ${venueId}
+    ORDER  BY start_time ASC;
+  `;
+  return rows.map(formatRule);
+};
+
+// ─────────────────────────────────────────────────────────────
+// getVenuePricing  (direct PACEE venue_pricing table)
+// ─────────────────────────────────────────────────────────────
+/** Returns current venue_pricing rows (what PACEE uses for booking prices). */
 export const getVenuePricing = async (venueId) => {
   const rows = await venueDb`
     SELECT id, start_time, end_time, price
@@ -34,7 +44,6 @@ export const getVenuePricing = async (venueId) => {
     WHERE  venue_id = ${venueId}
     ORDER  BY start_time ASC;
   `;
-
   return rows.map((r) => ({
     id:        r.id,
     startTime: r.start_time,
@@ -44,87 +53,141 @@ export const getVenuePricing = async (venueId) => {
 };
 
 // ─────────────────────────────────────────────────────────────
-// createPricingSlot
+// createPricingRule
 // ─────────────────────────────────────────────────────────────
 /**
- * Inserts a new pricing slot.
- * Returns the created row.
- *
- * @param {number} venueId
- * @param {{ startTime: string, endTime: string, price: number }} data
- * @returns {Promise<object>}
+ * Creates a new pricing rule. Defaults to draft status.
+ * If status is 'active', also syncs to venue_pricing.
  */
-export const createPricingSlot = async (venueId, { startTime, endTime, price }) => {
-  const rows = await venueDb`
-    INSERT INTO venue_pricing (venue_id, start_time, end_time, price)
-    VALUES (
-      ${venueId},
-      ${startTime}::time,
-      ${endTime}::time,
-      ${price}
-    )
-    RETURNING id, start_time, end_time, price;
-  `;
+export const createPricingRule = async (venueId, { startTime, endTime, price, status = "draft" }) => {
+  if (!VALID_STATUSES.includes(status)) {
+    throw Object.assign(new Error(`status must be one of: ${VALID_STATUSES.join(", ")}`), { status: 400 });
+  }
 
-  const r = rows[0];
-  return {
-    id:        r.id,
-    startTime: r.start_time,
-    endTime:   r.end_time,
-    price:     Number(r.price),
-  };
+  const rows = await venueDb`
+    INSERT INTO pricing_rules (venue_id, start_time, end_time, price, status)
+    VALUES (${venueId}, ${startTime}::time, ${endTime}::time, ${price}, ${status})
+    RETURNING id, venue_id, start_time, end_time, price, status, created_at, updated_at;
+  `;
+  const rule = rows[0];
+
+  if (status === "active") {
+    await syncRuleToVenuePricing(venueId, rule);
+  }
+
+  return formatRule(rule);
 };
 
 // ─────────────────────────────────────────────────────────────
-// updatePricingSlot
+// updatePricingRule
 // ─────────────────────────────────────────────────────────────
 /**
- * Updates an existing pricing slot (scoped to the venue for safety).
- *
- * @param {number} slotId
- * @param {number} venueId
- * @param {{ startTime?: string, endTime?: string, price?: number }} data
- * @returns {Promise<object|null>} Updated slot or null if not found
+ * Updates a pricing rule (partial). Scoped to venue.
+ * If status changes to active, syncs to venue_pricing.
  */
+export const updatePricingRule = async (ruleId, venueId, { startTime, endTime, price, status }) => {
+  if (status && !VALID_STATUSES.includes(status)) {
+    throw Object.assign(new Error(`status must be one of: ${VALID_STATUSES.join(", ")}`), { status: 400 });
+  }
+
+  const rows = await venueDb`
+    UPDATE pricing_rules
+    SET
+      start_time = COALESCE(${startTime ?? null}::time, start_time),
+      end_time   = COALESCE(${endTime   ?? null}::time, end_time),
+      price      = COALESCE(${price     ?? null},        price),
+      status     = COALESCE(${status    ?? null},        status),
+      updated_at = NOW()
+    WHERE  id       = ${ruleId}
+      AND  venue_id = ${venueId}
+    RETURNING id, venue_id, start_time, end_time, price, status, created_at, updated_at;
+  `;
+  if (!rows[0]) return null;
+
+  const rule = rows[0];
+  if (rule.status === "active") {
+    await syncRuleToVenuePricing(venueId, rule);
+  }
+  return formatRule(rule);
+};
+
+// ─────────────────────────────────────────────────────────────
+// deactivatePricingRule  (soft, not hard delete — Rule 31)
+// ─────────────────────────────────────────────────────────────
+export const deactivatePricingRule = async (ruleId, venueId) => {
+  const rows = await venueDb`
+    UPDATE pricing_rules
+    SET    status = 'draft', updated_at = NOW()
+    WHERE  id       = ${ruleId}
+      AND  venue_id = ${venueId}
+    RETURNING id;
+  `;
+  return rows.length > 0;
+};
+
+// ─────────────────────────────────────────────────────────────
+// Direct venue_pricing CRUD (legacy slots used by PACEE)
+// ─────────────────────────────────────────────────────────────
+
+export const createPricingSlot = async (venueId, { startTime, endTime, price }) => {
+  const rows = await venueDb`
+    INSERT INTO venue_pricing (venue_id, start_time, end_time, price)
+    VALUES (${venueId}, ${startTime}::time, ${endTime}::time, ${price})
+    RETURNING id, start_time, end_time, price;
+  `;
+  const r = rows[0];
+  return { id: r.id, startTime: r.start_time, endTime: r.end_time, price: Number(r.price) };
+};
+
 export const updatePricingSlot = async (slotId, venueId, { startTime, endTime, price }) => {
   const rows = await venueDb`
     UPDATE venue_pricing
     SET
       start_time = COALESCE(${startTime ?? null}::time, start_time),
-      end_time   = COALESCE(${endTime ?? null}::time,   end_time),
-      price      = COALESCE(${price ?? null},            price)
-    WHERE id       = ${slotId}
-      AND venue_id = ${venueId}
+      end_time   = COALESCE(${endTime   ?? null}::time, end_time),
+      price      = COALESCE(${price     ?? null},        price)
+    WHERE  id       = ${slotId}
+      AND  venue_id = ${venueId}
     RETURNING id, start_time, end_time, price;
   `;
-
   if (!rows[0]) return null;
-
   const r = rows[0];
-  return {
-    id:        r.id,
-    startTime: r.start_time,
-    endTime:   r.end_time,
-    price:     Number(r.price),
-  };
+  return { id: r.id, startTime: r.start_time, endTime: r.end_time, price: Number(r.price) };
 };
 
-// ─────────────────────────────────────────────────────────────
-// deletePricingSlot
-// ─────────────────────────────────────────────────────────────
-/**
- * Deletes a pricing slot (scoped to the venue for safety).
- *
- * @param {number} slotId
- * @param {number} venueId
- * @returns {Promise<boolean>} true if deleted, false if not found
- */
 export const deletePricingSlot = async (slotId, venueId) => {
   const rows = await venueDb`
     DELETE FROM venue_pricing
-    WHERE id       = ${slotId}
-      AND venue_id = ${venueId}
+    WHERE id = ${slotId} AND venue_id = ${venueId}
     RETURNING id;
   `;
   return rows.length > 0;
 };
+
+// ─────────────────────────────────────────────────────────────
+// Internal: syncRuleToVenuePricing
+// ─────────────────────────────────────────────────────────────
+/**
+ * Syncs one active pricing_rule to venue_pricing.
+ * Uses UPSERT on (venue_id, start_time, end_time) for idempotency.
+ * This is the mechanism by which VenueOS pricing flows to PACEE.
+ */
+const syncRuleToVenuePricing = async (venueId, rule) => {
+  await venueDb`
+    INSERT INTO venue_pricing (venue_id, start_time, end_time, price)
+    VALUES (${venueId}, ${rule.start_time}::time, ${rule.end_time}::time, ${rule.price})
+    ON CONFLICT (venue_id, start_time, end_time)
+    DO UPDATE SET price = EXCLUDED.price;
+  `;
+};
+
+const formatRule = (r) => ({
+  id:        r.id,
+  venueId:   r.venue_id,
+  startTime: r.start_time,
+  endTime:   r.end_time,
+  price:     Number(r.price),
+  status:    r.status,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});

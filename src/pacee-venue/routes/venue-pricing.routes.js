@@ -1,31 +1,26 @@
-/**
- * ============================================================
- * PACEE-Venue — Pricing Routes
- * ============================================================
- *
- * Mounted at: /api/v1/venue-dashboard/pricing
- *
- * Endpoints:
- *   GET    /       → List all pricing slots
- *   POST   /       → Create a new pricing slot
- *   PUT    /:id    → Update a pricing slot
- *   DELETE /:id    → Delete a pricing slot
- * ============================================================
- */
-
-import express          from "express";
-import { requireAuth }  from "../../middleware/auth.middleware.js";
+import express               from "express";
+import { requireVenueAuth }  from "../../middleware/venue-auth.middleware.js";
 import {
+  listRules,
+  addRule,
+  editRule,
+  removeRule,
   listPricing,
   addPricingSlot,
   editPricingSlot,
   removePricingSlot,
-}                       from "../controllers/venue-pricing.controller.js";
+} from "../controllers/venue-pricing.controller.js";
 
 const router = express.Router();
+router.use(requireVenueAuth);
 
-router.use(requireAuth);
+// Pricing rules (draft/active lifecycle — Rule 8/9)
+router.get("/rules",       listRules);
+router.post("/rules",      addRule);
+router.put("/rules/:id",   editRule);
+router.delete("/rules/:id", removeRule);
 
+// Direct venue_pricing slots (PACEE-facing)
 router.get("/",       listPricing);
 router.post("/",      addPricingSlot);
 router.put("/:id",    editPricingSlot);

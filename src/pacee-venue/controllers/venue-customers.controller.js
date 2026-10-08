@@ -1,82 +1,74 @@
 /**
- * ============================================================
- * PACEE-Venue — Customers Controller
- * ============================================================
+ * VenueOS — Customers Controller
+ * Routes: /api/v1/venue-dashboard/customers
  *
- * Handles HTTP requests for the venue owner's customer view.
- *
- * Routes handled (all prefixed with /api/v1/venue-dashboard/customers):
- *   GET  /            → listCustomers       (paginated customer list)
- *   GET  /:id/history → getCustomerHistory  (bookings at this venue)
- * ============================================================
+ *   GET    /              → list customers (PACEE + guest)
+ *   POST   /walk-in       → register walk-in (creates guest or links PACEE user)
+ *   PUT    /guests/:id    → update guest status (active/blocked/archived)
+ *   GET    /:id/history   → booking history for a PACEE customer
  */
 
-import { venueDb } from "../../config/db-venue.js";
+import { resolveVenueAccess }    from "../services/venue-access.service.js";
 import {
-  getVenueCustomers,
+  listVenueCustomers,
+  registerWalkIn,
+  updateGuestStatus,
   getCustomerBookingHistory,
-}                          from "../services/venue-customers.service.js";
+} from "../services/venue-customers.service.js";
 
-// ─────────────────────────────────────────────────────────────
-// Helper: resolveVenueId
-// ─────────────────────────────────────────────────────────────
-const resolveVenueId = async (userId) => {
-  const rows = await venueDb`
-    SELECT id FROM venues WHERE owner_id = ${userId} AND deleted_at IS NULL LIMIT 1;
-  `;
-  return rows[0]?.id ?? null;
+const resolve = async (req, res) => {
+  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
+  if (!access) {
+    res.status(404).json({ error: "No venue found for this account." });
+    return null;
+  }
+  return access;
 };
 
-// ─────────────────────────────────────────────────────────────
-// GET /customers
-// ─────────────────────────────────────────────────────────────
-/**
- * Returns a paginated list of customers who have booked the venue.
- *
- * Query params:
- *   limit  - default 50
- *   offset - default 0
- *
- * Response: { customers: [...], total: number }
- */
 export const listCustomers = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
-
+    const access = await resolve(req, res); if (!access) return;
     const limit  = Math.min(parseInt(req.query.limit  ?? 50, 10), 200);
     const offset = Math.max(parseInt(req.query.offset ?? 0,  10), 0);
-
-    const result = await getVenueCustomers(venueId, { limit, offset });
+    const result = await listVenueCustomers(access.venueId, { limit, offset });
     return res.json(result);
   } catch (err) {
-    console.error("List customers error:", err);
-    return res.status(500).json({ error: err.message || "Failed to fetch customers" });
+    return res.status(err.status || 500).json({ error: err.message });
   }
 };
 
-// ─────────────────────────────────────────────────────────────
-// GET /customers/:id/history
-// ─────────────────────────────────────────────────────────────
-/**
- * Returns the booking history for a specific customer at this venue.
- *
- * Response: { history: [{ id, bookingDate, startTime, ... }] }
- */
-export const getCustomerHistory = async (req, res) => {
+export const walkIn = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) return res.status(404).json({ error: "No venue found for this account." });
+    const access = await resolve(req, res); if (!access) return;
+    const { name, phone } = req.body;
+    if (!name?.trim()) return res.status(400).json({ error: "name is required" });
+    if (!phone?.trim()) return res.status(400).json({ error: "phone is required" });
+    const result = await registerWalkIn(access.venueId, { name: name.trim(), phone: phone.trim() });
+    return res.status(201).json(result);
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
 
-    const customerId = req.params.id; // UUID — no parseInt
-    if (!customerId) {
-      return res.status(400).json({ error: "Customer ID is required" });
-    }
+export const patchGuestStatus = async (req, res) => {
+  try {
+    const access = await resolve(req, res); if (!access) return;
+    const { status } = req.body;
+    if (!status) return res.status(400).json({ error: "status is required" });
+    const guest = await updateGuestStatus(req.params.id, access.venueId, status);
+    if (!guest) return res.status(404).json({ error: "Guest customer not found" });
+    return res.json({ guest });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
 
-    const history = await getCustomerBookingHistory(customerId, venueId);
+export const customerHistory = async (req, res) => {
+  try {
+    const access = await resolve(req, res); if (!access) return;
+    const history = await getCustomerBookingHistory(req.params.id, access.venueId);
     return res.json({ history });
   } catch (err) {
-    console.error("Get customer history error:", err);
-    return res.status(500).json({ error: err.message || "Failed to fetch customer history" });
+    return res.status(err.status || 500).json({ error: err.message });
   }
 };

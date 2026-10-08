@@ -16,7 +16,7 @@ try {
 
 try {
   const r2 = await venueDb`SELECT NOW() AS now`;
-  console.log("✅ VENUE_DATABASE_URL (venue)  →", r2[0].now);
+  console.log("✅ NEW_VENUE_DB_URL (VenueOS)  →", r2[0].now);
 } catch (e) {
-  console.error("❌ VENUE_DATABASE_URL failed   →", e.message);
+  console.error("❌ NEW_VENUE_DB_URL failed     →", e.message);
 }

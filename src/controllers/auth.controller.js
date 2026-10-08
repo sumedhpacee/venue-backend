@@ -1,12 +1,14 @@
-import { sql } from "../config/db.js";
-import { verifyFirebaseIdToken } from "../config/firebase-admin.js";
+import { verifyFirebaseIdToken, createCustomToken } from "../config/firebase-admin.js";
+import { verifyEmailPassword } from "../utils/firebaseAuthRest.js";
 import {
   upsertUser,
   lookupEmailByPhone,
   checkPhoneExists,
   updateOnboardingStep,
   updateUserPhone,
+  getAnyUserByFirebaseUid,
 } from "../services/auth.service.js";
+import { sendUnexpectedError } from "../utils/errorResponse.js";
 
 /**
  * POST /auth/sync
@@ -22,10 +24,33 @@ export const syncUser = async (req, res) => {
   const token = authHeader.slice(7);
   const { phone, displayName, photoURL, provider } = req.body;
 
+  // Verified separately from the DB work below so an invalid/expired token
+  // correctly surfaces as 401 (matching requireAuth's behavior everywhere
+  // else in the app) instead of falling into the generic 500 handler.
+  let decoded;
   try {
-    const decoded = await verifyFirebaseIdToken(token);
+    decoded = await verifyFirebaseIdToken(token);
+  } catch (err) {
+    console.error("Sync user — token verification failed:", err.message);
+    return res.status(401).json({ error: "Invalid or expired token" });
+  }
+
+  try {
     const firebaseUid = decoded.uid;
     const email = decoded.email || req.body.email || null;
+
+    // Phase P12 — a deleted PACEE account must never be silently
+    // resurrected by upsertUser's ON CONFLICT (firebase_uid) DO UPDATE.
+    // This is a deliberate, explicit block, not an accidental gap: the
+    // same Firebase credential can still sign in (we don't require
+    // deleting the Firebase Auth user for this check to hold), but it
+    // can never re-become a usable PACEE account without a genuinely new,
+    // intentional registration/onboarding flow — which does not exist
+    // yet and is out of scope for this phase.
+    const existing = await getAnyUserByFirebaseUid(firebaseUid);
+    if (existing?.deleted_at) {
+      return res.status(403).json({ error: "This account has been deleted." });
+    }
 
     const result = await upsertUser({
       firebaseUid,
@@ -35,12 +60,8 @@ export const syncUser = async (req, res) => {
       photoURL: photoURL || decoded.picture || null,
       provider:
         provider || (decoded.firebase?.sign_in_provider === "google.com" ? "google" : "email"),
+      emailVerified: decoded.email_verified ?? false,
     });
-
-    const venueCheck = await sql`
-      SELECT id FROM venues WHERE owner_id = ${result.id} AND deleted_at IS NULL LIMIT 1;
-    `;
-    const hasVenue = venueCheck.length > 0;
 
     return res.json({
       user: {
@@ -53,48 +74,50 @@ export const syncUser = async (req, res) => {
         provider: result.provider,
         onboardingStep: result.onboarding_step,
         emailVerified: result.email_verified,
-        role: result.role,
-        hasVenue,
       },
       isNewUser: result.isNewUser,
-      hasVenue,
     });
-
   } catch (err) {
-    console.error("Sync user error:", err);
-    return res.status(500).json({ error: err.message || "Failed to sync user" });
+    return sendUnexpectedError(res, "Sync user error", err, "Failed to sync user");
   }
 };
 
 /**
- * POST /auth/lookup-email
- * Returns the email associated with a phone number.
- * Used for phone+password login: frontend looks up email, then signs in via Firebase.
+ * POST /auth/login-phone
+ * Phone + password login. Resolves the phone to an account internally, verifies
+ * the password against Firebase, and returns a custom token the client exchanges
+ * via signInWithCustomToken().
+ *
+ * Security: the email is never returned, and "no such account" and "wrong
+ * password" return the SAME generic 401 — so this endpoint cannot be used to
+ * enumerate which phone numbers / emails are registered.
  */
-export const lookupEmail = async (req, res) => {
-  const { phone } = req.body;
+export const loginPhone = async (req, res) => {
+  const { phone, password } = req.body;
 
-  if (!phone) {
-    return res.status(400).json({ error: "Phone number is required" });
+  if (!phone || !password) {
+    return res.status(400).json({ error: "Phone number and password are required" });
   }
+
+  // Single generic failure response — do not reveal which factor was wrong.
+  const invalidCredentials = () =>
+    res.status(401).json({ error: "Invalid phone number or password" });
 
   try {
     const user = await lookupEmailByPhone(phone);
-
-    if (!user) {
-      return res
-        .status(404)
-        .json({ error: "No account found with this phone number. Please register first." });
+    if (!user || !user.email) {
+      return invalidCredentials();
     }
 
-    if (!user.email) {
-      return res.status(400).json({ error: "No email linked to this phone number." });
+    const uid = await verifyEmailPassword(user.email, password);
+    if (!uid) {
+      return invalidCredentials();
     }
 
-    return res.json({ email: user.email });
+    const customToken = await createCustomToken(user.firebase_uid || uid);
+    return res.json({ customToken });
   } catch (err) {
-    console.error("Lookup email error:", err);
-    return res.status(500).json({ error: "Failed to look up email" });
+    return sendUnexpectedError(res, "Phone login error", err, "Login failed. Please try again.");
   }
 };
 
@@ -113,8 +136,7 @@ export const checkPhone = async (req, res) => {
     const exists = await checkPhoneExists(phone, excludeFirebaseUid || null);
     return res.json({ exists });
   } catch (err) {
-    console.error("Check phone error:", err);
-    return res.status(500).json({ error: "Failed to check phone" });
+    return sendUnexpectedError(res, "Check phone error", err, "Failed to check phone");
   }
 };
 
@@ -133,8 +155,7 @@ export const updateStep = async (req, res) => {
     await updateOnboardingStep(req.firebaseUid, step);
     return res.json({ message: "Step updated", step });
   } catch (err) {
-    console.error("Update step error:", err);
-    return res.status(500).json({ error: "Failed to update step" });
+    return sendUnexpectedError(res, "Update step error", err, "Failed to update step");
   }
 };
 
@@ -147,8 +168,12 @@ export const completeOnboarding = async (req, res) => {
     await updateOnboardingStep(req.firebaseUid, 9);
     return res.json({ message: "Onboarding complete" });
   } catch (err) {
-    console.error("Complete onboarding error:", err);
-    return res.status(500).json({ error: "Failed to complete onboarding" });
+    return sendUnexpectedError(
+      res,
+      "Complete onboarding error",
+      err,
+      "Failed to complete onboarding",
+    );
   }
 };
 
@@ -174,7 +199,6 @@ export const savePhone = async (req, res) => {
     await updateUserPhone(req.firebaseUid, phone);
     return res.json({ message: "Phone saved" });
   } catch (err) {
-    console.error("Save phone error:", err);
-    return res.status(500).json({ error: err.message || "Failed to save phone" });
+    return sendUnexpectedError(res, "Save phone error", err, "Failed to save phone");
   }
 };

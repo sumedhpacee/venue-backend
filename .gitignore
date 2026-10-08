@@ -1,6 +1,13 @@
 node_modules/
 .env
-.enc.*
+.env.*
 dist/
 build/
 .env.example.prod
+
+# Local database dumps / clone artifacts
+*.dump
+*.dump.list
+/tmp/venueos-clone-*
+/tmp/pacee-*.dump
+/tmp/pacee-*.list

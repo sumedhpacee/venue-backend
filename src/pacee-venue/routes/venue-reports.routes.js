@@ -15,8 +15,8 @@
  * ============================================================
  */
 
-import express          from "express";
-import { requireAuth }  from "../../middleware/auth.middleware.js";
+import express               from "express";
+import { requireVenueAuth }  from "../../middleware/venue-auth.middleware.js";
 import {
   getRevenue,
   getSports,
@@ -26,7 +26,7 @@ import {
 
 const router = express.Router();
 
-router.use(requireAuth);
+router.use(requireVenueAuth);
 
 router.get("/revenue",    getRevenue);
 router.get("/sports",     getSports);

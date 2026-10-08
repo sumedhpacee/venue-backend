@@ -15,31 +15,17 @@
  * ============================================================
  */
 
-import { venueDb } from "../../config/db-venue.js";
+import { resolveVenueAccess } from "../services/venue-access.service.js";
 import {
   getDashboardOverview,
   getVenueDetails,
 }                            from "../services/venue-dashboard.service.js";
+import { venueDb }           from "../../config/db-venue.js";
 
-// ─────────────────────────────────────────────────────────────
-// Helper: resolveVenueId
-// ─────────────────────────────────────────────────────────────
-/**
- * Resolves the venue owned by the authenticated user.
- * Returns the venue id or null.
- *
- * @param {string} userId - req.userId (UUID from users table)
- * @returns {Promise<number|null>}
- */
-const resolveVenueId = async (userId) => {
-  const rows = await venueDb`
-    SELECT id FROM venues
-    WHERE  owner_id  = ${userId}
-      AND  deleted_at IS NULL
-    ORDER  BY created_at ASC
-    LIMIT  1;
-  `;
-  return rows[0]?.id ?? null;
+const resolve = async (req, res) => {
+  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
+  if (!access) { res.status(404).json({ error: "No venue found for this account." }); return null; }
+  return access;
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -51,12 +37,8 @@ const resolveVenueId = async (userId) => {
  */
 export const getOverview = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) {
-      return res.status(404).json({ error: "No venue found for this account." });
-    }
-
-    const overview = await getDashboardOverview(venueId);
+    const access = await resolve(req, res); if (!access) return;
+    const overview = await getDashboardOverview(access.venueId);
     return res.json({ overview });
   } catch (err) {
     console.error("Dashboard overview error:", err);
@@ -73,12 +55,8 @@ export const getOverview = async (req, res) => {
  */
 export const getVenueProfile = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) {
-      return res.status(404).json({ error: "No venue found for this account." });
-    }
-
-    const venue = await getVenueDetails(venueId);
+    const access = await resolve(req, res); if (!access) return;
+    const venue = await getVenueDetails(access.venueId);
     return res.json({ venue });
   } catch (err) {
     console.error("Get venue profile error:", err);
@@ -101,27 +79,10 @@ export const getVenueProfile = async (req, res) => {
  */
 export const updateVenueProfile = async (req, res) => {
   try {
-    const venueId = await resolveVenueId(req.userId);
-    if (!venueId) {
-      return res.status(404).json({ error: "No venue found for this account." });
-    }
-
-    const {
-      name,
-      address,
-      city,
-      state,
-      phone,
-      description,
-      openTime,
-      closeTime,
-      venueType,
-    } = req.body;
-
-    // Build the formatted times (always store as HH:MM:SS)
+    const access = await resolve(req, res); if (!access) return;
+    const { name, address, city, state, phone, description, openTime, closeTime, venueType } = req.body;
     const formattedOpenTime  = openTime  && openTime.length  === 5 ? `${openTime}:00`  : openTime  ?? null;
     const formattedCloseTime = closeTime && closeTime.length === 5 ? `${closeTime}:00` : closeTime ?? null;
-
     await venueDb`
       UPDATE venues
       SET
@@ -135,11 +96,9 @@ export const updateVenueProfile = async (req, res) => {
         close_time  = COALESCE(${formattedCloseTime ?? null}::time, close_time),
         venue_type  = COALESCE(${venueType   ?? null}, venue_type),
         updated_at  = NOW()
-      WHERE id = ${venueId};
+      WHERE id = ${access.venueId};
     `;
-
-    // Return the refreshed venue object
-    const venue = await getVenueDetails(venueId);
+    const venue = await getVenueDetails(access.venueId);
     return res.json({ venue });
   } catch (err) {
     console.error("Update venue profile error:", err);
