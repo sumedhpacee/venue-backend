@@ -1,58 +1,42 @@
 /**
- * ============================================================
- * VenueOS — Shared Venue Resolution Helper
- * ============================================================
- *
- * Resolves a venue ID from the authenticated staff context.
- *
- * Priority:
- *   1. Staff assignment (staff_accounts + staff_assignments)
- *      → looks up the venue scope from the active assignment
- *   2. PACEE owner fallback (venues.owner_id)
- *      → supports venue owners who have not yet been migrated
- *         into the organisations/staff_accounts model
- *
- * This module is used by ALL venue-dashboard controllers so
- * the ownership resolution logic lives in one place.
- * ============================================================
+ * VenueOS — Staff context + venue resolution (standalone RBAC)
  */
 
 import { venueDb } from "../../config/db-venue.js";
 
 /**
- * Resolves the venue ID that the caller is authorised to operate.
- *
- * Returns { venueId, staffAccountId, role } or null.
- *
- * @param {string|null} staffAccountId - req.staffAccountId (may be null for PACEE-owner flow)
- * @param {string|null} userId         - req.userId (PACEE UUID, may be null for VenueOS-only staff)
- * @returns {Promise<{ venueId: number, staffAccountId: string|null, role: string|null } | null>}
+ * @returns {Promise<{
+ *   staffAccountId: string,
+ *   organisationId: string,
+ *   venueId: number,
+ *   roleId: string,
+ *   role: string,
+ *   permissions: string[],
+ * } | null>}
  */
-export const resolveVenueAccess = async (staffAccountId, userId) => {
-  // ── Path 1: VenueOS staff_account with an active assignment ──
-  if (staffAccountId) {
-    const rows = await venueDb`
-      SELECT sa.venue_id, r.name AS role
-      FROM   staff_assignments sa
-      JOIN   roles r ON r.id = sa.role_id
-      WHERE  sa.staff_account_id = ${staffAccountId}
-        AND  sa.active           = true
-        AND  (sa.ends_at IS NULL OR sa.ends_at > NOW())
-      ORDER  BY sa.created_at DESC
-      LIMIT  1;
-    `;
-    if (rows[0]) {
-      return {
-        venueId:        rows[0].venue_id,
-        staffAccountId,
-        role:           rows[0].role,
-      };
-    }
+export const resolveVenueAccess = async (staffAccountId, _userId = null) => {
+  if (!staffAccountId) return null;
 
-    // Staff account exists but has no active venue assignment
-    // They might be an org-level owner → check staff_assignments with NULL venue_id
+  const rows = await venueDb`
+    SELECT sa.venue_id, sa.organisation_id, sa.role_id, r.name AS role
+    FROM   staff_assignments sa
+    JOIN   roles r ON r.id = sa.role_id
+    WHERE  sa.staff_account_id = ${staffAccountId}
+      AND  sa.active           = true
+      AND  sa.venue_id IS NOT NULL
+      AND  (sa.ends_at IS NULL OR sa.ends_at > NOW())
+    ORDER  BY sa.created_at DESC
+    LIMIT  1;
+  `;
+
+  let venueId = rows[0]?.venue_id ?? null;
+  let organisationId = rows[0]?.organisation_id ?? null;
+  let roleId = rows[0]?.role_id ?? null;
+  let role = rows[0]?.role ?? null;
+
+  if (venueId == null) {
     const orgRows = await venueDb`
-      SELECT sa.organisation_id, r.name AS role
+      SELECT sa.organisation_id, sa.role_id, r.name AS role
       FROM   staff_assignments sa
       JOIN   roles r ON r.id = sa.role_id
       WHERE  sa.staff_account_id = ${staffAccountId}
@@ -62,34 +46,61 @@ export const resolveVenueAccess = async (staffAccountId, userId) => {
       ORDER  BY sa.created_at DESC
       LIMIT  1;
     `;
-    if (orgRows[0]) {
-      // Org owner: can operate ALL venues of the org.
-      // Return first active venue belonging to the org (by org mapping).
-      // For now we resolve by owner_id fallback if userId is present.
-      // Full org→venue mapping requires venues.organisation_id (deferred).
-      // So we fall through to Path 2.
-    }
-  }
+    if (!orgRows[0]) return null;
 
-  // ── Path 2: Legacy PACEE-owner fallback ──────────────────────
-  // Supports venue owners who logged in with a PACEE account and
-  // whose venue is linked via venues.owner_id.
-  if (userId) {
-    const rows = await venueDb`
-      SELECT id FROM venues
-      WHERE  owner_id  = ${userId}
-        AND  deleted_at IS NULL
-      ORDER  BY created_at ASC
+    organisationId = orgRows[0].organisation_id;
+    roleId = orgRows[0].role_id;
+    role = orgRows[0].role;
+
+    const venueFromOrg = await venueDb`
+      SELECT sa.venue_id
+      FROM   staff_assignments sa
+      WHERE  sa.organisation_id = ${organisationId}
+        AND  sa.venue_id IS NOT NULL
+        AND  sa.active = true
+      ORDER  BY sa.created_at ASC
       LIMIT  1;
     `;
-    if (rows[0]) {
-      return {
-        venueId:        rows[0].id,
-        staffAccountId: staffAccountId ?? null,
-        role:           "owner",
-      };
-    }
+    venueId = venueFromOrg[0]?.venue_id ?? null;
+    if (venueId == null) return null;
   }
 
-  return null;
+  const permRows = roleId
+    ? await venueDb`
+        SELECT p.key
+        FROM   role_permissions rp
+        JOIN   permissions p ON p.id = rp.permission_id
+        WHERE  rp.role_id = ${roleId}
+        ORDER  BY p.key;
+      `
+    : [];
+
+  let permissions = permRows.map((r) => r.key);
+
+  if (permissions.length === 0 && role && String(role).toLowerCase() === "owner") {
+    const all = await venueDb`SELECT key FROM permissions ORDER BY key`;
+    permissions = all.map((r) => r.key);
+  }
+
+  return {
+    staffAccountId,
+    organisationId,
+    venueId,
+    roleId,
+    role,
+    permissions,
+  };
+};
+
+export const hasPermission = (access, ...keys) => {
+  if (!access?.permissions?.length) return false;
+  return keys.some((k) => access.permissions.includes(k));
+};
+
+export const grantAllPermissionsToRole = async (roleId) => {
+  await venueDb`
+    INSERT INTO role_permissions (role_id, permission_id)
+    SELECT ${roleId}, p.id FROM permissions p
+    ON CONFLICT DO NOTHING;
+  `;
 };

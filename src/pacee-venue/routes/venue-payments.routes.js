@@ -1,14 +1,32 @@
-import express               from "express";
-import { requireVenueAuth }  from "../../middleware/venue-auth.middleware.js";
+import express from "express";
+import { requireVenueAuth } from "../../middleware/venue-auth.middleware.js";
+import { loadVenueAccess, requirePermission } from "../middleware/venue-rbac.middleware.js";
 import {
+  getVenueRefunds,
   getBookingPayments,
   createRefund,
+  getVenuePayments,
+  getPaymentAllocations,
+  postPaymentAllocation,
+  patchPaymentDetails,
+  getSinglePayment,
 } from "../controllers/venue-payments.controller.js";
 
 const router = express.Router();
-router.use(requireVenueAuth);
+router.use(requireVenueAuth, loadVenueAccess);
 
-router.get("/bookings/:bookingId/payments",  getBookingPayments);
-router.post("/bookings/:bookingId/refund",   createRefund);
+router.get("/refunds", requirePermission("payments.read"), getVenueRefunds);
+router.get("/bookings/:bookingId/payments", requirePermission("payments.read"), getBookingPayments);
+router.post("/bookings/:bookingId/refund", requirePermission("payments.refund"), createRefund);
+
+router.get("/", requirePermission("payments.read"), getVenuePayments);
+router.get("/:paymentId/allocations", requirePermission("payments.read"), getPaymentAllocations);
+router.post("/:paymentId/allocations", requirePermission("payments.allocate"), postPaymentAllocation);
+router.patch(
+  "/:paymentId/details",
+  requirePermission("payments.read", "payments.allocate"),
+  patchPaymentDetails
+);
+router.get("/:paymentId", requirePermission("payments.read"), getSinglePayment);
 
 export default router;

@@ -15,17 +15,19 @@
  * ============================================================
  */
 
-import { resolveVenueAccess } from "../services/venue-access.service.js";
 import {
   getVenueBookings,
   getBookingById,
   cancelVenueBooking,
+  createDeskBooking,
 }                          from "../services/venue-bookings.service.js";
 
-const resolve = async (req, res) => {
-  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
-  if (!access) { res.status(404).json({ error: "No venue found for this account." }); return null; }
-  return access;
+const resolve = (req, res) => {
+  if (!req.venueAccess) {
+    res.status(404).json({ error: "No venue found for this account." });
+    return null;
+  }
+  return req.venueAccess;
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -94,5 +96,31 @@ export const cancelBooking = async (req, res) => {
   } catch (err) {
     console.error("Cancel booking error:", err);
     return res.status(500).json({ error: err.message || "Failed to cancel booking" });
+  }
+};
+
+export const createBooking = async (req, res) => {
+  try {
+    const access = await resolve(req, res); if (!access) return;
+    const {
+      userId, sportId, bookingDate, startTime, endTime,
+      facilityId, pricingRuleId, internalNotes, playerCount,
+    } = req.body || {};
+
+    const booking = await createDeskBooking(access.venueId, access.staffAccountId, {
+      userId,
+      sportId: sportId != null ? Number(sportId) : null,
+      bookingDate,
+      startTime,
+      endTime,
+      facilityId: facilityId || null,
+      pricingRuleId: pricingRuleId || null,
+      internalNotes: internalNotes || null,
+      playerCount: playerCount != null ? Number(playerCount) : null,
+    });
+    return res.status(201).json({ booking });
+  } catch (err) {
+    console.error("Create booking error:", err);
+    return res.status(err.status || 500).json({ error: err.message || "Failed to create booking" });
   }
 };

@@ -10,21 +10,24 @@
  *   GET /sports?from=YYYY-MM-DD&to=YYYY-MM-DD   → getSports
  *   GET /peak-hours?from=YYYY-MM-DD&to=YYYY-MM-DD → getPeakHours
  *   GET /monthly?months=N                         → getMonthly
+ *   GET /summary?from=YYYY-MM-DD&to=YYYY-MM-DD    → getSummary
  * ============================================================
  */
 
-import { resolveVenueAccess } from "../services/venue-access.service.js";
 import {
   getRevenueReport,
   getSportPopularity,
   getPeakHours,
   getMonthlySummary,
+  getReportSummary,
 }                          from "../services/venue-reports.service.js";
 
-const resolve = async (req, res) => {
-  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
-  if (!access) { res.status(404).json({ error: "No venue found for this account." }); return null; }
-  return access;
+const resolve = (req, res) => {
+  if (!req.venueAccess) {
+    res.status(404).json({ error: "No venue found for this account." });
+    return null;
+  }
+  return req.venueAccess;
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -123,5 +126,25 @@ export const getMonthly = async (req, res) => {
   } catch (err) {
     console.error("Monthly report error:", err);
     return res.status(500).json({ error: err.message || "Failed to fetch monthly report" });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────
+// GET /reports/summary
+// ─────────────────────────────────────────────────────────────
+/**
+ * Aggregated metrics for the reports dashboard.
+ * Response: { summary: { ... } }
+ */
+export const getSummary = async (req, res) => {
+  try {
+    const access = await resolve(req, res); if (!access) return;
+    const { from, to, error } = parseDateRange(req.query);
+    if (error) return res.status(400).json({ error });
+    const summary = await getReportSummary(access.venueId, from, to);
+    return res.json({ summary });
+  } catch (err) {
+    console.error("Report summary error:", err);
+    return res.status(500).json({ error: err.message || "Failed to fetch report summary" });
   }
 };

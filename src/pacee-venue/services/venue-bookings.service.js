@@ -164,5 +164,162 @@ export const cancelVenueBooking = async (bookingId, venueId) => {
       AND  status  != 'cancelled'
     RETURNING id;
   `;
-  return rows.length > 0;
+  if (rows.length === 0) return false;
+
+  await venueDb`
+    UPDATE facility_allocations
+    SET    status = 'cancelled'
+    WHERE  booking_id = ${bookingId}
+      AND  status = 'active';
+  `;
+  return true;
+};
+
+/**
+ * Desk booking create (VenueOS standalone).
+ * Requires VenueOS users.id (not guest_customer_id on bookings).
+ * Transaction: bookings + booking_details + optional facility_allocations.
+ */
+export const createDeskBooking = async (venueId, staffAccountId, {
+  userId,
+  sportId,
+  bookingDate,
+  startTime,
+  endTime,
+  facilityId = null,
+  pricingRuleId = null,
+  internalNotes = null,
+  playerCount = null,
+}) => {
+  if (!userId || !sportId || !bookingDate || !startTime || !endTime) {
+    throw Object.assign(
+      new Error("userId, sportId, bookingDate, startTime, endTime are required"),
+      { status: 400 }
+    );
+  }
+  if (startTime >= endTime) {
+    throw Object.assign(new Error("endTime must be after startTime"), { status: 400 });
+  }
+
+  const sportOk = await venueDb`
+    SELECT 1 FROM venue_sports
+    WHERE venue_id = ${venueId} AND sport_id = ${sportId}
+    LIMIT 1;
+  `;
+  if (!sportOk[0]) {
+    throw Object.assign(new Error("Sport is not available at this venue"), { status: 400 });
+  }
+
+  const customerOk = await venueDb`
+    SELECT 1 FROM venue_customers
+    WHERE venue_id = ${venueId} AND user_id = ${userId}
+    LIMIT 1;
+  `;
+  const priorBooking = await venueDb`
+    SELECT 1 FROM bookings
+    WHERE venue_id = ${venueId} AND user_id = ${userId}
+    LIMIT 1;
+  `;
+  if (!customerOk[0] && !priorBooking[0]) {
+    throw Object.assign(
+      new Error("Customer must be a venue customer (register walk-in with matching user phone first)"),
+      { status: 400 }
+    );
+  }
+
+  const priceRows = await venueDb`
+    SELECT price FROM venue_pricing
+    WHERE venue_id = ${venueId}
+      AND ${startTime}::time >= start_time
+      AND ${startTime}::time < end_time
+    ORDER BY start_time ASC
+    LIMIT 1;
+  `;
+  const price = priceRows[0]?.price;
+  if (price == null) {
+    throw Object.assign(new Error("No pricing available for this slot"), { status: 422 });
+  }
+
+  if (facilityId) {
+    const fac = await venueDb`
+      SELECT id, status, sport_id FROM facilities
+      WHERE id = ${facilityId} AND venue_id = ${venueId}
+      LIMIT 1;
+    `;
+    if (!fac[0]) {
+      throw Object.assign(new Error("Facility not found"), { status: 404 });
+    }
+    if (fac[0].status !== "active") {
+      throw Object.assign(new Error("Facility is not active"), { status: 409 });
+    }
+  }
+
+  const startsAt = `${bookingDate}T${startTime.length === 5 ? startTime + ":00" : startTime}`;
+  const endsAt = `${bookingDate}T${endTime.length === 5 ? endTime + ":00" : endTime}`;
+
+  try {
+    const results = await venueDb.transaction([
+      venueDb`
+        INSERT INTO bookings (
+          user_id, venue_id, sport_id, booking_date, start_time, end_time, price, status, payment_status
+        )
+        VALUES (
+          ${userId}, ${venueId}, ${sportId}, ${bookingDate}::date,
+          ${startTime}::time, ${endTime}::time, ${price}, 'confirmed', 'pending'
+        )
+        RETURNING id, user_id, venue_id, sport_id, booking_date, start_time, end_time, price, status, payment_status, created_at;
+      `,
+    ]);
+
+    const booking = results[0][0];
+
+    await venueDb`
+      INSERT INTO booking_details (
+        booking_id, created_by_staff_id, pricing_rule_id,
+        internal_notes, player_count, created_at, updated_at
+      )
+      VALUES (
+        ${booking.id}, ${staffAccountId}, ${pricingRuleId},
+        ${internalNotes}, ${playerCount}, NOW(), NOW()
+      )
+      ON CONFLICT (booking_id) DO UPDATE SET
+        created_by_staff_id = EXCLUDED.created_by_staff_id,
+        updated_at = NOW();
+    `;
+
+    if (facilityId) {
+      try {
+        await venueDb`
+          INSERT INTO facility_allocations (
+            facility_id, booking_id, kind, starts_at, ends_at, status, created_at
+          )
+          VALUES (
+            ${facilityId}, ${booking.id}, 'booking',
+            ${startsAt}::timestamptz, ${endsAt}::timestamptz,
+            'active', NOW()
+          );
+        `;
+      } catch (allocErr) {
+        // Roll back booking if allocation fails
+        await venueDb`DELETE FROM booking_details WHERE booking_id = ${booking.id}`;
+        await venueDb`DELETE FROM bookings WHERE id = ${booking.id}`;
+        if (allocErr.code === "23P01" || allocErr.message?.includes("exclusion")) {
+          throw Object.assign(
+            new Error("Facility is already allocated for the requested time range."),
+            { status: 409 }
+          );
+        }
+        throw allocErr;
+      }
+    }
+
+    return getBookingById(booking.id, venueId);
+  } catch (err) {
+    if (err.status) throw err;
+    // unique violation on booking slot
+    if (err.code === "23505" || err.message?.includes("duplicate") || err.message?.includes("unique")) {
+      throw Object.assign(new Error("This time slot is already booked"), { status: 409 });
+    }
+    throw err;
+  }
 };

@@ -10,7 +10,6 @@
  *   DELETE /:id/allocations/:allocId → cancel allocation
  */
 
-import { resolveVenueAccess }          from "../services/venue-access.service.js";
 import {
   getVenueFacilities,
   createFacility,
@@ -20,13 +19,12 @@ import {
   cancelFacilityAllocation,
 } from "../services/venue-facilities.service.js";
 
-const resolve = async (req, res) => {
-  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
-  if (!access) {
+const resolve = (req, res) => {
+  if (!req.venueAccess) {
     res.status(404).json({ error: "No venue found for this account." });
     return null;
   }
-  return access;
+  return req.venueAccess;
 };
 
 export const listFacilities = async (req, res) => {
@@ -42,9 +40,14 @@ export const listFacilities = async (req, res) => {
 export const addFacility = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
-    const { name, description } = req.body;
+    const { name, description, sportId } = req.body;
     if (!name?.trim()) return res.status(400).json({ error: "Facility name is required" });
-    const facility = await createFacility(access.venueId, { name: name.trim(), description });
+    if (sportId == null) return res.status(400).json({ error: "sportId is required" });
+    const facility = await createFacility(access.venueId, {
+      name: name.trim(),
+      description,
+      sportId: Number(sportId),
+    });
     return res.status(201).json({ facility });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
@@ -55,8 +58,13 @@ export const editFacility = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
     const facilityId = req.params.id;
-    const { name, description, status } = req.body;
-    const facility = await updateFacility(facilityId, access.venueId, { name, description, status });
+    const { name, description, status, sportId } = req.body;
+    const facility = await updateFacility(facilityId, access.venueId, {
+      name,
+      description,
+      status,
+      sportId: sportId != null ? Number(sportId) : undefined,
+    });
     if (!facility) return res.status(404).json({ error: "Facility not found" });
     return res.json({ facility });
   } catch (err) {
@@ -70,7 +78,7 @@ export const listAllocations = async (req, res) => {
     const facilityId = req.params.id;
     const date       = req.query.date;
     if (!date) return res.status(400).json({ error: "Query param 'date' (YYYY-MM-DD) is required" });
-    const allocations = await getFacilityAllocations(facilityId, date);
+    const allocations = await getFacilityAllocations(facilityId, access.venueId, date);
     return res.json({ allocations });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
@@ -81,12 +89,12 @@ export const addAllocation = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
     const facilityId = req.params.id;
-    const { kind, bookingId, startsAt, endsAt, note } = req.body;
+    const { kind, bookingId, startsAt, endsAt } = req.body;
     if (!kind || !startsAt || !endsAt) {
       return res.status(400).json({ error: "kind, startsAt, endsAt are required" });
     }
     const allocation = await createFacilityAllocation(facilityId, access.venueId, {
-      kind, bookingId, startsAt, endsAt, note,
+      kind, bookingId, startsAt, endsAt,
     });
     return res.status(201).json({ allocation });
   } catch (err) {

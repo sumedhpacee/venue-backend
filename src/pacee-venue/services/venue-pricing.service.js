@@ -59,14 +59,31 @@ export const getVenuePricing = async (venueId) => {
  * Creates a new pricing rule. Defaults to draft status.
  * If status is 'active', also syncs to venue_pricing.
  */
-export const createPricingRule = async (venueId, { startTime, endTime, price, status = "draft" }) => {
+export const createPricingRule = async (venueId, { startTime, endTime, price, status = "draft", name, priority }) => {
   if (!VALID_STATUSES.includes(status)) {
     throw Object.assign(new Error(`status must be one of: ${VALID_STATUSES.join(", ")}`), { status: 400 });
   }
 
+  // name + priority are NOT NULL in DDL; synthesize defaults for VenueOS UI
+  const ruleName = (name && String(name).trim()) || `${startTime}-${endTime}`;
+  const rulePriority = Number.isFinite(Number(priority)) ? Number(priority) : 100;
+
   const rows = await venueDb`
-    INSERT INTO pricing_rules (venue_id, start_time, end_time, price, status)
-    VALUES (${venueId}, ${startTime}::time, ${endTime}::time, ${price}, ${status})
+    INSERT INTO pricing_rules (
+      venue_id, name, priority, start_time, end_time, price, status, active, created_at, updated_at
+    )
+    VALUES (
+      ${venueId},
+      ${ruleName},
+      ${rulePriority},
+      ${startTime}::time,
+      ${endTime}::time,
+      ${price},
+      ${status},
+      ${status === "active"},
+      NOW(),
+      NOW()
+    )
     RETURNING id, venue_id, start_time, end_time, price, status, created_at, updated_at;
   `;
   const rule = rows[0];

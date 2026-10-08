@@ -8,7 +8,6 @@
  *   GET    /:id/history   → booking history for a PACEE customer
  */
 
-import { resolveVenueAccess }    from "../services/venue-access.service.js";
 import {
   listVenueCustomers,
   registerWalkIn,
@@ -16,13 +15,12 @@ import {
   getCustomerBookingHistory,
 } from "../services/venue-customers.service.js";
 
-const resolve = async (req, res) => {
-  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
-  if (!access) {
+const resolve = (req, res) => {
+  if (!req.venueAccess) {
     res.status(404).json({ error: "No venue found for this account." });
     return null;
   }
-  return access;
+  return req.venueAccess;
 };
 
 export const listCustomers = async (req, res) => {

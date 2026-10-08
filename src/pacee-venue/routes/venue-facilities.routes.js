@@ -1,5 +1,6 @@
-import express               from "express";
-import { requireVenueAuth }  from "../../middleware/venue-auth.middleware.js";
+import express from "express";
+import { requireVenueAuth } from "../../middleware/venue-auth.middleware.js";
+import { loadVenueAccess, requirePermission } from "../middleware/venue-rbac.middleware.js";
 import {
   listFacilities,
   addFacility,
@@ -10,13 +11,13 @@ import {
 } from "../controllers/venue-facilities.controller.js";
 
 const router = express.Router();
-router.use(requireVenueAuth);
+router.use(requireVenueAuth, loadVenueAccess);
 
-router.get("/",                               listFacilities);
-router.post("/",                              addFacility);
-router.put("/:id",                            editFacility);
-router.get("/:id/allocations",                listAllocations);
-router.post("/:id/allocations",               addAllocation);
-router.delete("/:id/allocations/:allocId",    removeAllocation);
+router.get("/", requirePermission("facilities.read"), listFacilities);
+router.post("/", requirePermission("facilities.manage"), addFacility);
+router.put("/:id", requirePermission("facilities.manage"), editFacility);
+router.get("/:id/allocations", requirePermission("facilities.read"), listAllocations);
+router.post("/:id/allocations", requirePermission("allocations.manage"), addAllocation);
+router.delete("/:id/allocations/:allocId", requirePermission("allocations.manage"), removeAllocation);
 
 export default router;

@@ -7,17 +7,20 @@
  *   POST   /      → create invoice (XOR user_id / guest_customer_id)
  */
 
-import { resolveVenueAccess } from "../services/venue-access.service.js";
 import {
   listInvoices,
   getInvoice,
   createInvoice,
+  updateInvoice,
+  voidInvoice,
 } from "../services/venue-invoices.service.js";
 
-const resolve = async (req, res) => {
-  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
-  if (!access) { res.status(404).json({ error: "No venue found for this account." }); return null; }
-  return access;
+const resolve = (req, res) => {
+  if (!req.venueAccess) {
+    res.status(404).json({ error: "No venue found for this account." });
+    return null;
+  }
+  return req.venueAccess;
 };
 
 export const getInvoices = async (req, res) => {
@@ -49,6 +52,26 @@ export const createNewInvoice = async (req, res) => {
     const { userId, guestCustomerId, lines } = req.body;
     const invoice = await createInvoice(access.venueId, { userId, guestCustomerId, lines });
     return res.status(201).json({ invoice });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const patchInvoice = async (req, res) => {
+  try {
+    const access = await resolve(req, res); if (!access) return;
+    const invoice = await updateInvoice(req.params.id, access.venueId, req.body || {});
+    return res.json({ invoice });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const postVoidInvoice = async (req, res) => {
+  try {
+    const access = await resolve(req, res); if (!access) return;
+    const invoice = await voidInvoice(req.params.id, access.venueId, access);
+    return res.json({ invoice });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }

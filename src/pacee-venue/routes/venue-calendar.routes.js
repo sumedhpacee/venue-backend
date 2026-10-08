@@ -1,26 +1,13 @@
-/**
- * ============================================================
- * PACEE-Venue — Calendar Routes
- * ============================================================
- *
- * Mounted at: /api/v1/venue-dashboard/calendar
- *
- * Endpoints:
- *   GET /slots?date=YYYY-MM-DD         → Hourly slot view for a day
- *   GET /month?year=YYYY&month=M       → Monthly occupancy heat-map
- * ============================================================
- */
-
-import express               from "express";
-import { requireVenueAuth }  from "../../middleware/venue-auth.middleware.js";
+import express from "express";
+import { requireVenueAuth } from "../../middleware/venue-auth.middleware.js";
+import { loadVenueAccess, requirePermission } from "../middleware/venue-rbac.middleware.js";
 import {
   getDaySlots,
   getMonthView,
-}                       from "../controllers/venue-calendar.controller.js";
+} from "../controllers/venue-calendar.controller.js";
 
 const router = express.Router();
-
-router.use(requireVenueAuth);
+router.use(requireVenueAuth, loadVenueAccess, requirePermission("bookings.read", "facilities.read"));
 
 router.get("/slots", getDaySlots);
 router.get("/month", getMonthView);

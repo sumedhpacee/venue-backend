@@ -148,3 +148,99 @@ export const getMonthlySummary = async (venueId, months = 6) => {
     bookings: r.bookings,
   }));
 };
+
+// ─────────────────────────────────────────────────────────────
+// getReportSummary
+// ─────────────────────────────────────────────────────────────
+/**
+ * Aggregated venue metrics for a date range (bookings window) plus
+ * current snapshot counts (facilities, memberships, open tickets).
+ *
+ * @param {number} venueId
+ * @param {string} from - YYYY-MM-DD
+ * @param {string} to   - YYYY-MM-DD
+ */
+export const getReportSummary = async (venueId, from, to) => {
+  const [
+    bookingRows,
+    cancelledRows,
+    revenueRows,
+    customerRows,
+    facilityRows,
+    membershipRows,
+    supportRows,
+    eventRows,
+  ] = await Promise.all([
+    venueDb`
+      SELECT COUNT(*)::int AS count
+      FROM bookings
+      WHERE venue_id = ${venueId}
+        AND booking_date >= ${from}::date
+        AND booking_date <= ${to}::date;
+    `,
+    venueDb`
+      SELECT COUNT(*)::int AS count
+      FROM bookings
+      WHERE venue_id = ${venueId}
+        AND booking_date >= ${from}::date
+        AND booking_date <= ${to}::date
+        AND status = 'cancelled';
+    `,
+    venueDb`
+      SELECT COALESCE(SUM(price), 0) AS revenue
+      FROM bookings
+      WHERE venue_id = ${venueId}
+        AND booking_date >= ${from}::date
+        AND booking_date <= ${to}::date
+        AND status != 'cancelled';
+    `,
+    venueDb`
+      SELECT COUNT(DISTINCT user_id)::int AS count
+      FROM bookings
+      WHERE venue_id = ${venueId}
+        AND booking_date >= ${from}::date
+        AND booking_date <= ${to}::date
+        AND status != 'cancelled'
+        AND user_id IS NOT NULL;
+    `,
+    venueDb`
+      SELECT COUNT(*)::int AS count
+      FROM facilities
+      WHERE venue_id = ${venueId}
+        AND status != 'archived';
+    `,
+    venueDb`
+      SELECT COUNT(*)::int AS count
+      FROM memberships m
+      JOIN membership_plans mp ON mp.id = m.membership_plan_id
+      WHERE mp.venue_id = ${venueId}
+        AND m.status = 'active';
+    `,
+    venueDb`
+      SELECT COUNT(*)::int AS count
+      FROM support_tickets
+      WHERE venue_id = ${venueId}
+        AND status = 'open';
+    `,
+    venueDb`
+      SELECT COUNT(*)::int AS count
+      FROM events
+      WHERE venue_id = ${venueId}
+        AND created_at >= ${from}::date
+        AND created_at < (${to}::date + interval '1 day');
+    `,
+  ]);
+
+  return {
+    from,
+    to,
+    bookingsCount: bookingRows[0]?.count ?? 0,
+    cancelledBookingsCount: cancelledRows[0]?.count ?? 0,
+    revenue: Number(revenueRows[0]?.revenue ?? 0),
+    distinctCustomers: customerRows[0]?.count ?? 0,
+    facilitiesCount: facilityRows[0]?.count ?? 0,
+    activeMembershipsCount: membershipRows[0]?.count ?? 0,
+    openSupportTicketsCount: supportRows[0]?.count ?? 0,
+    eventsCount: eventRows[0]?.count ?? 0,
+  };
+};

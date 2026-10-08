@@ -1,32 +1,19 @@
-/**
- * ============================================================
- * PACEE-Venue — Bookings Routes
- * ============================================================
- *
- * Mounted at: /api/v1/venue-dashboard/bookings
- *
- * Endpoints:
- *   GET    /       → List all venue bookings (filterable, paginated)
- *   GET    /:id    → Get single booking detail
- *   DELETE /:id    → Cancel a booking (venue-initiated)
- * ============================================================
- */
-
-import express               from "express";
-import { requireVenueAuth }  from "../../middleware/venue-auth.middleware.js";
+import express from "express";
+import { requireVenueAuth } from "../../middleware/venue-auth.middleware.js";
+import { loadVenueAccess, requirePermission } from "../middleware/venue-rbac.middleware.js";
 import {
   listBookings,
   getBooking,
   cancelBooking,
-}                       from "../controllers/venue-bookings.controller.js";
+  createBooking,
+} from "../controllers/venue-bookings.controller.js";
 
 const router = express.Router();
+router.use(requireVenueAuth, loadVenueAccess);
 
-// All booking management routes require authentication
-router.use(requireVenueAuth);
-
-router.get("/",    listBookings);
-router.get("/:id", getBooking);
-router.delete("/:id", cancelBooking);
+router.get("/", requirePermission("bookings.read"), listBookings);
+router.post("/", requirePermission("bookings.create"), createBooking);
+router.get("/:id", requirePermission("bookings.read"), getBooking);
+router.delete("/:id", requirePermission("bookings.cancel"), cancelBooking);
 
 export default router;

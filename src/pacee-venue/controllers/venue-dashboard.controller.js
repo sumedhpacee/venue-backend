@@ -15,17 +15,18 @@
  * ============================================================
  */
 
-import { resolveVenueAccess } from "../services/venue-access.service.js";
 import {
   getDashboardOverview,
   getVenueDetails,
 }                            from "../services/venue-dashboard.service.js";
 import { venueDb }           from "../../config/db-venue.js";
 
-const resolve = async (req, res) => {
-  const access = await resolveVenueAccess(req.staffAccountId, req.userId);
-  if (!access) { res.status(404).json({ error: "No venue found for this account." }); return null; }
-  return access;
+const resolve = (req, res) => {
+  if (!req.venueAccess) {
+    res.status(404).json({ error: "No venue found for this account." });
+    return null;
+  }
+  return req.venueAccess;
 };
 
 // ─────────────────────────────────────────────────────────────

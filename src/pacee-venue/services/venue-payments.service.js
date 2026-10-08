@@ -1,26 +1,216 @@
 /**
  * ============================================================
- * VenueOS — Refunds & Payments Service (Rules 11, 12, 34, 35)
+ * VenueOS — Refunds & Payments Service
  * ============================================================
  *
- * Business rules:
- *  - Refund only if booking utilization is >= 24 hours away
- *  - Refund amount <= paid/captured payment amount
- *  - Only payments with status 'paid' can be refunded
- *  - Multiple payment attempts are allowed (one booking, many payments.booking_id rows)
- *  - At most one 'paid' payment per booking drives the booking as paid
- *  - Do NOT change bookings.payment_status from here — use refunds table
- *  - payment_allocations = internal split of one payment for one booking
- * ============================================================
+ * refunds.booking_id is NOT NULL (migration 024).
+ * Does NOT change bookings.payment_status.
  */
 
 import { venueDb } from "../../config/db-venue.js";
 
-// ─────────────────────────────────────────────────────────────
-// listBookingPayments
-// ─────────────────────────────────────────────────────────────
+const formatVenuePayment = (r) => ({
+  id:                   r.id,
+  bookingId:            r.booking_id,
+  amount:               Number(r.amount),
+  status:               r.status,
+  createdAt:            r.created_at,
+  reconciliationStatus: r.reconciliation_status ?? null,
+  collectedByStaffId:   r.collected_by_staff_id ?? null,
+});
+
+const getPaymentRowForVenue = async (paymentId, venueId) => {
+  const rows = await venueDb`
+    SELECT
+      p.id, p.booking_id, p.amount, p.status, p.created_at,
+      pd.reconciliation_status, pd.collected_by_staff_id,
+      pd.proof_reference, pd.notes
+    FROM   payments p
+    JOIN   bookings b ON b.id = p.booking_id
+    LEFT JOIN payment_details pd ON pd.payment_id = p.id
+    WHERE  p.id = ${paymentId} AND b.venue_id = ${venueId}
+    LIMIT  1;
+  `;
+  return rows[0] ?? null;
+};
+
+export const listVenuePayments = async (venueId, { limit = 50, offset = 0 } = {}) => {
+  const rows = await venueDb`
+    SELECT
+      p.id, p.booking_id, p.amount, p.status, p.created_at,
+      pd.reconciliation_status, pd.collected_by_staff_id
+    FROM   payments p
+    JOIN   bookings b ON b.id = p.booking_id
+    LEFT JOIN payment_details pd ON pd.payment_id = p.id
+    WHERE  b.venue_id = ${venueId}
+    ORDER  BY p.created_at DESC NULLS LAST
+    LIMIT  ${limit} OFFSET ${offset};
+  `;
+  return rows.map(formatVenuePayment);
+};
+
+export const getPayment = async (paymentId, venueId) => {
+  const row = await getPaymentRowForVenue(paymentId, venueId);
+  if (!row) return null;
+  return {
+    ...formatVenuePayment(row),
+    proofReference: row.proof_reference ?? null,
+    notes:          row.notes ?? null,
+  };
+};
+
+export const upsertPaymentDetails = async (
+  paymentId,
+  venueId,
+  staffAccountId,
+  { reconciliationStatus, proofReference, notes } = {}
+) => {
+  const payment = await getPaymentRowForVenue(paymentId, venueId);
+  if (!payment) {
+    throw Object.assign(new Error("Payment not found"), { status: 404 });
+  }
+
+  await venueDb`
+    INSERT INTO payment_details (
+      payment_id, collected_by_staff_id, reconciliation_status,
+      proof_reference, notes, reconciled_at
+    )
+    VALUES (
+      ${paymentId},
+      ${staffAccountId},
+      ${reconciliationStatus ?? null},
+      ${proofReference ?? null},
+      ${notes ?? null},
+      ${reconciliationStatus != null && reconciliationStatus !== "" ? venueDb`NOW()` : null}
+    )
+    ON CONFLICT (payment_id) DO UPDATE SET
+      collected_by_staff_id = COALESCE(EXCLUDED.collected_by_staff_id, payment_details.collected_by_staff_id),
+      reconciliation_status = COALESCE(EXCLUDED.reconciliation_status, payment_details.reconciliation_status),
+      proof_reference       = COALESCE(EXCLUDED.proof_reference, payment_details.proof_reference),
+      notes                 = COALESCE(EXCLUDED.notes, payment_details.notes),
+      reconciled_at         = CASE
+        WHEN EXCLUDED.reconciliation_status IS NOT NULL THEN NOW()
+        ELSE payment_details.reconciled_at
+      END;
+  `;
+
+  return getPayment(paymentId, venueId);
+};
+
+export const allocatePayment = async (paymentId, venueId, { bookingId, amount }) => {
+  const paymentRows = await venueDb`
+    SELECT p.id, p.booking_id, p.amount
+    FROM   payments p
+    JOIN   bookings b ON b.id = p.booking_id
+    WHERE  p.id = ${paymentId} AND b.venue_id = ${venueId}
+    LIMIT  1;
+  `;
+  if (!paymentRows[0]) {
+    throw Object.assign(new Error("Payment not found"), { status: 404 });
+  }
+  const payment = paymentRows[0];
+
+  if (String(bookingId) !== String(payment.booking_id)) {
+    throw Object.assign(
+      new Error("Allocation booking must match the payment booking."),
+      { status: 422 }
+    );
+  }
+
+  const booking = await venueDb`
+    SELECT id FROM bookings
+    WHERE id = ${bookingId} AND venue_id = ${venueId}
+    LIMIT 1;
+  `;
+  if (!booking[0]) {
+    throw Object.assign(new Error("Booking not found for this venue."), { status: 404 });
+  }
+
+  const allocAmount = Number(amount);
+  if (!Number.isFinite(allocAmount) || allocAmount <= 0) {
+    throw Object.assign(new Error("Allocation amount must be positive."), { status: 400 });
+  }
+
+  const sumRows = await venueDb`
+    SELECT COALESCE(SUM(amount), 0)::numeric AS total
+    FROM   payment_allocations
+    WHERE  payment_id = ${paymentId};
+  `;
+  const existingTotal = Number(sumRows[0].total);
+  const paymentAmount = Number(payment.amount);
+  if (existingTotal + allocAmount > paymentAmount) {
+    throw Object.assign(
+      new Error(
+        `Total allocations (${existingTotal + allocAmount}) cannot exceed payment amount (${paymentAmount}).`
+      ),
+      { status: 422 }
+    );
+  }
+
+  const insertQuery = venueDb`
+    INSERT INTO payment_allocations (payment_id, booking_id, amount, created_at)
+    VALUES (${paymentId}, ${bookingId}, ${allocAmount}, NOW())
+    RETURNING id, payment_id, booking_id, amount, created_at;
+  `;
+
+  let inserted;
+  if (typeof venueDb.transaction === "function") {
+    const results = await venueDb.transaction([insertQuery]);
+    inserted = results[0][0];
+  } else {
+    const rows = await insertQuery;
+    inserted = rows[0];
+  }
+
+  return {
+    id:        inserted.id,
+    paymentId: inserted.payment_id,
+    bookingId: inserted.booking_id,
+    amount:    Number(inserted.amount),
+    createdAt: inserted.created_at,
+  };
+};
+
+export const listPaymentAllocations = async (paymentId, venueId) => {
+  const payment = await getPaymentRowForVenue(paymentId, venueId);
+  if (!payment) return null;
+
+  const rows = await venueDb`
+    SELECT id, payment_id, booking_id, amount, created_at
+    FROM   payment_allocations
+    WHERE  payment_id = ${paymentId}
+    ORDER  BY created_at ASC NULLS LAST, id ASC;
+  `;
+  return rows.map((r) => ({
+    id:        r.id,
+    paymentId: r.payment_id,
+    bookingId: r.booking_id,
+    amount:    Number(r.amount),
+    createdAt: r.created_at,
+  }));
+};
+
+export const listVenueRefunds = async (venueId) => {
+  const rows = await venueDb`
+    SELECT
+      r.id, r.payment_id, r.booking_id, r.amount, r.status, r.reason, r.created_at
+    FROM   refunds r
+    JOIN   bookings b ON b.id = r.booking_id
+    WHERE  b.venue_id = ${venueId}
+    ORDER  BY r.created_at DESC NULLS LAST;
+  `;
+  return rows.map((r) => ({
+    id:        r.id,
+    paymentId: r.payment_id,
+    bookingId: r.booking_id,
+    amount:    Number(r.amount),
+    status:    r.status,
+    reason:    r.reason,
+    createdAt: r.created_at,
+  }));
+};
+
 export const listBookingPayments = async (bookingId, venueId) => {
-  // Verify booking belongs to venue
   const booking = await venueDb`
     SELECT id, booking_date, start_time FROM bookings
     WHERE id = ${bookingId} AND venue_id = ${venueId} LIMIT 1;
@@ -34,36 +224,15 @@ export const listBookingPayments = async (bookingId, venueId) => {
     ORDER  BY created_at DESC;
   `;
   return rows.map((r) => ({
-    id:             r.id,
-    amount:         Number(r.amount),
-    status:         r.status,
+    id:              r.id,
+    amount:          Number(r.amount),
+    status:          r.status,
     razorpayOrderId: r.razorpay_order_id,
-    createdAt:      r.created_at,
+    createdAt:       r.created_at,
   }));
 };
 
-// ─────────────────────────────────────────────────────────────
-// requestRefund  (Rule 11)
-// ─────────────────────────────────────────────────────────────
-/**
- * Creates a refund record for a booking.
- *
- * Validations:
- *  1. Booking must belong to this venue.
- *  2. Booking utilization date+time must be >= 24 hours away.
- *  3. There must be a 'paid' payment for the booking.
- *  4. refundAmount <= paid payment amount.
- *  5. Total refunds for this booking <= paid amount (Rule 35).
- *
- * Does NOT change bookings.payment_status.
- *
- * @param {string} bookingId  - UUID
- * @param {number} venueId
- * @param {number} amount     - refund amount
- * @param {string} [reason]   - optional
- */
 export const requestRefund = async (bookingId, venueId, amount, reason) => {
-  // 1. Fetch booking
   const bookingRows = await venueDb`
     SELECT id, booking_date, start_time, status
     FROM   bookings
@@ -75,7 +244,6 @@ export const requestRefund = async (bookingId, venueId, amount, reason) => {
   }
   const booking = bookingRows[0];
 
-  // 2. 24-hour cutoff check
   const utilizationAt = new Date(`${booking.booking_date}T${booking.start_time}`);
   const now           = new Date();
   const hoursUntil    = (utilizationAt - now) / 3_600_000;
@@ -86,7 +254,6 @@ export const requestRefund = async (bookingId, venueId, amount, reason) => {
     );
   }
 
-  // 3. Find the paid payment
   const paidPayments = await venueDb`
     SELECT id, amount FROM payments
     WHERE  booking_id = ${bookingId} AND status = 'paid'
@@ -95,15 +262,14 @@ export const requestRefund = async (bookingId, venueId, amount, reason) => {
   if (!paidPayments[0]) {
     throw Object.assign(new Error("No paid payment found for this booking."), { status: 422 });
   }
-  const paidPayment     = paidPayments[0];
-  const paidAmount      = Number(paidPayment.amount);
-  const refundAmount    = Number(amount);
+  const paidPayment  = paidPayments[0];
+  const paidAmount   = Number(paidPayment.amount);
+  const refundAmount = Number(amount);
 
   if (refundAmount <= 0) {
     throw Object.assign(new Error("Refund amount must be positive."), { status: 400 });
   }
 
-  // 4+5. Check refund amount vs paid amount and existing refunds
   const existingRefunds = await venueDb`
     SELECT COALESCE(SUM(amount), 0)::numeric AS total
     FROM   refunds
@@ -117,16 +283,24 @@ export const requestRefund = async (bookingId, venueId, amount, reason) => {
     );
   }
 
-  // Create refund record
   const rows = await venueDb`
-    INSERT INTO refunds (payment_id, amount, reason, status, created_at)
-    VALUES (${paidPayment.id}, ${refundAmount}, ${reason ?? null}, 'requested', NOW())
-    RETURNING id, payment_id, amount, status, reason, created_at;
+    INSERT INTO refunds (payment_id, booking_id, amount, reason, status, created_at, updated_at)
+    VALUES (
+      ${paidPayment.id},
+      ${bookingId},
+      ${refundAmount},
+      ${reason ?? null},
+      'requested',
+      NOW(),
+      NOW()
+    )
+    RETURNING id, payment_id, booking_id, amount, status, reason, created_at;
   `;
   const r = rows[0];
   return {
     id:        r.id,
     paymentId: r.payment_id,
+    bookingId: r.booking_id,
     amount:    Number(r.amount),
     status:    r.status,
     reason:    r.reason,

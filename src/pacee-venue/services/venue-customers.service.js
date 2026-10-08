@@ -17,7 +17,6 @@
  */
 
 import { venueDb } from "../../config/db-venue.js";
-import { sql }     from "../../config/db.js";
 
 // ─────────────────────────────────────────────────────────────
 // listVenueCustomers
@@ -100,49 +99,47 @@ export const listVenueCustomers = async (venueId, { limit = 50, offset = 0 } = {
 // registerWalkIn
 // ─────────────────────────────────────────────────────────────
 /**
- * Register a walk-in customer.
+ * Register a walk-in customer (VenueOS standalone).
  *
- * Flow:
- *   1. Look up PACEE users by phone.
- *   2. If found → upsert venue_customers row.
- *   3. If not   → upsert guest_customers row (unique per venue+phone).
+ * Flow (no PACEE DATABASE_URL dependency):
+ *   1. Optionally match a user row already present on the VenueOS DB.
+ *   2. If match → upsert venue_customers.
+ *   3. Else → upsert guest_customers (unique per venue+phone).
  *
- * Returns { source: 'pacee'|'guest', customer: {...} }
+ * Returns { source: 'user'|'guest', customer: {...} }
  */
 export const registerWalkIn = async (venueId, { name, phone }) => {
-  // Check PACEE users for this phone
-  let paceeUser = null;
+  // VenueOS-local users table only (cloned/shared shape) — never PACEE DATABASE_URL
+  let localUser = null;
   try {
-    const rows = await sql`
+    const rows = await venueDb`
       SELECT id, display_name, email, phone FROM users
       WHERE  phone = ${phone} AND deleted_at IS NULL
       LIMIT  1;
     `;
-    paceeUser = rows[0] ?? null;
+    localUser = rows[0] ?? null;
   } catch {
-    // PACEE DB unavailable — treat as guest
+    localUser = null;
   }
 
-  if (paceeUser) {
-    // Upsert venue_customers row
-    const rows = await venueDb`
+  if (localUser) {
+    await venueDb`
       INSERT INTO venue_customers (venue_id, user_id, created_at)
-      VALUES (${venueId}, ${paceeUser.id}, NOW())
+      VALUES (${venueId}, ${localUser.id}, NOW())
       ON CONFLICT (venue_id, user_id) DO UPDATE SET updated_at = NOW()
       RETURNING *;
     `;
     return {
-      source:   "pacee",
+      source:   "user",
       customer: {
-        id:    paceeUser.id,
-        name:  paceeUser.display_name || name,
-        phone: paceeUser.phone,
-        email: paceeUser.email,
+        id:    localUser.id,
+        name:  localUser.display_name || name,
+        phone: localUser.phone,
+        email: localUser.email,
       },
     };
   }
 
-  // Create or return existing guest customer for this venue+phone
   const existing = await venueDb`
     SELECT id, name, phone, email, status
     FROM   guest_customers
@@ -162,10 +159,9 @@ export const registerWalkIn = async (venueId, { name, phone }) => {
     };
   }
 
-  // Insert new guest
   const rows = await venueDb`
-    INSERT INTO guest_customers (venue_id, name, phone, status)
-    VALUES (${venueId}, ${name}, ${phone}, 'active')
+    INSERT INTO guest_customers (venue_id, name, phone, status, created_at, updated_at)
+    VALUES (${venueId}, ${name}, ${phone}, 'active', NOW(), NOW())
     RETURNING id, name, phone, email, status;
   `;
   const r = rows[0];
