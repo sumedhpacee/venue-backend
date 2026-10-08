@@ -154,7 +154,9 @@ A `payments` row is one Razorpay order attempt for exactly one booking. `booking
 
 **DECISION.** A refund belongs to one payment and must repeat that payment's `booking_id`. Partial refunds are allowed as multiple `refunds` rows. The sum of refund amounts for a payment must be less than or equal to `payments.amount`, and the payment must be `status = 'paid'`.
 
-**DECISION.** Refunds do not change the meaning of `bookings.payment_status`. That column stays the capture state used by the player app (`pending`, `paid`, `failed`). Refund state lives on `refunds.status`.
+**DECISION.** A booking may be refunded or cancelled under the normal refund path only if the request is made at least **24 hours before** the booking is scheduled to be utilized. Within 24 hours of utilization, a normal refund is not allowed.
+
+**DECISION.** Refunds do not change `bookings.payment_status`. Keep existing PACEE values (`pending`, `paid`, `failed`). Refund state lives on `refunds`. Full vs partial refund representation is finalized when the refund API is built.
 
 **DECISION.** Razorpay continues to create `payments` from `bookings.price`, verify the signature, and set `bookings.payment_status = 'paid'`. VenueOS must not accept a client-supplied amount for that path.
 
@@ -162,11 +164,13 @@ A `payments` row is one Razorpay order attempt for exactly one booking. `booking
 
 **DECISION.** `invoices` and `settlements` are venue documents and payouts. They do not replace `payments.booking_id`. An invoice is not a payment.
 
+**DECISION.** Every normal VenueOS invoice must belong to exactly one of: a registered PACEE `user_id`, or a `guest_customer_id`. Not both, and not neither. Customer-less invoices are out of scope unless a future requirement adds them.
+
 ### Open questions
 
 **OPEN QUESTION.** Should the sum of allocations be required to equal `payments.amount`, or is a partial allocation allowed? This document only forbids exceeding the payment.
 
-**OPEN QUESTION.** Which `refunds.status` values exist, and does a full refund need a new `bookings.payment_status` value? The player contract has no `refunded` value today.
+**OPEN QUESTION.** Which exact `refunds.status` values exist for full vs partial refunds? (Does not change `bookings.payment_status`.)
 
 **OPEN QUESTION.** Can a VenueOS desk collect money with no Razorpay order? `razorpay_order_id` is not null on `payments`, so a non-Razorpay payment cannot be inserted into `payments` as the table stands. That is a schema fact, not a product decision.
 
@@ -260,17 +264,17 @@ Booking cancellation sets `bookings.status = 'cancelled'`. The row remains. The 
 
 **DECISION.** A venue customer is `venue_customers`: one row per (`venue_id`, `user_id`). It is the venue's relationship to a registered user, not a second user record.
 
-**DECISION.** Memberships, academy roster rows, and event registrations already require exactly one of `user_id` or `guest_customer_id` (`num_nonnulls(...) = 1`). The API must send one of them, not both, and not neither.
+**DECISION.** Venue staff may register a walk-in with **name and phone only**. If that phone matches an existing PACEE user, link/use that user and create the venue customer relationship (`venue_customers`). If not, create a `guest_customers` row for that venue. Walk-in registration automatically creates the appropriate customer relationship. Do not require unnecessary fields.
+
+**DECISION.** Phone identifies/reuses a PACEE user when that number already exists (global PACEE identity). Guest records are venue-specific: the same person may have guest rows at multiple venues until linked. Do **not** make guest phone globally unique. Within a venue, a guest phone should identify one guest record. After conversion/link, cross-venue history uses `users.id`.
+
+**DECISION.** Memberships, academy roster rows, event registrations, and invoices require exactly one of `user_id` or `guest_customer_id` (not both, not neither for normal VenueOS invoices).
 
 **DECISION.** When a guest later has a PACEE user, set `guest_customers.converted_user_id` and `converted_at`. Keep the guest row. Historical membership, roster, registration, and invoice rows stay pointed at `guest_customer_id`, because those checks allow only one of the two ids. New rows for that person use `user_id`.
 
 ### Open questions
 
-**OPEN QUESTION.** When is a `venue_customers` row created: on the first paid booking, the first booking of any status, or only when the venue adds the person?
-
-**OPEN QUESTION.** May two active `guest_customers` rows at the same venue share a phone number? The table allows it. A unique `(venue_id, phone)` would be a later schema change.
-
-**OPEN QUESTION.** May an invoice omit both `user_id` and `guest_customer_id`? The table allows it on purpose. Memberships do not.
+None for walk-in creation, guest phone scope, or invoice customer requirement (settled above). Schema may still allow states the API must reject until constraints are added later.
 
 ### Assumptions
 
@@ -389,27 +393,25 @@ Every labeled item in sections 1–10 is classified in place. The lists below ar
 
 ### Open questions that need a product answer
 
-1. How an organisation is tied to a PACEE user and to a venue, without adding `venues.organisation_id`.
-2. Whether one venue may belong to more than one organisation.
-3. How a logged-in user maps to `staff_accounts`.
-4. Whether `smart_pricing_configs.mode` changes `bookings.price` only, and what the mode values are.
-5. Whether non-Razorpay desk payments are in scope, given `razorpay_order_id` is not null.
-6. Whether refunds need a new booking payment status.
-7. Archived `status` values for organisations, facilities, and guests.
-8. When to insert `venue_customers`.
-9. Whether duplicate guest phones are allowed.
-10. Whether an invoice may have no user and no guest.
-11. Invite status values and whether acceptance needs a PACEE user.
-12. Ledger `reference_type` / `entry_type` values.
-13. Whether `events.registered_count` is maintained or ignored.
+1. Exact API storage of org↔venue responsibility without `venues.organisation_id` (see decision table #2 PROPOSED).
+2. Whether one venue may belong to more than one organisation (table #3 PROPOSED: no).
+3. Exact `smart_pricing_configs.mode` values (deferred).
+4. Whether non-Razorpay desk payments are in scope (deferred; `razorpay_order_id` NOT NULL today).
+5. Archived `status` string sets for organisations, facilities, and guests (table #20–22 PROPOSED).
+6. Invite expiry duration and whether a new invite invalidates an older one (table #23).
+7. Ledger `reference_type` / `entry_type` values (deferred).
+8. Whether `events.registered_count` is maintained or ignored (table #30 PROPOSED).
+9. Exact `refunds.status` values for full vs partial (does not change `bookings.payment_status`).
+
+Settled and removed from this list: refund 24h cutoff and payment_status unchanged (#11); walk-in name+phone → PACEE user or guest (#16); guest phone venue-scoped / PACEE global (#17); invoices require exactly one customer (#19); staff are not PACEE users (#4/#24).
 
 ### Assumptions that must not be treated as facts
 
-- Organisations are meant to own venues.
-- Higher `pricing_rules.priority` wins.
+- Organisations are meant to own venues (API ownership tree until a dedicated link exists).
 - `payment_allocations` are a split of one payment, not a multi-booking cart.
 - `venue_hours` does not replace `venues.open_time` / `venues.close_time` yet.
 - `campaigns.credits_used` is not kept consistent with the ledger by the database.
+- Highest `pricing_rules.priority` wins — **superseded**: conflicts are owner-resolved; do not auto-pick by priority.
 
 ---
 
