@@ -27,6 +27,9 @@ export const writeAuditEvent = async ({
         NOW()
       );
     `;
+    console.log(
+      `[Neon DB][Audit Log] Stored: "${action}" (venue: ${venueId || "org"}, target: ${targetType || "none"} #${targetId || "N/A"})`
+    );
   } catch (err) {
     console.warn("audit_events write failed:", err.message);
   }

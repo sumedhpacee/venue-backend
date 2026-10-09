@@ -449,28 +449,39 @@ const pricingColumns = (pricing) => ({
 export const createVenue = async (data) => {
   const { starts, ends, prices } = pricingColumns(data.pricing);
 
-  // Sync sequence to MAX(id) to prevent duplicate key errors if seed rows were inserted with explicit IDs
-  await sql`SELECT setval('venues_id_seq', (SELECT COALESCE(MAX(id), 0) + 1 FROM venues), false)`;
-  await sql`SELECT setval('venue_pricing_id_seq', (SELECT COALESCE(MAX(id), 0) + 1 FROM venue_pricing), false)`.catch(() => {});
+  const insertVenueRecord = async () => {
+    return await sql`
+      WITH v AS (
+        INSERT INTO venues (name, address, city, location, open_time, close_time, description, images)
+        VALUES (${data.name}, ${data.address}, ${data.city}, POINT(${data.lng}, ${data.lat}),
+                ${data.openTime}, ${data.closeTime}, ${data.description}, ${data.imageUrls})
+        RETURNING id
+      ),
+      s AS (
+        INSERT INTO venue_sports (venue_id, sport_id)
+        SELECT v.id, sid FROM v, unnest(${data.sportIds}::int[]) AS sid
+      ),
+      p AS (
+        INSERT INTO venue_pricing (venue_id, start_time, end_time, price)
+        SELECT v.id, st, et, pr
+        FROM v, unnest(${starts}::time[], ${ends}::time[], ${prices}::numeric[]) AS t(st, et, pr)
+      )
+      SELECT id FROM v;
+    `;
+  };
 
-  const rows = await sql`
-    WITH v AS (
-      INSERT INTO venues (name, address, city, location, open_time, close_time, description, images)
-      VALUES (${data.name}, ${data.address}, ${data.city}, POINT(${data.lng}, ${data.lat}),
-              ${data.openTime}, ${data.closeTime}, ${data.description}, ${data.imageUrls})
-      RETURNING id
-    ),
-    s AS (
-      INSERT INTO venue_sports (venue_id, sport_id)
-      SELECT v.id, sid FROM v, unnest(${data.sportIds}::int[]) AS sid
-    ),
-    p AS (
-      INSERT INTO venue_pricing (venue_id, start_time, end_time, price)
-      SELECT v.id, st, et, pr
-      FROM v, unnest(${starts}::time[], ${ends}::time[], ${prices}::numeric[]) AS t(st, et, pr)
-    )
-    SELECT id FROM v;
-  `;
+  let rows;
+  try {
+    rows = await insertVenueRecord();
+  } catch (err) {
+    if (err.code === "23505" || err.message?.includes("pkey")) {
+      await sql`SELECT setval('venues_id_seq', (SELECT COALESCE(MAX(id), 1) FROM venues), true)`.catch(() => {});
+      await sql`SELECT setval('venue_pricing_id_seq', (SELECT COALESCE(MAX(id), 1) FROM venue_pricing), true)`.catch(() => {});
+      rows = await insertVenueRecord();
+    } else {
+      throw err;
+    }
+  }
   return getVenueById(rows[0].id);
 };
 

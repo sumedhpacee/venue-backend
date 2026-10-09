@@ -7,6 +7,7 @@ import {
   listVenuePayments,
   getPayment,
   upsertPaymentDetails,
+  createVenuePayment,
   listPaymentAllocations,
   allocatePayment,
   listVenueRefunds,
@@ -29,6 +30,19 @@ export const getVenuePayments = async (req, res) => {
     const offset = Math.max(parseInt(req.query.offset ?? 0,  10), 0);
     const payments = await listVenuePayments(access.venueId, { limit, offset });
     return res.json({ payments });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const postVenuePayment = async (req, res) => {
+  try {
+    const access = resolve(req, res); if (!access) return;
+    const { customerName, bookingId, amount, paymentMethod, reference, notes } = req.body || {};
+    const payment = await createVenuePayment(access.venueId, req.staffAccountId, {
+      customerName, bookingId, amount, paymentMethod, reference, notes,
+    });
+    return res.status(201).json({ payment });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }

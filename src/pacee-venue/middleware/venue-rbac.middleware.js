@@ -16,7 +16,8 @@ export const loadVenueAccess = async (req, res, next) => {
     if (!req.staffAccountId) {
       return res.status(403).json({ error: "VenueOS staff account required" });
     }
-    const access = await resolveVenueAccess(req.staffAccountId, req.userId);
+    const requestedVenue = req.headers["x-venue-id"] || req.query.venueId;
+    const access = await resolveVenueAccess(req.staffAccountId, req.userId, requestedVenue);
     if (!access) {
       return res.status(404).json({ error: "No venue found for this account." });
     }

@@ -184,3 +184,19 @@ export const patchBankAccount = async (req, res) => {
     return res.status(err.status || 500).json({ error: err.message });
   }
 };
+
+export const setPrimaryBankAccount = async (req, res) => {
+  try {
+    const access = resolve(req, res);
+    if (!access) return;
+    const bankAccount = await svc.setPrimaryBankAccount(
+      req.params.id,
+      access.venueId,
+      access
+    );
+    return res.json({ bankAccount });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+

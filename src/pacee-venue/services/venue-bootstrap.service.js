@@ -12,6 +12,7 @@
 
 import { venueDb } from "../../config/db-venue.js";
 import { grantAllPermissionsToRole } from "./venue-access.service.js";
+import { setStaffAuthCache } from "../../middleware/venue-auth.middleware.js";
 
 const toTime = (value, fallback) => {
   if (!value) return fallback;
@@ -29,6 +30,17 @@ export const ensureStaffAccount = async ({ firebaseUid, email, displayName, phon
     LIMIT  1;
   `;
   if (existing[0]) {
+    const cur = existing[0];
+    const shouldUpdate =
+      (displayName && displayName !== cur.display_name) ||
+      (email && email !== cur.email) ||
+      (phone && phone !== cur.phone);
+
+    if (!shouldUpdate) {
+      setStaffAuthCache(firebaseUid, cur.id);
+      return cur;
+    }
+
     const rows = await venueDb`
       UPDATE staff_accounts
       SET
@@ -36,9 +48,10 @@ export const ensureStaffAccount = async ({ firebaseUid, email, displayName, phon
         email        = COALESCE(${email ?? null}, email),
         phone        = COALESCE(${phone ?? null}, phone),
         updated_at   = NOW()
-      WHERE id = ${existing[0].id}
+      WHERE id = ${cur.id}
       RETURNING id, display_name, email, phone, status;
     `;
+    setStaffAuthCache(firebaseUid, rows[0].id);
     return rows[0];
   }
 
@@ -57,7 +70,19 @@ export const ensureStaffAccount = async ({ firebaseUid, email, displayName, phon
     )
     RETURNING id, display_name, email, phone, status;
   `;
+  setStaffAuthCache(firebaseUid, rows[0].id);
   return rows[0];
+};
+
+const staffVenuesCache = new Map();
+const STAFF_VENUES_TTL = 60 * 1000; // 60s cache
+
+export const invalidateStaffVenuesCache = (staffAccountId) => {
+  if (staffAccountId) {
+    staffVenuesCache.delete(staffAccountId);
+  } else {
+    staffVenuesCache.clear();
+  }
 };
 
 /**
@@ -65,6 +90,11 @@ export const ensureStaffAccount = async ({ firebaseUid, email, displayName, phon
  */
 export const listStaffVenues = async (staffAccountId) => {
   if (!staffAccountId) return [];
+
+  const cached = staffVenuesCache.get(staffAccountId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.venues;
+  }
 
   const rows = await venueDb`
     SELECT DISTINCT
@@ -80,7 +110,7 @@ export const listStaffVenues = async (staffAccountId) => {
     ORDER BY v.created_at ASC;
   `;
 
-  return rows.map((r) => ({
+  const venues = rows.map((r) => ({
     id:        r.id,
     name:      r.name,
     city:      r.city,
@@ -92,13 +122,29 @@ export const listStaffVenues = async (staffAccountId) => {
     venueType: r.venue_type,
     createdAt: r.created_at,
   }));
+
+  staffVenuesCache.set(staffAccountId, {
+    venues,
+    expiresAt: Date.now() + STAFF_VENUES_TTL,
+  });
+
+  return venues;
 };
 
+let sportsCache = null;
+let sportsCacheExp = 0;
+
 export const listSports = async () => {
+  if (sportsCache && sportsCacheExp > Date.now()) {
+    return sportsCache;
+  }
   const rows = await venueDb`
     SELECT id, name FROM sports ORDER BY name ASC;
   `;
-  return rows.map((r) => ({ id: r.id, name: r.name }));
+  const result = rows.map((r) => ({ id: r.id, name: r.name }));
+  sportsCache = result;
+  sportsCacheExp = Date.now() + 10 * 60 * 1000;
+  return result;
 };
 
 /**
@@ -227,31 +273,44 @@ export const bootstrapVenue = async ({
       ? rawType
       : "both";
 
-  // Sync sequence if seed rows used explicit ids
-  await venueDb`SELECT setval('venues_id_seq', (SELECT COALESCE(MAX(id), 0) FROM venues))`.catch(() => {});
+  // Normal inserts rely on PostgreSQL atomic nextval('venues_id_seq').
+  // If duplicate key collision (23505) occurs from past seed IDs, self-heal by advancing sequence and retrying once.
+  const insertVenueRecord = async () => {
+    return await venueDb`
+      INSERT INTO venues (
+        name, address, city, state, phone, description,
+        open_time, close_time, venue_type, location, images, created_at, updated_at
+      )
+      VALUES (
+        ${name.trim()},
+        ${address.trim()},
+        ${city.trim()},
+        ${state ?? null},
+        ${phone ?? null},
+        ${description ?? null},
+        ${open}::time,
+        ${close}::time,
+        ${type},
+        POINT(0, 0),
+        ARRAY[]::text[],
+        NOW(),
+        NOW()
+      )
+      RETURNING id, name, city, state, address, phone, open_time, close_time, venue_type, created_at;
+    `;
+  };
 
-  const venueRows = await venueDb`
-    INSERT INTO venues (
-      name, address, city, state, phone, description,
-      open_time, close_time, venue_type, location, images, created_at, updated_at
-    )
-    VALUES (
-      ${name.trim()},
-      ${address.trim()},
-      ${city.trim()},
-      ${state ?? null},
-      ${phone ?? null},
-      ${description ?? null},
-      ${open}::time,
-      ${close}::time,
-      ${type},
-      POINT(0, 0),
-      ARRAY[]::text[],
-      NOW(),
-      NOW()
-    )
-    RETURNING id, name, city, state, address, phone, open_time, close_time, venue_type, created_at;
-  `;
+  let venueRows;
+  try {
+    venueRows = await insertVenueRecord();
+  } catch (err) {
+    if (err.code === "23505" || err.message?.includes("venues_pkey")) {
+      await venueDb`SELECT setval('venues_id_seq', (SELECT COALESCE(MAX(id), 1) FROM venues), true)`.catch(() => {});
+      venueRows = await insertVenueRecord();
+    } else {
+      throw err;
+    }
+  }
   const venue = venueRows[0];
 
   await venueDb`
@@ -301,6 +360,9 @@ export const bootstrapVenue = async ({
     venueType: venue.venue_type,
     createdAt: venue.created_at,
   };
+
+  invalidateStaffVenuesCache(staff.id);
+  invalidateVenueAccessCache(staff.id);
 
   return {
     staffAccountId: staff.id,

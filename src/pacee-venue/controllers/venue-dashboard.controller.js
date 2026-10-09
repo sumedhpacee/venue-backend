@@ -20,6 +20,7 @@ import {
   getVenueDetails,
 }                            from "../services/venue-dashboard.service.js";
 import { venueDb }           from "../../config/db-venue.js";
+import { invalidateStaffVenuesCache } from "../services/venue-bootstrap.service.js";
 
 const resolve = (req, res) => {
   if (!req.venueAccess) {
@@ -99,6 +100,7 @@ export const updateVenueProfile = async (req, res) => {
         updated_at  = NOW()
       WHERE id = ${access.venueId};
     `;
+    invalidateStaffVenuesCache(req.staffAccountId);
     const venue = await getVenueDetails(access.venueId);
     return res.json({ venue });
   } catch (err) {

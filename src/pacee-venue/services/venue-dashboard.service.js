@@ -94,59 +94,37 @@ export const getVenueDetails = async (venueId) => {
  * @returns {Promise<object>}
  */
 export const getDashboardOverview = async (venueId) => {
-  // Today's stats
-  const [todayRows, weekRows, monthRows, customerRows, ratingRows] =
-    await Promise.all([
-      // Today
-      venueDb`
-        SELECT
-          COUNT(*)::int          AS booking_count,
-          COALESCE(SUM(price), 0) AS revenue
-        FROM bookings
-        WHERE venue_id = ${venueId}
-          AND booking_date = CURRENT_DATE
-          AND status != 'cancelled';
-      `,
-      // This calendar week (Mon–Sun)
-      venueDb`
-        SELECT COALESCE(SUM(price), 0) AS revenue
-        FROM bookings
-        WHERE venue_id = ${venueId}
-          AND booking_date >= date_trunc('week', CURRENT_DATE)
-          AND status != 'cancelled';
-      `,
-      // This calendar month
-      venueDb`
-        SELECT COALESCE(SUM(price), 0) AS revenue
-        FROM bookings
-        WHERE venue_id = ${venueId}
-          AND booking_date >= date_trunc('month', CURRENT_DATE)
-          AND status != 'cancelled';
-      `,
-      // Unique customers
-      venueDb`
-        SELECT COUNT(DISTINCT user_id)::int AS total
-        FROM bookings
-        WHERE venue_id = ${venueId}
-          AND status != 'cancelled';
-      `,
-      // Rating
-      venueDb`
-        SELECT
-          COALESCE(ROUND(AVG(rating), 1), 0)::double precision AS avg_rating,
-          COUNT(*)::int AS total_reviews
-        FROM venue_feedback
-        WHERE venue_id = ${venueId};
-      `,
-    ]);
+  const [bookingStats, ratingRows] = await Promise.all([
+    venueDb`
+      SELECT
+        COUNT(*) FILTER (WHERE booking_date = CURRENT_DATE)::int AS today_bookings,
+        COALESCE(SUM(price) FILTER (WHERE booking_date = CURRENT_DATE), 0) AS today_revenue,
+        COALESCE(SUM(price) FILTER (WHERE booking_date >= date_trunc('week', CURRENT_DATE)), 0) AS week_revenue,
+        COALESCE(SUM(price) FILTER (WHERE booking_date >= date_trunc('month', CURRENT_DATE)), 0) AS month_revenue,
+        COUNT(DISTINCT user_id)::int AS total_customers
+      FROM bookings
+      WHERE venue_id = ${venueId}
+        AND status != 'cancelled';
+    `,
+    venueDb`
+      SELECT
+        COALESCE(ROUND(AVG(rating), 1), 0)::double precision AS avg_rating,
+        COUNT(*)::int AS total_reviews
+      FROM venue_feedback
+      WHERE venue_id = ${venueId};
+    `,
+  ]);
+
+  const stats = bookingStats[0] || {};
+  const rating = ratingRows[0] || {};
 
   return {
-    todayBookings:  todayRows[0]?.booking_count ?? 0,
-    todayRevenue:   Number(todayRows[0]?.revenue  ?? 0),
-    weekRevenue:    Number(weekRows[0]?.revenue    ?? 0),
-    monthRevenue:   Number(monthRows[0]?.revenue   ?? 0),
-    totalCustomers: customerRows[0]?.total         ?? 0,
-    averageRating:  Number(ratingRows[0]?.avg_rating    ?? 0),
-    totalReviews:   ratingRows[0]?.total_reviews   ?? 0,
+    todayBookings:  stats.today_bookings ?? 0,
+    todayRevenue:   Number(stats.today_revenue ?? 0),
+    weekRevenue:    Number(stats.week_revenue ?? 0),
+    monthRevenue:   Number(stats.month_revenue ?? 0),
+    totalCustomers: stats.total_customers ?? 0,
+    averageRating:  Number(rating.avg_rating ?? 0),
+    totalReviews:   rating.total_reviews ?? 0,
   };
 };

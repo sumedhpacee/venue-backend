@@ -126,6 +126,7 @@ export const setupVenue = async (req, res) => {
       hasVenue: true,
     });
   } catch (err) {
-    return res.status(err.status || 500).json({ error: err.message });
+    console.error("setupVenue error:", err);
+    return res.status(err.status || 500).json({ error: err.message || "Failed to setup venue" });
   }
 };

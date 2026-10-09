@@ -56,8 +56,9 @@ import venueSetupRoutes  from "./routes/venue-setup.routes.js";
 import campaignsRoutes   from "./routes/venue-campaigns.routes.js";
 import growthCreditsRoutes from "./routes/venue-growth-credits.routes.js";
 import adWalletRoutes    from "./routes/venue-ad-wallet.routes.js";
-import supportRoutes     from "./routes/venue-support.routes.js";
 import auditRoutes       from "./routes/venue-audit.routes.js";
+import supportRoutes     from "./routes/venue-support.routes.js";
+import bulkAgreementsRoutes from "./routes/venue-bulk-agreements.routes.js";
 
 const router = express.Router();
 
@@ -89,5 +90,6 @@ router.use("/growth-credits", growthCreditsRoutes);
 router.use("/ad-wallet",    adWalletRoutes);
 router.use("/support",      supportRoutes);
 router.use("/audit-logs",   auditRoutes);
+router.use("/bulk-agreements", bulkAgreementsRoutes);
 
 export default router;

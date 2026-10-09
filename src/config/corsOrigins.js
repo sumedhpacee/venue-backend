@@ -13,6 +13,12 @@ export const ALLOWED_ORIGINS = [
  * the allowlist exactly.
  */
 export const checkOrigin = (origin, callback) => {
-  if (!origin || ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+  if (
+    !origin ||
+    ALLOWED_ORIGINS.includes(origin) ||
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+  ) {
+    return callback(null, true);
+  }
   return callback(new Error("Not allowed by CORS"), false);
 };

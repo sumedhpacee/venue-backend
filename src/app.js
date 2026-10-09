@@ -47,12 +47,19 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(helmet());
+app.use(
+  helmet({
+    crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
+  }),
+);
 
 app.use(
   cors({
     origin: checkOrigin,
     credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "x-venue-id", "X-Requested-With", "Accept"],
+    maxAge: 86400,
   }),
 );
 
@@ -71,8 +78,8 @@ app.use(
 app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.get("/api/docs.json", (_req, res) => res.json(swaggerSpec));
 
-// Root route — liveness, readiness & database connectivity
-app.get("/", async (req, res) => {
+// Root route & health routes — liveness, readiness & database connectivity
+app.get(["/", "/health", "/api/v1/health"], async (req, res) => {
   const health = {
     message: "Welcome to PACEE API!",
     liveness: { status: "alive", uptime: `${Math.floor(process.uptime())}s` },

@@ -17,6 +17,10 @@ const formatVenuePayment = (r) => ({
   createdAt:            r.created_at,
   reconciliationStatus: r.reconciliation_status ?? null,
   collectedByStaffId:   r.collected_by_staff_id ?? null,
+  paymentMethod:        r.payment_method ?? null,
+  customerName:         r.customer_name ?? null,
+  proofReference:       r.proof_reference ?? null,
+  notes:                r.notes ?? null,
 });
 
 const getPaymentRowForVenue = async (paymentId, venueId) => {
@@ -24,11 +28,11 @@ const getPaymentRowForVenue = async (paymentId, venueId) => {
     SELECT
       p.id, p.booking_id, p.amount, p.status, p.created_at,
       pd.reconciliation_status, pd.collected_by_staff_id,
-      pd.proof_reference, pd.notes
+      pd.payment_method, pd.customer_name, pd.proof_reference, pd.notes
     FROM   payments p
-    JOIN   bookings b ON b.id = p.booking_id
+    LEFT JOIN bookings b ON b.id = p.booking_id
     LEFT JOIN payment_details pd ON pd.payment_id = p.id
-    WHERE  p.id = ${paymentId} AND b.venue_id = ${venueId}
+    WHERE  p.id = ${paymentId} AND (b.venue_id = ${venueId} OR p.venue_id = ${venueId})
     LIMIT  1;
   `;
   return rows[0] ?? null;
@@ -38,15 +42,84 @@ export const listVenuePayments = async (venueId, { limit = 50, offset = 0 } = {}
   const rows = await venueDb`
     SELECT
       p.id, p.booking_id, p.amount, p.status, p.created_at,
-      pd.reconciliation_status, pd.collected_by_staff_id
+      pd.reconciliation_status, pd.collected_by_staff_id,
+      pd.payment_method, pd.customer_name, pd.proof_reference, pd.notes
     FROM   payments p
-    JOIN   bookings b ON b.id = p.booking_id
+    LEFT JOIN bookings b ON b.id = p.booking_id
     LEFT JOIN payment_details pd ON pd.payment_id = p.id
-    WHERE  b.venue_id = ${venueId}
+    WHERE  b.venue_id = ${venueId} OR p.venue_id = ${venueId}
     ORDER  BY p.created_at DESC NULLS LAST
     LIMIT  ${limit} OFFSET ${offset};
   `;
   return rows.map(formatVenuePayment);
+};
+
+export const createVenuePayment = async (
+  venueId,
+  staffAccountId,
+  { customerName, bookingId, amount, paymentMethod, reference, notes } = {}
+) => {
+  const amt = Number(amount);
+  if (!amt || amt <= 0) {
+    throw Object.assign(new Error("Valid payment amount is required"), { status: 400 });
+  }
+
+  const orderId = `desk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const ref = reference || `REF-${Date.now()}`;
+
+  const rows = await venueDb`
+    INSERT INTO payments (
+      venue_id, booking_id, razorpay_order_id, razorpay_payment_id,
+      amount, currency, status, created_at, updated_at
+    )
+    VALUES (
+      ${venueId},
+      ${bookingId && bookingId.length === 36 ? bookingId : null},
+      ${orderId},
+      ${ref},
+      ${amt},
+      'INR',
+      'paid',
+      NOW(), NOW()
+    )
+    RETURNING id, booking_id, amount, status, created_at;
+  `;
+  const payment = rows[0];
+
+  await venueDb`
+    INSERT INTO payment_details (
+      payment_id, collected_by_staff_id, reconciliation_status,
+      proof_reference, notes, payment_method, customer_name, reconciled_at
+    )
+    VALUES (
+      ${payment.id},
+      ${staffAccountId || null},
+      'Pending review',
+      ${ref},
+      ${notes || null},
+      ${paymentMethod || 'UPI'},
+      ${customerName || 'Customer'},
+      NOW()
+    )
+    ON CONFLICT (payment_id) DO UPDATE SET
+      payment_method = EXCLUDED.payment_method,
+      customer_name  = EXCLUDED.customer_name,
+      notes          = EXCLUDED.notes;
+  `;
+
+  return {
+    id: payment.id,
+    bookingId: payment.booking_id,
+    amount: Number(payment.amount),
+    status: payment.status,
+    createdAt: payment.created_at,
+    reconciliationStatus: 'Pending review',
+    collectedByStaffId: staffAccountId || null,
+    paymentMethod: paymentMethod || 'UPI',
+    customerName: customerName || 'Customer',
+    proofReference: ref,
+    notes: notes || null,
+  };
 };
 
 export const getPayment = async (paymentId, venueId) => {

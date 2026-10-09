@@ -14,6 +14,7 @@ import {
   getVenueFacilities,
   createFacility,
   updateFacility,
+  deleteFacility,
   getFacilityAllocations,
   createFacilityAllocation,
   cancelFacilityAllocation,
@@ -67,6 +68,17 @@ export const editFacility = async (req, res) => {
     });
     if (!facility) return res.status(404).json({ error: "Facility not found" });
     return res.json({ facility });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const removeFacility = async (req, res) => {
+  try {
+    const access = await resolve(req, res); if (!access) return;
+    const facility = await deleteFacility(req.params.id, access.venueId);
+    if (!facility) return res.status(404).json({ error: "Facility not found" });
+    return res.json({ message: "Facility removed", id: req.params.id });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }

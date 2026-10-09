@@ -25,5 +25,6 @@ router.get("/bank-accounts", requirePermission("venue_setup.read"), c.listBankAc
 router.post("/bank-accounts", requirePermission("venue_setup.manage"), c.createBankAccount);
 router.get("/bank-accounts/:id", requirePermission("venue_setup.read"), c.getBankAccount);
 router.patch("/bank-accounts/:id", requirePermission("venue_setup.manage"), c.patchBankAccount);
+router.post("/bank-accounts/:id/set-primary", requirePermission("venue_setup.manage"), c.setPrimaryBankAccount);
 
 export default router;

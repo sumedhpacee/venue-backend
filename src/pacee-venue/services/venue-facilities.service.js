@@ -98,6 +98,16 @@ export const updateFacility = async (facilityId, venueId, { name, description, s
   };
 };
 
+export const deleteFacility = async (facilityId, venueId) => {
+  const rows = await venueDb`
+    UPDATE facilities
+    SET status = 'archived', updated_at = NOW()
+    WHERE id = ${facilityId} AND venue_id = ${venueId}
+    RETURNING id;
+  `;
+  return rows[0] || null;
+};
+
 /** Venue-scoped allocations list (prevents IDOR). */
 export const getFacilityAllocations = async (facilityId, venueId, date) => {
   const owned = await venueDb`

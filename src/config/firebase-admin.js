@@ -17,12 +17,34 @@ if (!admin.apps.length && projectId && clientEmail && privateKey) {
   });
 }
 
+// In-memory token cache to prevent repeated RSA JWT verification overhead on concurrent requests
+const tokenCache = new Map();
+const TOKEN_TTL_MS = 60 * 1000; // 60 seconds
+
 export const verifyFirebaseIdToken = async (idToken) => {
   if (!admin.apps.length) {
     throw new Error("Firebase Admin is not configured");
   }
 
-  return admin.auth().verifyIdToken(idToken);
+  const now = Date.now();
+  const cached = tokenCache.get(idToken);
+  if (cached && cached.expiresAt > now) {
+    return cached.decoded;
+  }
+
+  const decoded = await admin.auth().verifyIdToken(idToken);
+  const expTimeMs = decoded.exp ? decoded.exp * 1000 : now + TOKEN_TTL_MS;
+  const expiresAt = Math.min(now + TOKEN_TTL_MS, expTimeMs);
+
+  tokenCache.set(idToken, { decoded, expiresAt });
+
+  if (tokenCache.size > 2000) {
+    for (const [k, v] of tokenCache.entries()) {
+      if (v.expiresAt <= now) tokenCache.delete(k);
+    }
+  }
+
+  return decoded;
 };
 
 /**

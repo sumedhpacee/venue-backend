@@ -6,6 +6,7 @@ import {
   getBookingPayments,
   createRefund,
   getVenuePayments,
+  postVenuePayment,
   getPaymentAllocations,
   postPaymentAllocation,
   patchPaymentDetails,
@@ -20,6 +21,7 @@ router.get("/bookings/:bookingId/payments", requirePermission("payments.read"), 
 router.post("/bookings/:bookingId/refund", requirePermission("payments.refund"), createRefund);
 
 router.get("/", requirePermission("payments.read"), getVenuePayments);
+router.post("/", requirePermission("payments.allocate"), postVenuePayment);
 router.get("/:paymentId/allocations", requirePermission("payments.read"), getPaymentAllocations);
 router.post("/:paymentId/allocations", requirePermission("payments.allocate"), postPaymentAllocation);
 router.patch(

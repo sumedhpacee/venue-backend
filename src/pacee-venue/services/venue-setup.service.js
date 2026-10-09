@@ -512,6 +512,7 @@ export const createBankAccount = async (venueId, access, body = {}) => {
     bankName,
     verificationStatus = "pending",
     isPrimary = false,
+    replacePrimary = false,
   } = body;
 
   if (!accountName?.trim()) {
@@ -522,7 +523,15 @@ export const createBankAccount = async (venueId, access, body = {}) => {
   }
 
   if (isPrimary) {
-    await assertNoOtherPrimary(venueId);
+    if (replacePrimary) {
+      await venueDb`
+        UPDATE venue_bank_accounts
+        SET is_primary = false, updated_at = NOW()
+        WHERE venue_id = ${venueId} AND is_primary IS TRUE;
+      `;
+    } else {
+      await assertNoOtherPrimary(venueId);
+    }
   }
 
   const accountNumberEncrypted = encryptAccountNumber(accountNumber);
@@ -573,10 +582,19 @@ export const patchBankAccount = async (accountId, venueId, access, body = {}) =>
     bankName,
     verificationStatus,
     isPrimary,
+    replacePrimary = false,
   } = body;
 
   if (isPrimary === true) {
-    await assertNoOtherPrimary(venueId, accountId);
+    if (replacePrimary) {
+      await venueDb`
+        UPDATE venue_bank_accounts
+        SET is_primary = false, updated_at = NOW()
+        WHERE venue_id = ${venueId} AND is_primary IS TRUE AND id <> ${accountId};
+      `;
+    } else {
+      await assertNoOtherPrimary(venueId, accountId);
+    }
   }
 
   let accountNumberEncrypted;
@@ -617,3 +635,45 @@ export const patchBankAccount = async (accountId, venueId, access, body = {}) =>
 
   return account;
 };
+
+export const setPrimaryBankAccount = async (accountId, venueId, access) => {
+  const existing = await venueDb`
+    SELECT id FROM venue_bank_accounts
+    WHERE id = ${accountId} AND venue_id = ${venueId}
+    LIMIT 1;
+  `;
+  if (!existing[0]) {
+    throw Object.assign(new Error("Bank account not found"), { status: 404 });
+  }
+
+  // Atomically demote any existing primary and promote target
+  await venueDb`
+    UPDATE venue_bank_accounts
+    SET is_primary = false, updated_at = NOW()
+    WHERE venue_id = ${venueId} AND is_primary IS TRUE AND id <> ${accountId};
+  `;
+
+  const rows = await venueDb`
+    UPDATE venue_bank_accounts
+    SET is_primary = true, updated_at = NOW()
+    WHERE id = ${accountId} AND venue_id = ${venueId}
+    RETURNING *;
+  `;
+
+  const account = formatBankAccount(rows[0]);
+
+  if (access) {
+    await writeAuditEvent({
+      staffAccountId: access.staffAccountId,
+      organisationId: access.organisationId,
+      venueId,
+      action: "venue_bank_account.set_primary",
+      targetType: "venue_bank_account",
+      targetId: account.id,
+      metadata: { isPrimary: true },
+    });
+  }
+
+  return account;
+};
+
