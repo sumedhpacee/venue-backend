@@ -90,7 +90,10 @@ export const cancelBooking = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
     const bookingId = req.params.id;
-    const cancelled = await cancelVenueBooking(bookingId, access.venueId);
+    const cancelled = await cancelVenueBooking(bookingId, access.venueId, {
+      staffAccountId: access.staffAccountId,
+      organisationId: access.organisationId,
+    });
     if (!cancelled) return res.status(404).json({ error: "Booking not found or already cancelled" });
     return res.json({ message: "Booking cancelled successfully" });
   } catch (err) {
@@ -117,6 +120,7 @@ export const createBooking = async (req, res) => {
       pricingRuleId: pricingRuleId || null,
       internalNotes: internalNotes || null,
       playerCount: playerCount != null ? Number(playerCount) : null,
+      organisationId: access.organisationId,
     });
     return res.status(201).json({ booking });
   } catch (err) {

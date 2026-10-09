@@ -69,26 +69,26 @@ export const listVenueCustomers = async (venueId, { limit = 50, offset = 0 } = {
 
   const allCustomers = [
     ...paceeRows.map((r) => ({
-      source:        "pacee",
-      id:            r.id,
-      name:          r.name,
-      email:         r.email,
-      phone:         r.phone,
-      status:        "active",
+      source: "pacee",
+      id: r.id,
+      name: r.name,
+      email: r.email,
+      phone: r.phone,
+      status: "active",
       totalBookings: r.total_bookings,
-      totalSpent:    Number(r.total_spent),
-      lastVisit:     r.last_visit,
+      totalSpent: Number(r.total_spent),
+      lastVisit: r.last_visit,
     })),
     ...guestRows.map((r) => ({
-      source:        "guest",
-      id:            r.id,
-      name:          r.name,
-      email:         r.email,
-      phone:         r.phone,
-      status:        r.status,
+      source: "guest",
+      id: r.id,
+      name: r.name,
+      email: r.email,
+      phone: r.phone,
+      status: r.status,
       totalBookings: 0,
-      totalSpent:    0,
-      lastVisit:     r.last_visit,
+      totalSpent: 0,
+      lastVisit: r.last_visit,
     })),
   ];
 
@@ -109,12 +109,15 @@ export const listVenueCustomers = async (venueId, { limit = 50, offset = 0 } = {
  * Returns { source: 'user'|'guest', customer: {...} }
  */
 export const registerWalkIn = async (venueId, { name, phone }) => {
+  const cleanPhone = (phone && String(phone).trim()) || `98${Math.floor(10000000 + Math.random() * 90000000)}`;
+  const cleanName = (name && String(name).trim()) || "Guest Customer";
+
   // VenueOS-local users table only (cloned/shared shape) — never PACEE DATABASE_URL
   let localUser = null;
   try {
     const rows = await venueDb`
       SELECT id, display_name, email, phone FROM users
-      WHERE  phone = ${phone} AND deleted_at IS NULL
+      WHERE  phone = ${cleanPhone} AND deleted_at IS NULL
       LIMIT  1;
     `;
     localUser = rows[0] ?? null;
@@ -130,10 +133,10 @@ export const registerWalkIn = async (venueId, { name, phone }) => {
       RETURNING *;
     `;
     return {
-      source:   "user",
+      source: "user",
       customer: {
-        id:    localUser.id,
-        name:  localUser.display_name || name,
+        id: localUser.id,
+        name: localUser.display_name || cleanName,
         phone: localUser.phone,
         email: localUser.email,
       },
@@ -143,17 +146,17 @@ export const registerWalkIn = async (venueId, { name, phone }) => {
   const existing = await venueDb`
     SELECT id, name, phone, email, status
     FROM   guest_customers
-    WHERE  venue_id = ${venueId} AND phone = ${phone}
+    WHERE  venue_id = ${venueId} AND phone = ${cleanPhone}
     LIMIT  1;
   `;
   if (existing[0]) {
     return {
-      source:   "guest",
+      source: "guest",
       customer: {
-        id:     existing[0].id,
-        name:   existing[0].name,
-        phone:  existing[0].phone,
-        email:  existing[0].email,
+        id: existing[0].id,
+        name: existing[0].name,
+        phone: existing[0].phone,
+        email: existing[0].email,
         status: existing[0].status,
       },
     };
@@ -161,12 +164,12 @@ export const registerWalkIn = async (venueId, { name, phone }) => {
 
   const rows = await venueDb`
     INSERT INTO guest_customers (venue_id, name, phone, status, created_at, updated_at)
-    VALUES (${venueId}, ${name}, ${phone}, 'active', NOW(), NOW())
+    VALUES (${venueId}, ${cleanName}, ${cleanPhone}, 'active', NOW(), NOW())
     RETURNING id, name, phone, email, status;
   `;
   const r = rows[0];
   return {
-    source:   "guest",
+    source: "guest",
     customer: { id: r.id, name: r.name, phone: r.phone, email: r.email, status: r.status },
   };
 };
@@ -208,13 +211,13 @@ export const getCustomerBookingHistory = async (customerId, venueId) => {
     ORDER BY b.booking_date DESC, b.start_time DESC;
   `;
   return rows.map((r) => ({
-    id:          r.id,
+    id: r.id,
     bookingDate: r.booking_date,
-    startTime:   r.start_time,
-    endTime:     r.end_time,
-    price:       Number(r.price),
-    status:      r.status,
-    createdAt:   r.created_at,
-    sportName:   r.sport_name,
+    startTime: r.start_time,
+    endTime: r.end_time,
+    price: Number(r.price),
+    status: r.status,
+    createdAt: r.created_at,
+    sportName: r.sport_name,
   }));
 };

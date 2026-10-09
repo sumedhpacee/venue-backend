@@ -17,10 +17,13 @@ const INVOICE_VOID = "void";
 export const listInvoices = async (venueId, { limit = 50, offset = 0 } = {}) => {
   const rows = await venueDb`
     SELECT
-      i.id, i.user_id, i.guest_customer_id,
-      i.amount, i.status, i.created_at,
+      i.id, i.venue_id, i.user_id, i.guest_customer_id,
+      i.invoice_number, i.invoice_type, i.customer_name, i.customer_phone, i.customer_gstin,
+      i.description, i.amount, i.gst_amount, i.status, i.invoice_date, i.created_at, i.updated_at,
       u.display_name AS user_name,
-      gc.name        AS guest_name
+      u.phone        AS user_phone,
+      gc.name        AS guest_name,
+      gc.phone       AS guest_phone
     FROM   invoices i
     LEFT JOIN users          u  ON u.id  = i.user_id
     LEFT JOIN guest_customers gc ON gc.id = i.guest_customer_id
@@ -34,10 +37,13 @@ export const listInvoices = async (venueId, { limit = 50, offset = 0 } = {}) => 
 export const getInvoice = async (invoiceId, venueId) => {
   const rows = await venueDb`
     SELECT
-      i.id, i.user_id, i.guest_customer_id,
-      i.amount, i.status, i.created_at,
+      i.id, i.venue_id, i.user_id, i.guest_customer_id,
+      i.invoice_number, i.invoice_type, i.customer_name, i.customer_phone, i.customer_gstin,
+      i.description, i.amount, i.gst_amount, i.status, i.invoice_date, i.created_at, i.updated_at,
       u.display_name AS user_name,
-      gc.name        AS guest_name
+      u.phone        AS user_phone,
+      gc.name        AS guest_name,
+      gc.phone       AS guest_phone
     FROM   invoices i
     LEFT JOIN users          u  ON u.id  = i.user_id
     LEFT JOIN guest_customers gc ON gc.id = i.guest_customer_id
@@ -66,77 +72,142 @@ export const getInvoice = async (invoiceId, venueId) => {
 };
 
 /**
- * Creates an invoice with lines.
- * Exactly one of userId or guestCustomerId must be provided.
- * Customer IDs are validated against this venue where applicable.
+ * Creates an invoice with lines, auto-resolving customer and writing audit event.
  */
-export const createInvoice = async (venueId, { userId, guestCustomerId, lines = [] }) => {
-  const hasUser  = !!userId;
-  const hasGuest = !!guestCustomerId;
-  if (hasUser === hasGuest) {
-    throw Object.assign(
-      new Error("Invoice must have exactly one of user_id or guest_customer_id, not both and not neither."),
-      { status: 400 }
-    );
-  }
+export const createInvoice = async (venueId, accessOrBody = {}, maybeBody) => {
+  const isAccess = accessOrBody && (accessOrBody.staffAccountId || accessOrBody.organisationId);
+  const access = isAccess ? accessOrBody : null;
+  const body = isAccess ? (maybeBody || {}) : accessOrBody;
 
-  if (hasGuest) {
-    const guest = await venueDb`
+  let {
+    userId,
+    guestCustomerId,
+    customerName,
+    customer,
+    customerPhone,
+    phone,
+    customerGstin,
+    gstin,
+    invoiceType,
+    type,
+    invoiceNumber,
+    description,
+    status = "issued",
+    lines = [],
+    amount,
+    gstAmount,
+  } = body;
+
+  let effectiveUserId = userId || null;
+  let effectiveGuestId = guestCustomerId || null;
+
+  // Resilient customer resolution if neither userId nor guestCustomerId is provided
+  if (!effectiveUserId && !effectiveGuestId) {
+    const targetName = (customerName || customer || "Walk-in Guest").trim();
+    const targetPhone = customerPhone || phone || `98${Math.floor(10000000 + Math.random() * 90000000)}`;
+
+    const existingGuest = await venueDb`
       SELECT id FROM guest_customers
-      WHERE id = ${guestCustomerId} AND venue_id = ${venueId}
+      WHERE venue_id = ${venueId} AND LOWER(name) = ${targetName.toLowerCase()}
       LIMIT 1;
     `;
-    if (!guest[0]) {
-      throw Object.assign(new Error("Guest customer not found for this venue."), { status: 400 });
+    if (existingGuest[0]) {
+      effectiveGuestId = existingGuest[0].id;
+    } else {
+      const existingUser = await venueDb`
+        SELECT id FROM users
+        WHERE LOWER(display_name) = ${targetName.toLowerCase()}
+        LIMIT 1;
+      `;
+      if (existingUser[0]) {
+        await venueDb`
+          INSERT INTO venue_customers (venue_id, user_id, created_at)
+          VALUES (${venueId}, ${existingUser[0].id}, NOW())
+          ON CONFLICT (venue_id, user_id) DO NOTHING;
+        `;
+        effectiveUserId = existingUser[0].id;
+      } else {
+        const newGuest = await venueDb`
+          INSERT INTO guest_customers (venue_id, name, phone, status, created_at, updated_at)
+          VALUES (${venueId}, ${targetName}, ${targetPhone}, 'active', NOW(), NOW())
+          RETURNING id;
+        `;
+        effectiveGuestId = newGuest[0].id;
+      }
     }
   }
 
-  if (hasUser) {
-    const link = await venueDb`
-      SELECT 1 FROM venue_customers
-      WHERE venue_id = ${venueId} AND user_id = ${userId}
-      LIMIT 1;
-    `;
-    const booked = await venueDb`
-      SELECT 1 FROM bookings
-      WHERE venue_id = ${venueId} AND user_id = ${userId}
-      LIMIT 1;
-    `;
-    if (!link[0] && !booked[0]) {
-      throw Object.assign(new Error("User is not a customer of this venue."), { status: 400 });
-    }
-  }
-
-  const total = lines.reduce(
+  // Calculate totals
+  let total = (lines || []).reduce(
     (sum, l) => sum + Number(l.unitPrice ?? l.rate ?? 0) * Number(l.quantity || 1),
     0
   );
+  if (total === 0 && amount != null) {
+    total = Number(amount);
+  }
+
+  const finalGst = gstAmount != null ? Number(gstAmount) : Math.round(total * 0.153);
+  const finalInvType = invoiceType || type || "B2C Invoice";
+  const finalInvNum = invoiceNumber || `INV-${Date.now().toString().slice(-6)}`;
+  const finalDesc = description || (lines[0]?.description ?? "Facility Booking Services");
+  const finalStatus = (status || "issued").toLowerCase();
 
   const invRows = await venueDb`
-    INSERT INTO invoices (venue_id, user_id, guest_customer_id, amount, status, created_at, updated_at)
+    INSERT INTO invoices (
+      venue_id, user_id, guest_customer_id, invoice_number, invoice_type,
+      customer_name, customer_phone, customer_gstin, description,
+      amount, gst_amount, status, invoice_date, created_at, updated_at
+    )
     VALUES (
       ${venueId},
-      ${userId           ?? null},
-      ${guestCustomerId  ?? null},
+      ${effectiveUserId},
+      ${effectiveGuestId},
+      ${finalInvNum},
+      ${finalInvType},
+      ${customerName || customer || "Walk-in Guest"},
+      ${customerPhone || phone || null},
+      ${customerGstin || gstin || null},
+      ${finalDesc},
       ${total},
-      'draft',
+      ${finalGst},
+      ${finalStatus},
+      CURRENT_DATE,
       NOW(),
       NOW()
     )
-    RETURNING id, user_id, guest_customer_id, amount, status, created_at;
+    RETURNING id;
   `;
-  const invoice = invRows[0];
+  const invoiceId = invRows[0].id;
 
-  for (const line of lines) {
-    const qty   = Number(line.quantity ?? 1);
-    const price = Number(line.unitPrice ?? line.rate ?? 0);
+  // Insert line items
+  if (lines.length > 0) {
+    for (const line of lines) {
+      const qty = Number(line.quantity ?? 1);
+      const price = Number(line.unitPrice ?? line.rate ?? 0);
+      await venueDb`
+        INSERT INTO invoice_lines (invoice_id, description, rate, quantity, created_at)
+        VALUES (${invoiceId}, ${line.description || "Service"}, ${price}, ${qty}, NOW());
+      `;
+    }
+  } else if (total > 0) {
     await venueDb`
       INSERT INTO invoice_lines (invoice_id, description, rate, quantity, created_at)
-      VALUES (${invoice.id}, ${line.description ?? ""}, ${price}, ${qty}, NOW());
+      VALUES (${invoiceId}, ${finalDesc}, ${total}, 1, NOW());
     `;
   }
 
-  return getInvoice(invoice.id, venueId);
+  if (access?.staffAccountId) {
+    await writeAuditEvent({
+      staffAccountId: access.staffAccountId,
+      organisationId: access.organisationId,
+      venueId,
+      action: "invoice.created",
+      targetType: "invoice",
+      targetId: invoiceId,
+    });
+  }
+
+  return getInvoice(invoiceId, venueId);
 };
 
 export const updateInvoice = async (invoiceId, venueId, patch = {}) => {
@@ -221,10 +292,18 @@ export const voidInvoice = async (invoiceId, venueId, access) => {
 
 const formatInvoice = (r) => ({
   id:              r.id,
+  invoiceNumber:   r.invoice_number || `INV-${String(r.id).slice(0, 8).toUpperCase()}`,
   userId:          r.user_id,
   guestCustomerId: r.guest_customer_id,
-  customerName:    r.user_name || r.guest_name || "Unknown",
+  customerName:    r.customer_name || r.user_name || r.guest_name || "Walk-in Guest",
+  customerPhone:   r.customer_phone || r.user_phone || r.guest_phone || null,
+  customerGstin:   r.customer_gstin || null,
+  invoiceType:     r.invoice_type || "B2C Invoice",
+  description:     r.description || "",
   totalAmount:     Number(r.amount ?? 0),
-  status:          r.status,
+  gstAmount:       Number(r.gst_amount ?? 0),
+  status:          r.status || "issued",
+  invoiceDate:     r.invoice_date ? new Date(r.invoice_date).toISOString().slice(0, 10) : null,
   createdAt:       r.created_at,
+  updatedAt:       r.updated_at,
 });

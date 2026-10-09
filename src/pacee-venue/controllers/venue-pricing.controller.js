@@ -43,7 +43,10 @@ export const listRules = async (req, res) => {
     const access = await resolve(req, res); if (!access) return;
     const rules = await getPricingRules(access.venueId);
     return res.json({ rules });
-  } catch (err) { return res.status(err.status || 500).json({ error: err.message }); }
+  } catch (err) { 
+    import("fs").then(fs => fs.appendFileSync("pricing_error.log", err.stack + "\n"));
+    return res.status(err.status || 500).json({ error: err.message }); 
+  }
 };
 
 export const addRule = async (req, res) => {
@@ -59,7 +62,7 @@ export const addRule = async (req, res) => {
     const parsedPrice = Number(price);
     if (!Number.isFinite(parsedPrice) || parsedPrice < 0)
       return res.status(400).json({ error: "price must be a non-negative number" });
-    const rule = await createPricingRule(access.venueId, { startTime, endTime, price: parsedPrice, status });
+    const rule = await createPricingRule(access.venueId, access, { startTime, endTime, price: parsedPrice, status });
     return res.status(201).json({ rule });
   } catch (err) { return res.status(err.status || 500).json({ error: err.message }); }
 };
@@ -67,8 +70,8 @@ export const addRule = async (req, res) => {
 export const editRule = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
-    const { startTime, endTime, price, status } = req.body;
-    const rule = await updatePricingRule(req.params.id, access.venueId, { startTime, endTime, price, status });
+    const { startTime, endTime, price, status, name } = req.body;
+    const rule = await updatePricingRule(req.params.id, access.venueId, access, { startTime, endTime, price, status, name });
     if (!rule) return res.status(404).json({ error: "Pricing rule not found" });
     return res.json({ rule });
   } catch (err) { return res.status(err.status || 500).json({ error: err.message }); }
@@ -77,7 +80,7 @@ export const editRule = async (req, res) => {
 export const removeRule = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
-    const deactivated = await deactivatePricingRule(req.params.id, access.venueId);
+    const deactivated = await deactivatePricingRule(req.params.id, access.venueId, access);
     if (!deactivated) return res.status(404).json({ error: "Pricing rule not found" });
     return res.json({ message: "Pricing rule deactivated (moved to draft)" });
   } catch (err) { return res.status(err.status || 500).json({ error: err.message }); }

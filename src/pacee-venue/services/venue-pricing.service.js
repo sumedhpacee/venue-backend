@@ -16,6 +16,7 @@
  */
 
 import { venueDb } from "../../config/db-venue.js";
+import { writeAuditEvent } from "./venue-audit.service.js";
 
 const VALID_STATUSES = ["draft", "active"];
 
@@ -25,7 +26,7 @@ const VALID_STATUSES = ["draft", "active"];
 /** Returns all pricing rules for a venue (draft + active). */
 export const getPricingRules = async (venueId) => {
   const rows = await venueDb`
-    SELECT id, venue_id, start_time, end_time, price, status, created_at, updated_at
+    SELECT id, venue_id, name, priority, start_time, end_time, price, status, active, created_at, updated_at
     FROM   pricing_rules
     WHERE  venue_id = ${venueId}
     ORDER  BY start_time ASC;
@@ -59,7 +60,11 @@ export const getVenuePricing = async (venueId) => {
  * Creates a new pricing rule. Defaults to draft status.
  * If status is 'active', also syncs to venue_pricing.
  */
-export const createPricingRule = async (venueId, { startTime, endTime, price, status = "draft", name, priority }) => {
+export const createPricingRule = async (venueId, accessOrParams, maybeParams) => {
+  const isAccess = accessOrParams && (accessOrParams.staffAccountId || accessOrParams.organisationId);
+  const access = isAccess ? accessOrParams : null;
+  const { startTime, endTime, price, status = "draft", name, priority } = (isAccess ? maybeParams : accessOrParams) || {};
+
   if (!VALID_STATUSES.includes(status)) {
     throw Object.assign(new Error(`status must be one of: ${VALID_STATUSES.join(", ")}`), { status: 400 });
   }
@@ -84,12 +89,24 @@ export const createPricingRule = async (venueId, { startTime, endTime, price, st
       NOW(),
       NOW()
     )
-    RETURNING id, venue_id, start_time, end_time, price, status, created_at, updated_at;
+    RETURNING id, venue_id, name, start_time, end_time, price, status, active, created_at, updated_at;
   `;
   const rule = rows[0];
 
   if (status === "active") {
     await syncRuleToVenuePricing(venueId, rule);
+  }
+
+  if (access?.staffAccountId) {
+    await writeAuditEvent({
+      staffAccountId: access.staffAccountId,
+      organisationId: access.organisationId,
+      venueId,
+      action: "pricing_rule.created",
+      targetType: "pricing_rule",
+      targetId: rule.id,
+      metadata: { name: rule.name, price: rule.price, status: rule.status },
+    });
   }
 
   return formatRule(rule);
@@ -102,7 +119,11 @@ export const createPricingRule = async (venueId, { startTime, endTime, price, st
  * Updates a pricing rule (partial). Scoped to venue.
  * If status changes to active, syncs to venue_pricing.
  */
-export const updatePricingRule = async (ruleId, venueId, { startTime, endTime, price, status }) => {
+export const updatePricingRule = async (ruleId, venueId, accessOrPatch, maybePatch) => {
+  const isAccess = accessOrPatch && (accessOrPatch.staffAccountId || accessOrPatch.organisationId);
+  const access = isAccess ? accessOrPatch : null;
+  const { startTime, endTime, price, status, name } = (isAccess ? maybePatch : accessOrPatch) || {};
+
   if (status && !VALID_STATUSES.includes(status)) {
     throw Object.assign(new Error(`status must be one of: ${VALID_STATUSES.join(", ")}`), { status: 400 });
   }
@@ -110,14 +131,16 @@ export const updatePricingRule = async (ruleId, venueId, { startTime, endTime, p
   const rows = await venueDb`
     UPDATE pricing_rules
     SET
+      name       = COALESCE(${name != null ? String(name).trim() : null}, name),
       start_time = COALESCE(${startTime ?? null}::time, start_time),
       end_time   = COALESCE(${endTime   ?? null}::time, end_time),
       price      = COALESCE(${price     ?? null},        price),
       status     = COALESCE(${status    ?? null},        status),
+      active     = CASE WHEN ${status !== undefined} THEN (${status === "active"}) ELSE active END,
       updated_at = NOW()
     WHERE  id       = ${ruleId}
       AND  venue_id = ${venueId}
-    RETURNING id, venue_id, start_time, end_time, price, status, created_at, updated_at;
+    RETURNING id, venue_id, name, start_time, end_time, price, status, active, created_at, updated_at;
   `;
   if (!rows[0]) return null;
 
@@ -125,20 +148,43 @@ export const updatePricingRule = async (ruleId, venueId, { startTime, endTime, p
   if (rule.status === "active") {
     await syncRuleToVenuePricing(venueId, rule);
   }
+
+  if (access?.staffAccountId) {
+    await writeAuditEvent({
+      staffAccountId: access.staffAccountId,
+      organisationId: access.organisationId,
+      venueId,
+      action: "pricing_rule.updated",
+      targetType: "pricing_rule",
+      targetId: ruleId,
+      metadata: { status: rule.status, price: rule.price },
+    });
+  }
+
   return formatRule(rule);
 };
 
 // ─────────────────────────────────────────────────────────────
 // deactivatePricingRule  (soft, not hard delete — Rule 31)
 // ─────────────────────────────────────────────────────────────
-export const deactivatePricingRule = async (ruleId, venueId) => {
+export const deactivatePricingRule = async (ruleId, venueId, access) => {
   const rows = await venueDb`
     UPDATE pricing_rules
-    SET    status = 'draft', updated_at = NOW()
+    SET    status = 'draft', active = false, updated_at = NOW()
     WHERE  id       = ${ruleId}
       AND  venue_id = ${venueId}
     RETURNING id;
   `;
+  if (rows.length > 0 && access?.staffAccountId) {
+    await writeAuditEvent({
+      staffAccountId: access.staffAccountId,
+      organisationId: access.organisationId,
+      venueId,
+      action: "pricing_rule.deactivated",
+      targetType: "pricing_rule",
+      targetId: ruleId,
+    });
+  }
   return rows.length > 0;
 };
 
@@ -186,25 +232,45 @@ export const deletePricingSlot = async (slotId, venueId) => {
 // ─────────────────────────────────────────────────────────────
 /**
  * Syncs one active pricing_rule to venue_pricing.
- * Uses UPSERT on (venue_id, start_time, end_time) for idempotency.
+ * Uses safe check-update-or-insert pattern for idempotency across all environments.
  * This is the mechanism by which VenueOS pricing flows to PACEE.
  */
 const syncRuleToVenuePricing = async (venueId, rule) => {
-  await venueDb`
-    INSERT INTO venue_pricing (venue_id, start_time, end_time, price)
-    VALUES (${venueId}, ${rule.start_time}::time, ${rule.end_time}::time, ${rule.price})
-    ON CONFLICT (venue_id, start_time, end_time)
-    DO UPDATE SET price = EXCLUDED.price;
+  const sTime = rule.start_time || rule.startTime;
+  const eTime = rule.end_time || rule.endTime;
+  const priceVal = rule.price;
+
+  const existing = await venueDb`
+    SELECT id FROM venue_pricing
+    WHERE venue_id = ${venueId}
+      AND start_time = ${sTime}::time
+      AND end_time   = ${eTime}::time
+    LIMIT 1;
   `;
+
+  if (existing[0]) {
+    await venueDb`
+      UPDATE venue_pricing
+      SET price = ${priceVal}
+      WHERE id = ${existing[0].id};
+    `;
+  } else {
+    await venueDb`
+      INSERT INTO venue_pricing (venue_id, start_time, end_time, price)
+      VALUES (${venueId}, ${sTime}::time, ${eTime}::time, ${priceVal});
+    `;
+  }
 };
 
 const formatRule = (r) => ({
   id:        r.id,
   venueId:   r.venue_id,
+  name:      r.name || `${r.start_time}–${r.end_time}`,
   startTime: r.start_time,
   endTime:   r.end_time,
   price:     Number(r.price),
   status:    r.status,
+  active:    r.active ?? (r.status === "active"),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });

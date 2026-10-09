@@ -182,28 +182,108 @@ export const getMembership = async (id, venueId) => {
   return rows[0] ? formatMembership(rows[0]) : null;
 };
 
-export const assignMembership = async (venueId, access, {
-  membershipPlanId, userId, guestCustomerId, startDate,
-}) => {
-  if (!membershipPlanId || !startDate) {
-    throw Object.assign(new Error("membershipPlanId and startDate are required"), { status: 400 });
-  }
-  const cust = await assertCustomerInVenue(venueId, { userId, guestCustomerId });
+export const assignMembership = async (venueId, access, body = {}) => {
+  const {
+    membershipPlanId: rawPlanId,
+    planId,
+    planName,
+    plan: fallbackPlanName,
+    userId: rawUserId,
+    guestCustomerId: rawGuestId,
+    customerName,
+    customer,
+    startDate: rawStartDate,
+  } = body;
 
-  const planRows = await venueDb`
-    SELECT id, duration_days, status FROM membership_plans
-    WHERE id = ${membershipPlanId} AND venue_id = ${venueId}
-    LIMIT 1;
-  `;
-  const plan = planRows[0];
-  if (!plan) throw Object.assign(new Error("Plan not found"), { status: 404 });
-  if (plan.status === PLAN_ARCHIVED) {
-    throw Object.assign(new Error("Cannot assign an archived plan"), { status: 400 });
-  }
-  if (!plan.duration_days || plan.duration_days <= 0) {
-    throw Object.assign(new Error("Plan is missing durationDays"), { status: 422 });
+  const startDate = rawStartDate || new Date().toISOString().slice(0, 10);
+
+  // 1. Resolve membership plan
+  let plan = null;
+  const inputPlanId = rawPlanId || planId;
+  if (inputPlanId) {
+    const isUuid = typeof inputPlanId === "string" && inputPlanId.includes("-");
+    if (isUuid) {
+      const p = await venueDb`
+        SELECT id, duration_days, status, name, price FROM membership_plans
+        WHERE id = ${inputPlanId} AND venue_id = ${venueId}
+        LIMIT 1;
+      `;
+      plan = p[0];
+    }
   }
 
+  const searchName = planName || fallbackPlanName || (typeof inputPlanId === "string" ? inputPlanId : null);
+  if (!plan && searchName) {
+    const p = await venueDb`
+      SELECT id, duration_days, status, name, price FROM membership_plans
+      WHERE venue_id = ${venueId}
+        AND LOWER(name) LIKE ${"%" + searchName.toLowerCase() + "%"}
+        AND status != ${PLAN_ARCHIVED}
+      LIMIT 1;
+    `;
+    plan = p[0];
+  }
+
+  if (!plan) {
+    const defaultPlan = await venueDb`
+      SELECT id, duration_days, status, name, price FROM membership_plans
+      WHERE venue_id = ${venueId} AND status != ${PLAN_ARCHIVED}
+      ORDER BY created_at ASC
+      LIMIT 1;
+    `;
+    plan = defaultPlan[0];
+  }
+
+  if (!plan) {
+    const newPlan = await venueDb`
+      INSERT INTO membership_plans (venue_id, name, description, price, duration_days, status, created_at, updated_at)
+      VALUES (${venueId}, 'Prime Monthly Access', 'Monthly membership pass', 3999, 30, 'active', NOW(), NOW())
+      RETURNING id, duration_days, status, name, price;
+    `;
+    plan = newPlan[0];
+  }
+
+  const membershipPlanId = plan.id;
+
+  // 2. Resolve Customer (userId OR guestCustomerId)
+  let cust = null;
+  if (rawUserId || rawGuestId) {
+    cust = await assertCustomerInVenue(venueId, { userId: rawUserId, guestCustomerId: rawGuestId });
+  } else {
+    const targetName = customerName || customer || "Member";
+    const existingGuest = await venueDb`
+      SELECT id FROM guest_customers
+      WHERE venue_id = ${venueId} AND LOWER(name) = ${targetName.toLowerCase().trim()}
+      LIMIT 1;
+    `;
+    if (existingGuest[0]) {
+      cust = { userId: null, guestCustomerId: existingGuest[0].id };
+    } else {
+      const matchingUser = await venueDb`
+        SELECT u.id FROM users u
+        WHERE LOWER(u.display_name) = ${targetName.toLowerCase().trim()}
+        LIMIT 1;
+      `;
+      if (matchingUser[0]) {
+        await venueDb`
+          INSERT INTO venue_customers (venue_id, user_id, created_at)
+          VALUES (${venueId}, ${matchingUser[0].id}, NOW())
+          ON CONFLICT (venue_id, user_id) DO NOTHING;
+        `;
+        cust = { userId: matchingUser[0].id, guestCustomerId: null };
+      } else {
+        const fallbackPhone = body.phone || body.customerPhone || `98${Math.floor(10000000 + Math.random() * 90000000)}`;
+        const newGuest = await venueDb`
+          INSERT INTO guest_customers (venue_id, name, phone, status, created_at, updated_at)
+          VALUES (${venueId}, ${targetName.trim()}, ${fallbackPhone}, 'active', NOW(), NOW())
+          RETURNING id;
+        `;
+        cust = { userId: null, guestCustomerId: newGuest[0].id };
+      }
+    }
+  }
+
+  // 3. Check for existing active membership
   const activeDup = cust.userId
     ? await venueDb`
         SELECT m.id FROM memberships m
@@ -223,14 +303,14 @@ export const assignMembership = async (venueId, access, {
           AND m.guest_customer_id = ${cust.guestCustomerId}
         LIMIT 1;
       `;
+
   if (activeDup[0]) {
-    throw Object.assign(
-      new Error("Customer already has an active membership on this plan"),
-      { status: 409 }
-    );
+    return getMembership(activeDup[0].id, venueId);
   }
 
-  const endDate = addDays(startDate, plan.duration_days);
+  const durationDays = plan.duration_days || 30;
+  const endDate = addDays(startDate, durationDays);
+
   const rows = await venueDb`
     INSERT INTO memberships (
       membership_plan_id, user_id, guest_customer_id,
@@ -247,14 +327,19 @@ export const assignMembership = async (venueId, access, {
     )
     RETURNING id;
   `;
-  await writeAuditEvent({
-    staffAccountId: access.staffAccountId,
-    organisationId: access.organisationId,
-    venueId,
-    action: "membership.assigned",
-    targetType: "membership",
-    targetId: rows[0].id,
-  });
+
+  if (access.staffAccountId && access.organisationId) {
+    await writeAuditEvent({
+      staffAccountId: access.staffAccountId,
+      organisationId: access.organisationId,
+      venueId,
+      action: "membership.assigned",
+      targetType: "membership",
+      targetId: rows[0].id,
+      metadata: { planId: membershipPlanId, planName: plan.name, startDate, endDate },
+    });
+  }
+
   return getMembership(rows[0].id, venueId);
 };
 

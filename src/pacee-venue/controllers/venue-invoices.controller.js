@@ -49,10 +49,10 @@ export const getSingleInvoice = async (req, res) => {
 export const createNewInvoice = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
-    const { userId, guestCustomerId, lines } = req.body;
-    const invoice = await createInvoice(access.venueId, { userId, guestCustomerId, lines });
+    const invoice = await createInvoice(access.venueId, access, req.body);
     return res.status(201).json({ invoice });
   } catch (err) {
+    console.error("Create invoice error:", err);
     return res.status(err.status || 500).json({ error: err.message });
   }
 };

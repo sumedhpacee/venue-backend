@@ -24,6 +24,7 @@ export const loadVenueAccess = async (req, res, next) => {
     req.venueAccess = access;
     return next();
   } catch (err) {
+    import("fs").then(fs => fs.appendFileSync("pricing_error.log", "loadVenueAccess: " + err.stack + "\n"));
     console.error("loadVenueAccess error:", err);
     return res.status(500).json({ error: "Failed to resolve venue access" });
   }

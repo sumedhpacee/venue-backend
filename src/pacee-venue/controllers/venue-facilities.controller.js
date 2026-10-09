@@ -19,6 +19,8 @@ import {
   createFacilityAllocation,
   cancelFacilityAllocation,
 } from "../services/venue-facilities.service.js";
+import { writeAuditEvent } from "../services/venue-audit.service.js";
+
 
 const resolve = (req, res) => {
   if (!req.venueAccess) {
@@ -49,6 +51,19 @@ export const addFacility = async (req, res) => {
       description,
       sportId: Number(sportId),
     });
+
+    if (access.staffAccountId && access.organisationId) {
+      await writeAuditEvent({
+        staffAccountId: access.staffAccountId,
+        organisationId: access.organisationId,
+        venueId: access.venueId,
+        action: "facility.created",
+        targetType: "facility",
+        targetId: String(facility.id),
+        metadata: { name: facility.name, sportId },
+      });
+    }
+
     return res.status(201).json({ facility });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
@@ -67,6 +82,19 @@ export const editFacility = async (req, res) => {
       sportId: sportId != null ? Number(sportId) : undefined,
     });
     if (!facility) return res.status(404).json({ error: "Facility not found" });
+
+    if (access.staffAccountId && access.organisationId) {
+      await writeAuditEvent({
+        staffAccountId: access.staffAccountId,
+        organisationId: access.organisationId,
+        venueId: access.venueId,
+        action: "facility.updated",
+        targetType: "facility",
+        targetId: String(facilityId),
+        metadata: { name, status },
+      });
+    }
+
     return res.json({ facility });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
@@ -78,6 +106,18 @@ export const removeFacility = async (req, res) => {
     const access = await resolve(req, res); if (!access) return;
     const facility = await deleteFacility(req.params.id, access.venueId);
     if (!facility) return res.status(404).json({ error: "Facility not found" });
+
+    if (access.staffAccountId && access.organisationId) {
+      await writeAuditEvent({
+        staffAccountId: access.staffAccountId,
+        organisationId: access.organisationId,
+        venueId: access.venueId,
+        action: "facility.archived",
+        targetType: "facility",
+        targetId: String(req.params.id),
+      });
+    }
+
     return res.json({ message: "Facility removed", id: req.params.id });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
@@ -108,6 +148,19 @@ export const addAllocation = async (req, res) => {
     const allocation = await createFacilityAllocation(facilityId, access.venueId, {
       kind, bookingId, startsAt, endsAt,
     });
+
+    if (access.staffAccountId && access.organisationId) {
+      await writeAuditEvent({
+        staffAccountId: access.staffAccountId,
+        organisationId: access.organisationId,
+        venueId: access.venueId,
+        action: "allocation.created",
+        targetType: "facility_allocation",
+        targetId: String(allocation.id),
+        metadata: { kind, startsAt, endsAt },
+      });
+    }
+
     return res.status(201).json({ allocation });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
@@ -119,6 +172,18 @@ export const removeAllocation = async (req, res) => {
     const access = await resolve(req, res); if (!access) return;
     const cancelled = await cancelFacilityAllocation(req.params.allocId, access.venueId);
     if (!cancelled) return res.status(404).json({ error: "Allocation not found or already cancelled" });
+
+    if (access.staffAccountId && access.organisationId) {
+      await writeAuditEvent({
+        staffAccountId: access.staffAccountId,
+        organisationId: access.organisationId,
+        venueId: access.venueId,
+        action: "allocation.cancelled",
+        targetType: "facility_allocation",
+        targetId: String(req.params.allocId),
+      });
+    }
+
     return res.json({ message: "Allocation cancelled" });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });

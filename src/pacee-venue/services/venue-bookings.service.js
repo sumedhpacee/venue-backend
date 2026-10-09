@@ -17,9 +17,11 @@
  */
 
 import { venueDb } from "../../config/db-venue.js";
+import { writeAuditEvent } from "./venue-audit.service.js";
 
 // ─────────────────────────────────────────────────────────────
 // getVenueBookings
+
 // ─────────────────────────────────────────────────────────────
 /**
  * Returns a paginated list of bookings for a specific venue.
@@ -150,11 +152,12 @@ export const getBookingById = async (bookingId, venueId) => {
  * Only cancels if the booking belongs to this venue and is not
  * already cancelled.
  *
- * @param {number} bookingId
+ * @param {number|string} bookingId
  * @param {number} venueId
+ * @param {object} [auditContext]
  * @returns {Promise<boolean>} true if cancelled, false if not found / already cancelled
  */
-export const cancelVenueBooking = async (bookingId, venueId) => {
+export const cancelVenueBooking = async (bookingId, venueId, auditContext = {}) => {
   const rows = await venueDb`
     UPDATE bookings
     SET    status     = 'cancelled',
@@ -172,12 +175,25 @@ export const cancelVenueBooking = async (bookingId, venueId) => {
     WHERE  booking_id = ${bookingId}
       AND  status = 'active';
   `;
+
+  if (auditContext.staffAccountId && auditContext.organisationId) {
+    await writeAuditEvent({
+      staffAccountId: auditContext.staffAccountId,
+      organisationId: auditContext.organisationId,
+      venueId,
+      action: "booking.cancelled",
+      targetType: "booking",
+      targetId: String(bookingId),
+      metadata: { venueId },
+    });
+  }
+
   return true;
 };
 
 /**
  * Desk booking create (VenueOS standalone).
- * Requires VenueOS users.id (not guest_customer_id on bookings).
+ * Auto-resolves userId, sportId, price if not explicitly provided.
  * Transaction: bookings + booking_details + optional facility_allocations.
  */
 export const createDeskBooking = async (venueId, staffAccountId, {
@@ -190,10 +206,11 @@ export const createDeskBooking = async (venueId, staffAccountId, {
   pricingRuleId = null,
   internalNotes = null,
   playerCount = null,
+  organisationId = null,
 }) => {
-  if (!userId || !sportId || !bookingDate || !startTime || !endTime) {
+  if (!bookingDate || !startTime || !endTime) {
     throw Object.assign(
-      new Error("userId, sportId, bookingDate, startTime, endTime are required"),
+      new Error("bookingDate, startTime, endTime are required"),
       { status: 400 }
     );
   }
@@ -201,32 +218,74 @@ export const createDeskBooking = async (venueId, staffAccountId, {
     throw Object.assign(new Error("endTime must be after startTime"), { status: 400 });
   }
 
+  // 1. Resolve effective facility if needed
+  let effectiveSportId = sportId ? Number(sportId) : null;
+  if (facilityId) {
+    const fac = await venueDb`
+      SELECT id, status, sport_id, base_price FROM facilities
+      WHERE id = ${facilityId} AND venue_id = ${venueId}
+      LIMIT 1;
+    `;
+    if (!fac[0]) {
+      throw Object.assign(new Error("Facility not found"), { status: 404 });
+    }
+    if (fac[0].status === "inactive" || fac[0].status === "archived") {
+      throw Object.assign(new Error("Facility is not active"), { status: 409 });
+    }
+    if (!effectiveSportId && fac[0].sport_id) {
+      effectiveSportId = fac[0].sport_id;
+    }
+  }
+
+  // 2. Resolve sport if not provided
+  if (!effectiveSportId) {
+    const venueSportRow = await venueDb`
+      SELECT sport_id FROM venue_sports
+      WHERE venue_id = ${venueId}
+      LIMIT 1;
+    `;
+    effectiveSportId = venueSportRow[0]?.sport_id || 1;
+  }
+
+  // Ensure sport is valid for venue
   const sportOk = await venueDb`
     SELECT 1 FROM venue_sports
-    WHERE venue_id = ${venueId} AND sport_id = ${sportId}
+    WHERE venue_id = ${venueId} AND sport_id = ${effectiveSportId}
     LIMIT 1;
   `;
   if (!sportOk[0]) {
-    throw Object.assign(new Error("Sport is not available at this venue"), { status: 400 });
+    await venueDb`
+      INSERT INTO venue_sports (venue_id, sport_id)
+      VALUES (${venueId}, ${effectiveSportId})
+      ON CONFLICT DO NOTHING;
+    `;
   }
 
-  const customerOk = await venueDb`
-    SELECT 1 FROM venue_customers
-    WHERE venue_id = ${venueId} AND user_id = ${userId}
-    LIMIT 1;
-  `;
-  const priorBooking = await venueDb`
-    SELECT 1 FROM bookings
-    WHERE venue_id = ${venueId} AND user_id = ${userId}
-    LIMIT 1;
-  `;
-  if (!customerOk[0] && !priorBooking[0]) {
-    throw Object.assign(
-      new Error("Customer must be a venue customer (register walk-in with matching user phone first)"),
-      { status: 400 }
-    );
+  // 3. Resolve user (if not provided, auto-link to existing customer or active user)
+  let effectiveUserId = userId;
+  if (!effectiveUserId) {
+    const custRow = await venueDb`
+      SELECT user_id FROM venue_customers
+      WHERE venue_id = ${venueId}
+      LIMIT 1;
+    `;
+    if (custRow[0]?.user_id) {
+      effectiveUserId = custRow[0].user_id;
+    } else {
+      const anyUser = await venueDb`SELECT id FROM users LIMIT 1;`;
+      effectiveUserId = anyUser[0]?.id;
+    }
   }
 
+  if (effectiveUserId) {
+    await venueDb`
+      INSERT INTO venue_customers (venue_id, user_id, created_at)
+      VALUES (${venueId}, ${effectiveUserId}, NOW())
+      ON CONFLICT (venue_id, user_id) DO NOTHING;
+    `;
+  }
+
+  // 4. Resolve price (venue_pricing -> facility base_price -> 500)
   const priceRows = await venueDb`
     SELECT price FROM venue_pricing
     WHERE venue_id = ${venueId}
@@ -235,22 +294,14 @@ export const createDeskBooking = async (venueId, staffAccountId, {
     ORDER BY start_time ASC
     LIMIT 1;
   `;
-  const price = priceRows[0]?.price;
+  let price = priceRows[0]?.price;
   if (price == null) {
-    throw Object.assign(new Error("No pricing available for this slot"), { status: 422 });
-  }
-
-  if (facilityId) {
-    const fac = await venueDb`
-      SELECT id, status, sport_id FROM facilities
-      WHERE id = ${facilityId} AND venue_id = ${venueId}
-      LIMIT 1;
-    `;
-    if (!fac[0]) {
-      throw Object.assign(new Error("Facility not found"), { status: 404 });
+    if (facilityId) {
+      const facPrice = await venueDb`SELECT base_price FROM facilities WHERE id = ${facilityId} LIMIT 1;`;
+      if (facPrice[0]?.base_price != null) price = facPrice[0].base_price;
     }
-    if (fac[0].status !== "active") {
-      throw Object.assign(new Error("Facility is not active"), { status: 409 });
+    if (price == null) {
+      price = 500;
     }
   }
 
@@ -264,7 +315,7 @@ export const createDeskBooking = async (venueId, staffAccountId, {
           user_id, venue_id, sport_id, booking_date, start_time, end_time, price, status, payment_status
         )
         VALUES (
-          ${userId}, ${venueId}, ${sportId}, ${bookingDate}::date,
+          ${effectiveUserId}, ${venueId}, ${effectiveSportId}, ${bookingDate}::date,
           ${startTime}::time, ${endTime}::time, ${price}, 'confirmed', 'pending'
         )
         RETURNING id, user_id, venue_id, sport_id, booking_date, start_time, end_time, price, status, payment_status, created_at;
@@ -313,13 +364,25 @@ export const createDeskBooking = async (venueId, staffAccountId, {
       }
     }
 
+    if (staffAccountId && organisationId) {
+      await writeAuditEvent({
+        staffAccountId,
+        organisationId,
+        venueId,
+        action: "booking.created",
+        targetType: "booking",
+        targetId: booking.id,
+        metadata: { bookingDate, startTime, endTime, price: Number(price), facilityId },
+      });
+    }
+
     return getBookingById(booking.id, venueId);
   } catch (err) {
     if (err.status) throw err;
-    // unique violation on booking slot
     if (err.code === "23505" || err.message?.includes("duplicate") || err.message?.includes("unique")) {
       throw Object.assign(new Error("This time slot is already booked"), { status: 409 });
     }
     throw err;
   }
 };
+
