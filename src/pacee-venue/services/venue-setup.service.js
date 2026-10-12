@@ -173,8 +173,8 @@ export const putHours = async (venueId, access, { days } = {}) => {
     }
 
     const closed = Boolean(day.closed);
-    let openTime = null;
-    let closeTime = null;
+    let openTime;
+    let closeTime;
 
     if (closed) {
       openTime = day.openTime != null ? normalizeTime(day.openTime) : null;

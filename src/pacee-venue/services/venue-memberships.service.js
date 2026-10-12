@@ -246,7 +246,7 @@ export const assignMembership = async (venueId, access, body = {}) => {
   const membershipPlanId = plan.id;
 
   // 2. Resolve Customer (userId OR guestCustomerId)
-  let cust = null;
+  let cust;
   if (rawUserId || rawGuestId) {
     cust = await assertCustomerInVenue(venueId, { userId: rawUserId, guestCustomerId: rawGuestId });
   } else {

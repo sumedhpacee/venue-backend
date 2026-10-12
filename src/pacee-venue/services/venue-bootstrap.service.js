@@ -11,7 +11,7 @@
  */
 
 import { venueDb } from "../../config/db-venue.js";
-import { grantAllPermissionsToRole } from "./venue-access.service.js";
+import { grantAllPermissionsToRole, invalidateVenueAccessCache } from "./venue-access.service.js";
 import { setStaffAuthCache } from "../../middleware/venue-auth.middleware.js";
 
 const toTime = (value, fallback) => {

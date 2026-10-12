@@ -1,7 +1,5 @@
 import express from "express";
 import venuePricingRoutes from "./src/pacee-venue/routes/venue-pricing.routes.js";
-import { resolveVenueAccess } from "./src/pacee-venue/services/venue-access.service.js";
-import { setStaffAuthCache } from "./src/middleware/venue-auth.middleware.js";
 
 const app = express();
 app.use(express.json());
@@ -16,7 +14,7 @@ app.use((req, res, next) => {
 
 app.use("/pricing", venuePricingRoutes);
 
-app.use((err, req, res, next) => {
+app.use((err, req, res, _next) => {
   console.error("EXPRESS ERROR:", err);
   res.status(500).json({ error: err.message });
 });

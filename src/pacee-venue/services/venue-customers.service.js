@@ -113,7 +113,7 @@ export const registerWalkIn = async (venueId, { name, phone }) => {
   const cleanName = (name && String(name).trim()) || "Guest Customer";
 
   // VenueOS-local users table only (cloned/shared shape) — never PACEE DATABASE_URL
-  let localUser = null;
+  let localUser;
   try {
     const rows = await venueDb`
       SELECT id, display_name, email, phone FROM users

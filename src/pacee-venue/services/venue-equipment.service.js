@@ -249,7 +249,7 @@ export const updateEquipmentIssue = async (issueId, venueId, {
     throw Object.assign(new Error("quantity must be a positive integer"), { status: 400 });
   }
 
-  const rows = await venueDb`
+  await venueDb`
     UPDATE equipment_issues SET
       issued_to_staff_id = COALESCE(${issuedToStaffId ?? null}, issued_to_staff_id),
       quantity = COALESCE(${quantity != null ? Number(quantity) : null}, quantity),
