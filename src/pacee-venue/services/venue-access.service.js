@@ -3,16 +3,37 @@
  */
 
 import { venueDb } from "../../config/db-venue.js";
+import { computeEffectivePermissions } from "./venue-permission-resolve.js";
 
 // High-performance RBAC cache to eliminate 2-3 synchronous cross-region DB queries on every request
 const ACCESS_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes
 const accessCache = new Map();
 
 export const invalidateVenueAccessCache = (staffAccountId) => {
-  if (staffAccountId) {
-    accessCache.delete(staffAccountId);
-  } else {
+  if (!staffAccountId) {
     accessCache.clear();
+    return;
+  }
+  const prefix = `${staffAccountId}:`;
+  for (const key of accessCache.keys()) {
+    if (key === staffAccountId || String(key).startsWith(prefix)) {
+      accessCache.delete(key);
+    }
+  }
+};
+
+/** Invalidate cached access for every staff account with an active assignment on this role. */
+export const invalidateAccessCacheForRole = async (roleId) => {
+  if (!roleId) return;
+  const rows = await venueDb`
+    SELECT DISTINCT staff_account_id
+    FROM staff_assignments
+    WHERE role_id = ${roleId}
+      AND active = true
+      AND (ends_at IS NULL OR ends_at > NOW());
+  `;
+  for (const r of rows) {
+    invalidateVenueAccessCache(r.staff_account_id);
   }
 };
 
@@ -144,12 +165,39 @@ export const resolveVenueAccess = async (staffAccountId, _userId = null, request
       `
     : [];
 
-  let permissions = permRows.map((r) => r.key);
+  let roleKeys = permRows.map((r) => r.key);
 
-  if (permissions.length === 0 && role && String(role).toLowerCase() === "owner") {
+  if (roleKeys.length === 0 && role && String(role).toLowerCase() === "owner") {
     const all = await venueDb`SELECT key FROM permissions ORDER BY key`;
-    permissions = all.map((r) => r.key);
+    roleKeys = all.map((r) => r.key);
   }
+
+  let grants = [];
+  let denies = [];
+  if (organisationId && venueId != null) {
+    try {
+      const ovRows = await venueDb`
+        SELECT p.key, spo.effect
+        FROM staff_permission_overrides spo
+        JOIN permissions p ON p.id = spo.permission_id
+        WHERE spo.staff_account_id = ${staffAccountId}
+          AND spo.organisation_id = ${organisationId}
+          AND spo.venue_id = ${venueId};
+      `;
+      grants = ovRows.filter((r) => r.effect === "grant").map((r) => r.key);
+      denies = ovRows.filter((r) => r.effect === "deny").map((r) => r.key);
+    } catch (err) {
+      // Pre-migration environments: table may not exist yet
+      if (err?.code !== "42P01") throw err;
+    }
+  }
+
+  const permissions = computeEffectivePermissions({
+    roleKeys,
+    grants,
+    denies,
+    roleName: role,
+  });
 
   const access = {
     staffAccountId,
@@ -158,6 +206,9 @@ export const resolveVenueAccess = async (staffAccountId, _userId = null, request
     roleId,
     role,
     permissions,
+    rolePermissions: roleKeys,
+    permissionGrants: grants,
+    permissionDenies: denies,
   };
 
   accessCache.set(cacheKey, {

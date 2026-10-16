@@ -5,7 +5,13 @@
 import { verifyFirebaseIdToken } from "../config/firebase-admin.js";
 import { venueDb }               from "../config/db-venue.js";
 
-const STAFF_OPTIONAL_SUFFIXES = ["/sync", "/setup", "/invites/accept"];
+const STAFF_OPTIONAL_SUFFIXES = [
+  "/sync",
+  "/setup",
+  "/invites/accept",
+  "/staff/me",
+  "/staff/me/password-changed",
+];
 
 // Cache mapping firebaseUid -> { staffAccountId, expiresAt }
 const STAFF_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes

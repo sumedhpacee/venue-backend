@@ -13,6 +13,7 @@
 import { venueDb } from "../../config/db-venue.js";
 import { grantAllPermissionsToRole, invalidateVenueAccessCache } from "./venue-access.service.js";
 import { setStaffAuthCache } from "../../middleware/venue-auth.middleware.js";
+import { applyDefaultPermissionsToRole } from "./venue-roles.service.js";
 
 const toTime = (value, fallback) => {
   if (!value) return fallback;
@@ -24,7 +25,7 @@ const toTime = (value, fallback) => {
  */
 export const ensureStaffAccount = async ({ firebaseUid, email, displayName, phone }) => {
   const existing = await venueDb`
-    SELECT id, display_name, email, phone, status
+    SELECT id, display_name, email, phone, status, must_change_password
     FROM   staff_accounts
     WHERE  firebase_uid = ${firebaseUid}
     LIMIT  1;
@@ -49,15 +50,39 @@ export const ensureStaffAccount = async ({ firebaseUid, email, displayName, phon
         phone        = COALESCE(${phone ?? null}, phone),
         updated_at   = NOW()
       WHERE id = ${cur.id}
-      RETURNING id, display_name, email, phone, status;
+      RETURNING id, display_name, email, phone, status, must_change_password;
     `;
     setStaffAuthCache(firebaseUid, rows[0].id);
     return rows[0];
   }
 
+  // Link by email if invite provisioned the row before first login sync
+  if (email) {
+    const byEmail = await venueDb`
+      SELECT id, firebase_uid, display_name, email, phone, status, must_change_password
+      FROM staff_accounts
+      WHERE lower(email) = ${email.toLowerCase()}
+      LIMIT 1;
+    `;
+    if (byEmail[0]) {
+      const rows = await venueDb`
+        UPDATE staff_accounts
+        SET
+          firebase_uid = COALESCE(firebase_uid, ${firebaseUid}),
+          display_name = COALESCE(${displayName ?? null}, display_name),
+          phone        = COALESCE(${phone ?? null}, phone),
+          updated_at   = NOW()
+        WHERE id = ${byEmail[0].id}
+        RETURNING id, display_name, email, phone, status, must_change_password;
+      `;
+      setStaffAuthCache(firebaseUid, rows[0].id);
+      return rows[0];
+    }
+  }
+
   const rows = await venueDb`
     INSERT INTO staff_accounts (
-      firebase_uid, display_name, email, phone, status, created_at, updated_at
+      firebase_uid, display_name, email, phone, status, must_change_password, created_at, updated_at
     )
     VALUES (
       ${firebaseUid},
@@ -65,10 +90,11 @@ export const ensureStaffAccount = async ({ firebaseUid, email, displayName, phon
       ${email ?? null},
       ${phone ?? null},
       'active',
+      false,
       NOW(),
       NOW()
     )
-    RETURNING id, display_name, email, phone, status;
+    RETURNING id, display_name, email, phone, status, must_change_password;
   `;
   setStaffAuthCache(firebaseUid, rows[0].id);
   return rows[0];
@@ -205,64 +231,27 @@ export const bootstrapVenue = async ({
   const role = roleRows[0];
   await grantAllPermissionsToRole(role.id);
 
-  // Default manager + staff roles for invites
+  // Default manager / finance / staff roles for invites (central defaults module)
   const mgr = await venueDb`
     INSERT INTO roles (organisation_id, name, description, system_role, created_at, updated_at)
     VALUES (${org.id}, 'manager', 'Venue manager', true, NOW(), NOW())
     RETURNING id;
   `;
-  await venueDb`
-    INSERT INTO role_permissions (role_id, permission_id)
-    SELECT ${mgr[0].id}, p.id FROM permissions p
-    WHERE p.key IN (
-      'org.read', 'staff.read', 'staff.invite', 'venue.read', 'venue.update',
-      'bookings.read', 'bookings.create', 'bookings.cancel',
-      'facilities.read', 'facilities.manage', 'allocations.manage',
-      'customers.read', 'customers.write', 'pricing.manage',
-      'invoices.read', 'invoices.write', 'payments.read', 'payments.refund', 'payments.allocate',
-      'reviews.reply', 'reports.read',
-      'memberships.read', 'memberships.manage',
-      'academies.read', 'academies.manage',
-      'equipment.read', 'equipment.manage',
-      'maintenance.read', 'maintenance.manage',
-      'events.read', 'events.manage',
-      'settlements.read', 'settlements.manage',
-      'venue_setup.read', 'venue_setup.manage',
-      'campaigns.read', 'campaigns.manage',
-      'growth_credits.read', 'growth_credits.post',
-      'ad_wallet.read', 'ad_wallet.post',
-      'support.read', 'support.manage',
-      'audit.read'
-    )
-    ON CONFLICT DO NOTHING;
+  await applyDefaultPermissionsToRole(mgr[0].id, "manager");
+
+  const fin = await venueDb`
+    INSERT INTO roles (organisation_id, name, description, system_role, created_at, updated_at)
+    VALUES (${org.id}, 'finance', 'Finance Team', true, NOW(), NOW())
+    RETURNING id;
   `;
+  await applyDefaultPermissionsToRole(fin[0].id, "finance");
+
   const stf = await venueDb`
     INSERT INTO roles (organisation_id, name, description, system_role, created_at, updated_at)
     VALUES (${org.id}, 'staff', 'Venue staff', true, NOW(), NOW())
     RETURNING id;
   `;
-  await venueDb`
-    INSERT INTO role_permissions (role_id, permission_id)
-    SELECT ${stf[0].id}, p.id FROM permissions p
-    WHERE p.key IN (
-      'venue.read', 'bookings.read', 'bookings.create',
-      'facilities.read', 'customers.read', 'customers.write',
-      'invoices.read', 'payments.read', 'reports.read',
-      'memberships.read', 'memberships.manage',
-      'academies.read', 'academies.manage',
-      'equipment.read', 'equipment.manage',
-      'maintenance.read', 'maintenance.manage',
-      'events.read', 'events.manage',
-      'settlements.read',
-      'venue_setup.read',
-      'campaigns.read',
-      'growth_credits.read',
-      'ad_wallet.read',
-      'support.read', 'support.manage',
-      'audit.read'
-    )
-    ON CONFLICT DO NOTHING;
-  `;
+  await applyDefaultPermissionsToRole(stf[0].id, "staff");
 
   const open  = toTime(openTime, "06:00:00");
   const close = toTime(closeTime, "22:00:00");

@@ -8,6 +8,7 @@ import {
   listSports,
   ensureStaffAccount,
 } from "../services/venue-bootstrap.service.js";
+import { getStaffMe } from "../services/venue-invites.service.js";
 
 /** POST /sync — ensure staff_account + report venue status (VenueOS only) */
 export const syncStaff = async (req, res) => {
@@ -25,22 +26,31 @@ export const syncStaff = async (req, res) => {
     });
 
     const venues = await listStaffVenues(staff.id);
+    const me = await getStaffMe(staff.id, req.firebaseEmail);
+    const hasVenue = venues.length > 0;
+    const hasPendingInvite = (me.pendingInvites || []).length > 0;
+    // Invitees with pending invites must NOT be treated as new owners
+    const isNewOwnerCandidate = !hasVenue && !hasPendingInvite && !me.mustChangePassword;
+
     return res.json({
       user: {
         id: staff.id,
         firebaseUid: req.firebaseUid,
         email: staff.email ?? req.firebaseEmail,
         phone: staff.phone ?? null,
-        displayName: staff.display_name ?? null,
+        displayName: staff.display_name ?? me.displayName ?? null,
         photoURL: null,
         provider: "firebase",
-        onboardingStep: venues.length > 0 ? 9 : 0,
+        onboardingStep: hasVenue ? 9 : 0,
         emailVerified: true,
-        role: "owner",
-        hasVenue: venues.length > 0,
+        role: hasVenue ? undefined : undefined,
+        hasVenue,
+        mustChangePassword: me.mustChangePassword,
       },
-      isNewUser: venues.length === 0,
-      hasVenue: venues.length > 0,
+      isNewUser: isNewOwnerCandidate,
+      hasVenue,
+      mustChangePassword: me.mustChangePassword,
+      pendingInvites: me.pendingInvites,
       staffAccountId: staff.id,
       venues,
     });

@@ -3,6 +3,10 @@ import {
   createInvite,
   revokeInvite,
   acceptInvite,
+  resendInvite,
+  clearMustChangePassword,
+  getStaffMe,
+  listRbacStaffDirectory,
 } from "../services/venue-invites.service.js";
 
 export const getInvites = async (req, res) => {
@@ -16,12 +20,12 @@ export const getInvites = async (req, res) => {
 
 export const postInvite = async (req, res) => {
   try {
-    const invite = await createInvite(
+    const result = await createInvite(
       req.venueAccess.organisationId,
       req.venueAccess,
-      req.body || {}
+      req.body || {},
     );
-    return res.status(201).json({ invite });
+    return res.status(201).json(result);
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
@@ -32,10 +36,23 @@ export const postRevokeInvite = async (req, res) => {
     const ok = await revokeInvite(
       req.params.id,
       req.venueAccess.organisationId,
-      req.venueAccess
+      req.venueAccess,
     );
-    if (!ok) return res.status(404).json({ error: "Invite not found or not pending" });
+    if (!ok) return res.status(404).json({ error: "Invite not found" });
     return res.json({ message: "Invite revoked" });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const postResendInvite = async (req, res) => {
+  try {
+    const result = await resendInvite(
+      req.params.id,
+      req.venueAccess.organisationId,
+      req.venueAccess,
+    );
+    return res.json(result);
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
@@ -53,6 +70,42 @@ export const postAcceptInvite = async (req, res) => {
       displayName: req.body?.displayName,
     });
     return res.json({ message: "Invite accepted", ...result });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const getMe = async (req, res) => {
+  try {
+    if (!req.staffAccountId) {
+      return res.status(403).json({ error: "VenueOS staff account required" });
+    }
+    const me = await getStaffMe(req.staffAccountId, req.firebaseEmail);
+    return res.json({ me });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const postPasswordChanged = async (req, res) => {
+  try {
+    if (!req.staffAccountId) {
+      return res.status(403).json({ error: "VenueOS staff account required" });
+    }
+    const result = await clearMustChangePassword(req.staffAccountId);
+    return res.json({ message: "Password change acknowledged", ...result });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const getRbacDirectory = async (req, res) => {
+  try {
+    const staff = await listRbacStaffDirectory(
+      req.venueAccess.organisationId,
+      req.venueAccess.venueId,
+    );
+    return res.json({ staff });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }

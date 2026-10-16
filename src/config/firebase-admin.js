@@ -77,3 +77,55 @@ export const deleteFirebaseUser = async (uid) => {
 
   return admin.auth().deleteUser(uid);
 };
+
+const requireAuth = () => {
+  if (!admin.apps.length) {
+    throw new Error("Firebase Admin is not configured");
+  }
+  return admin.auth();
+};
+
+/** Look up Firebase Auth user by email. Returns null if not found. */
+export const getFirebaseUserByEmail = async (email) => {
+  try {
+    return await requireAuth().getUserByEmail(email);
+  } catch (err) {
+    if (err?.code === "auth/user-not-found") return null;
+    throw err;
+  }
+};
+
+/**
+ * Create a Firebase Auth user for VenueOS staff onboarding.
+ * Password is never stored in VenueOS Postgres — only in Firebase.
+ */
+export const createFirebaseUser = async ({ email, password, displayName }) => {
+  return requireAuth().createUser({
+    email,
+    password,
+    displayName: displayName || undefined,
+    emailVerified: false,
+    disabled: false,
+  });
+};
+
+/** Update Firebase Auth password (e.g. rotate temp password on resend). */
+export const updateFirebaseUserPassword = async (uid, password) => {
+  return requireAuth().updateUser(uid, { password });
+};
+
+/** Enable/disable Firebase Auth user. Caller must ensure no other active assignments. */
+export const setFirebaseUserDisabled = async (uid, disabled) => {
+  return requireAuth().updateUser(uid, { disabled: Boolean(disabled) });
+};
+
+/**
+ * Firebase-hosted password setup / reset link for new invitees.
+ * Compatible with existing email/password auth.
+ */
+export const generatePasswordSetupLink = async (email, continueUrl) => {
+  const actionCodeSettings = continueUrl
+    ? { url: continueUrl, handleCodeInApp: false }
+    : undefined;
+  return requireAuth().generatePasswordResetLink(email, actionCodeSettings);
+};

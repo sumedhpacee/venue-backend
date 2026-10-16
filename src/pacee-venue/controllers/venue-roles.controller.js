@@ -3,12 +3,19 @@ import {
   createRole,
   updateRole,
   listPermissionsCatalog,
+  getRestorePreview,
+  restoreRoleDefaults,
 } from "../services/venue-roles.service.js";
+import { hasPermission } from "../services/venue-access.service.js";
 
 export const getRoles = async (req, res) => {
   try {
     const roles = await listRoles(req.venueAccess.organisationId);
-    return res.json({ roles });
+    return res.json({
+      roles,
+      canManageRoles: hasPermission(req.venueAccess, "roles.manage"),
+      myPermissions: req.venueAccess.permissions || [],
+    });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
@@ -18,6 +25,19 @@ export const getPermissionCatalog = async (req, res) => {
   try {
     const permissions = await listPermissionsCatalog();
     return res.json({ permissions });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const getRoleRestorePreview = async (req, res) => {
+  try {
+    const preview = await getRestorePreview(
+      req.params.id,
+      req.venueAccess.organisationId,
+    );
+    if (!preview) return res.status(404).json({ error: "Role not found" });
+    return res.json({ preview });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
@@ -44,10 +64,24 @@ export const patchRole = async (req, res) => {
       req.params.id,
       req.venueAccess.organisationId,
       req.venueAccess,
-      { name, description, permissionKeys: permissions }
+      { name, description, permissionKeys: permissions },
     );
     if (!role) return res.status(404).json({ error: "Role not found" });
     return res.json({ role });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+export const postRestoreRoleDefaults = async (req, res) => {
+  try {
+    const role = await restoreRoleDefaults(
+      req.params.id,
+      req.venueAccess.organisationId,
+      req.venueAccess,
+    );
+    if (!role) return res.status(404).json({ error: "Role not found" });
+    return res.json({ role, message: "Role permissions restored to defaults" });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
