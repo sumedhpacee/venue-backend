@@ -4,13 +4,19 @@
 
 import { venueDb } from "../../config/db-venue.js";
 
-// High-performance RBAC cache to eliminate 2-3 synchronous cross-region DB queries on every request
-const ACCESS_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes
+// High-performance RBAC cache — 5-minute TTL eliminates repeated DB queries
+// for the same staff member. Invalidated on role/permission changes.
+const ACCESS_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes (up from 2)
 const accessCache = new Map();
 
 export const invalidateVenueAccessCache = (staffAccountId) => {
   if (staffAccountId) {
-    accessCache.delete(staffAccountId);
+    // Invalidate ALL cache keys for this staff member (across all venues)
+    for (const key of accessCache.keys()) {
+      if (key.startsWith(`${staffAccountId}:`)) {
+        accessCache.delete(key);
+      }
+    }
   } else {
     accessCache.clear();
   }

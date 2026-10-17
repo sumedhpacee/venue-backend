@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import multer from "multer";
+import compression from "compression";
 import swaggerUi from "swagger-ui-express";
 import { swaggerSpec } from "./config/swagger.js";
 import { checkOrigin } from "./config/corsOrigins.js";
@@ -32,6 +33,11 @@ import venueModuleRoutes from "./pacee-venue/index.js";
 const app = express();
 
 app.use(requestId);
+
+// ── Gzip compression — dramatically reduces JSON payload size over the wire ──
+// Must come before any route handlers so all responses are compressed.
+// Skips requests already compressed (check based on Content-Encoding header).
+app.use(compression({ threshold: 512 })); // only compress responses > 512 bytes
 
 // Lightweight access log: method, route, status, duration, request ID.
 // Deliberately not a logging framework — matches the existing
@@ -80,6 +86,7 @@ app.get("/api/docs.json", (_req, res) => res.json(swaggerSpec));
 
 // Root route & health routes — liveness, readiness & database connectivity
 app.get(["/", "/health", "/api/v1/health"], async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const health = {
     message: "Welcome to PACEE API!",
     liveness: { status: "alive", uptime: `${Math.floor(process.uptime())}s` },

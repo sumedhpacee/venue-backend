@@ -64,6 +64,7 @@
   "dependencies": {
     "@neondatabase/serverless": "^1.0.2",
     "cloudinary": "^2.10.0",
+    "compression": "^1.8.2",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
