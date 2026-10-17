@@ -14,7 +14,7 @@ const router = express.Router();
 router.use(requireVenueAuth, loadVenueAccess);
 
 router.get("/permissions", requirePermission("roles.manage", "staff.read"), getPermissionCatalog);
-router.get("/", requirePermission("roles.manage", "staff.read"), getRoles);
+router.get("/", getRoles);
 router.post("/", requirePermission("roles.manage"), postRole);
 router.get(
   "/:id/restore-preview",

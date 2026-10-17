@@ -124,6 +124,23 @@ export const createRole = async (organisationId, access, { name, description, pe
     throw Object.assign(new Error("Role name is required"), { status: 400 });
   }
 
+  const actorRoleNorm = normalizeRoleName(access.role || "");
+  if (actorRoleNorm !== "owner") {
+    if (normalizeRoleName(name) === "owner") {
+      throw Object.assign(new Error("Only an Organisation Owner can create an Owner role"), {
+        status: 403,
+      });
+    }
+    const actorPerms = access.permissions || [];
+    const beyondScope = (permissionKeys || []).filter((k) => !actorPerms.includes(k));
+    if (beyondScope.length > 0) {
+      throw Object.assign(
+        new Error(`Cannot grant permissions beyond the scope you are authorized to administer: ${beyondScope.join(", ")}`),
+        { status: 403 },
+      );
+    }
+  }
+
   const rows = await venueDb`
     INSERT INTO roles (organisation_id, name, description, system_role, permissions_customized, created_at, updated_at)
     VALUES (${organisationId}, ${name.trim()}, ${description ?? null}, false, true, NOW(), NOW())
@@ -153,30 +170,78 @@ export const updateRole = async (roleId, organisationId, access, { name, descrip
     WHERE id = ${roleId} AND organisation_id = ${organisationId}
     LIMIT 1;
   `;
-  if (!existing[0]) return null;
+  const actorRoleNorm = normalizeRoleName(access.role || "");
+  const targetRoleNorm = normalizeRoleName(existing[0].name || "");
 
-  if (normalizeRoleName(existing[0].name) === "owner" && name && normalizeRoleName(name) !== "owner") {
+  if (targetRoleNorm === "owner" && actorRoleNorm !== "owner") {
+    throw Object.assign(new Error("Only an Organisation Owner can modify the Owner role"), {
+      status: 403,
+    });
+  }
+
+  if (targetRoleNorm === "owner" && name && normalizeRoleName(name) !== "owner") {
     throw Object.assign(new Error("Cannot rename the owner role"), { status: 400 });
+  }
+
+  if (actorRoleNorm !== "owner" && Array.isArray(permissionKeys)) {
+    const actorPerms = access.permissions || [];
+    const beyondScope = permissionKeys.filter((k) => !actorPerms.includes(k));
+    if (beyondScope.length > 0) {
+      throw Object.assign(
+        new Error(`Cannot grant permissions beyond the scope you are authorized to administer: ${beyondScope.join(", ")}`),
+        { status: 403 },
+      );
+    }
   }
 
   const beforeKeys = Array.isArray(permissionKeys)
     ? await getRolePermissionKeys(roleId)
     : null;
 
-  await venueDb`
-    UPDATE roles
-    SET
-      name = COALESCE(${name ?? null}, name),
-      description = COALESCE(${description ?? null}, description),
-      updated_at = NOW()
-    WHERE id = ${roleId} AND organisation_id = ${organisationId};
-  `;
-
   if (Array.isArray(permissionKeys)) {
-    await replaceRolePermissions(roleId, permissionKeys, { roleName: existing[0].name });
+    const unique = [...new Set(permissionKeys.map(String))];
+    assertOwnerEssentials(existing[0].name, unique);
+
+    const catalogRows = await venueDb`SELECT id, key FROM permissions`;
+    const catalogMap = new Map(catalogRows.map((r) => [r.key, r.id]));
+    for (const key of unique) {
+      if (!catalogMap.has(key)) {
+        throw Object.assign(new Error(`Unknown permission: ${key}`), { status: 400 });
+      }
+    }
+
+    await venueDb.transaction((tx) => {
+      const queries = [
+        tx`
+          UPDATE roles
+          SET
+            name = COALESCE(${name ?? null}, name),
+            description = COALESCE(${description ?? null}, description),
+            permissions_customized = true,
+            updated_at = NOW()
+          WHERE id = ${roleId} AND organisation_id = ${organisationId};
+        `,
+        tx`DELETE FROM role_permissions WHERE role_id = ${roleId}`,
+      ];
+      for (const key of unique) {
+        const permissionId = catalogMap.get(key);
+        queries.push(
+          tx`
+            INSERT INTO role_permissions (role_id, permission_id)
+            VALUES (${roleId}, ${permissionId})
+            ON CONFLICT DO NOTHING;
+          `,
+        );
+      }
+      return queries;
+    });
+  } else {
     await venueDb`
       UPDATE roles
-      SET permissions_customized = true, updated_at = NOW()
+      SET
+        name = COALESCE(${name ?? null}, name),
+        description = COALESCE(${description ?? null}, description),
+        updated_at = NOW()
       WHERE id = ${roleId} AND organisation_id = ${organisationId};
     `;
   }
@@ -211,17 +276,47 @@ export const restoreRoleDefaults = async (roleId, organisationId, access) => {
   `;
   if (!existing[0]) return null;
 
+  const actorRoleNorm = normalizeRoleName(access.role || "");
+  const targetRoleNorm = normalizeRoleName(existing[0].name || "");
+  if (targetRoleNorm === "owner" && actorRoleNorm !== "owner") {
+    throw Object.assign(new Error("Only an Organisation Owner can restore the Owner role"), {
+      status: 403,
+    });
+  }
+
   const allCatalogKeys = await listAllCatalogKeys();
   const beforeKeys = await getRolePermissionKeys(roleId);
   const defaults = defaultKeysForRole(existing[0].name, allCatalogKeys);
   const preview = diffAgainstDefaults(existing[0].name, beforeKeys, allCatalogKeys);
 
-  await replaceRolePermissions(roleId, defaults, { roleName: existing[0].name });
-  await venueDb`
-    UPDATE roles
-    SET permissions_customized = false, updated_at = NOW()
-    WHERE id = ${roleId} AND organisation_id = ${organisationId};
-  `;
+  const catalogRows = await venueDb`SELECT id, key FROM permissions`;
+  const catalogMap = new Map(catalogRows.map((r) => [r.key, r.id]));
+
+  await venueDb.transaction((tx) => {
+    const queries = [
+      tx`DELETE FROM role_permissions WHERE role_id = ${roleId}`,
+    ];
+    for (const key of defaults) {
+      const permissionId = catalogMap.get(key);
+      if (permissionId) {
+        queries.push(
+          tx`
+            INSERT INTO role_permissions (role_id, permission_id)
+            VALUES (${roleId}, ${permissionId})
+            ON CONFLICT DO NOTHING;
+          `,
+        );
+      }
+    }
+    queries.push(
+      tx`
+        UPDATE roles
+        SET permissions_customized = false, updated_at = NOW()
+        WHERE id = ${roleId} AND organisation_id = ${organisationId};
+      `,
+    );
+    return queries;
+  });
 
   await writeAuditEvent({
     staffAccountId: access.staffAccountId,
@@ -248,22 +343,31 @@ const replaceRolePermissions = async (roleId, permissionKeys, { roleName } = {})
     assertOwnerEssentials(roleName, unique);
   }
 
+  const catalogRows = await venueDb`SELECT id, key FROM permissions`;
+  const catalogMap = new Map(catalogRows.map((r) => [r.key, r.id]));
+
   for (const key of unique) {
-    const p = await venueDb`SELECT id FROM permissions WHERE key = ${key} LIMIT 1`;
-    if (!p[0]) {
+    if (!catalogMap.has(key)) {
       throw Object.assign(new Error(`Unknown permission: ${key}`), { status: 400 });
     }
   }
 
-  await venueDb`DELETE FROM role_permissions WHERE role_id = ${roleId}`;
-  for (const key of unique) {
-    const p = await venueDb`SELECT id FROM permissions WHERE key = ${key} LIMIT 1`;
-    await venueDb`
-      INSERT INTO role_permissions (role_id, permission_id)
-      VALUES (${roleId}, ${p[0].id})
-      ON CONFLICT DO NOTHING;
-    `;
-  }
+  await venueDb.transaction((tx) => {
+    const queries = [
+      tx`DELETE FROM role_permissions WHERE role_id = ${roleId}`,
+    ];
+    for (const key of unique) {
+      const permissionId = catalogMap.get(key);
+      queries.push(
+        tx`
+          INSERT INTO role_permissions (role_id, permission_id)
+          VALUES (${roleId}, ${permissionId})
+          ON CONFLICT DO NOTHING;
+        `,
+      );
+    }
+    return queries;
+  });
 };
 
 /** Apply default keys for a role id (bootstrap helper). */

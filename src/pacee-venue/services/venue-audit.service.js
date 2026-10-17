@@ -1,5 +1,28 @@
 import { venueDb } from "../../config/db-venue.js";
 
+const SENSITIVE_KEY_PATTERN = /^(password|token|raw_?token|invite_?token|secret|api_?key|api_?secret|authorization|credential|private_?key)$/i;
+
+export const sanitizeAuditMetadata = (val, depth = 0) => {
+  if (val == null || depth > 6) return val;
+  if (Array.isArray(val)) {
+    return val.map((item) => sanitizeAuditMetadata(item, depth + 1));
+  }
+  if (typeof val === "object") {
+    const clean = {};
+    for (const [key, value] of Object.entries(val)) {
+      if (SENSITIVE_KEY_PATTERN.test(key.replace(/[^a-zA-Z0-9_]/g, ""))) {
+        clean[key] = "[REDACTED]";
+      } else if (typeof value === "object" && value !== null) {
+        clean[key] = sanitizeAuditMetadata(value, depth + 1);
+      } else {
+        clean[key] = value;
+      }
+    }
+    return clean;
+  }
+  return val;
+};
+
 export const writeAuditEvent = async ({
   staffAccountId,
   organisationId,
@@ -11,6 +34,7 @@ export const writeAuditEvent = async ({
 }) => {
   if (!staffAccountId || !organisationId || !action) return;
   try {
+    const safeMetadata = metadata ? sanitizeAuditMetadata(metadata) : null;
     await venueDb`
       INSERT INTO audit_events (
         staff_account_id, organisation_id, venue_id,
@@ -23,7 +47,7 @@ export const writeAuditEvent = async ({
         ${action},
         ${targetType},
         ${targetId != null ? String(targetId) : null},
-        ${metadata ? JSON.stringify(metadata) : null}::jsonb,
+        ${safeMetadata ? JSON.stringify(safeMetadata) : null}::jsonb,
         NOW()
       );
     `;

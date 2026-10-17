@@ -5,6 +5,8 @@ import {
   addStaff,
   editStaff,
   removeStaff,
+  putStaffRole,
+  patchStaffStatus,
 } from "../controllers/venue-staff.controller.js";
 import {
   getMe,
@@ -45,9 +47,25 @@ router.post(
   postResetStaffMemberPermissions,
 );
 
+// Staff role & status updates (RBAC)
+router.put(
+  "/:id/role",
+  requirePermission("roles.manage", "staff.manage"),
+  putStaffRole,
+);
+router.patch(
+  "/:id/status",
+  requirePermission("roles.manage", "staff.manage", "staff.invite"),
+  patchStaffStatus,
+);
+
 // Legacy venue_staff display CRUD — does NOT grant VenueOS access
 router.post("/", requirePermission("staff.manage"), addStaff);
 router.put("/:id", requirePermission("staff.manage"), editStaff);
-router.delete("/:id", requirePermission("staff.manage"), removeStaff);
+router.delete(
+  "/:id",
+  requirePermission("staff.manage", "staff.invite", "roles.manage"),
+  removeStaff,
+);
 
 export default router;

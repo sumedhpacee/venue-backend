@@ -18,7 +18,9 @@ import {
   addStaffMember,
   updateStaffMember,
   deactivateStaffMember,
-}                         from "../services/venue-staff.service.js";
+  changeStaffRole,
+  setStaffActiveStatus,
+} from "../services/venue-staff.service.js";
 
 const resolve = (req, res) => {
   if (!req.venueAccess) {
@@ -100,14 +102,90 @@ export const editStaff = async (req, res) => {
  */
 export const removeStaff = async (req, res) => {
   try {
-    const access = await resolve(req, res); if (!access) return;
-    const staffId = parseInt(req.params.id, 10);
-    if (!Number.isFinite(staffId) || staffId < 1) return res.status(400).json({ error: "Invalid staff ID" });
-    const removed = await deactivateStaffMember(staffId, access.venueId);
-    if (!removed) return res.status(404).json({ error: "Staff member not found" });
+    const access = await resolve(req, res);
+    if (!access) return;
+
+    const targetId = req.params.id;
+    if (!targetId?.trim()) {
+      return res.status(400).json({ error: "Staff ID is required" });
+    }
+
+    const removed = await deactivateStaffMember(
+      targetId.trim(),
+      access.venueId,
+      access.organisationId,
+      access.staffAccountId,
+    );
+
+    if (!removed) {
+      return res.status(404).json({ error: "Staff member not found or already inactive" });
+    }
+
     return res.json({ message: "Staff member removed successfully" });
   } catch (err) {
     console.error("Remove staff error:", err);
-    return res.status(500).json({ error: err.message || "Failed to remove staff member" });
+    return res.status(err.status || 500).json({ error: err.message || "Failed to remove staff member" });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────
+// PUT /staff/:id/role
+// ─────────────────────────────────────────────────────────────
+/**
+ * Changes a staff member's role assignment.
+ */
+export const putStaffRole = async (req, res) => {
+  try {
+    const access = await resolve(req, res);
+    if (!access) return;
+
+    const targetStaffAccountId = req.params.id;
+    const { roleId } = req.body || {};
+
+    const result = await changeStaffRole(
+      targetStaffAccountId,
+      roleId,
+      access.venueId,
+      access.organisationId,
+      access,
+    );
+
+    return res.json({ message: "Staff role updated successfully", ...result });
+  } catch (err) {
+    console.error("Change staff role error:", err);
+    return res.status(err.status || 500).json({ error: err.message || "Failed to change staff role" });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────
+// PATCH /staff/:id/status
+// ─────────────────────────────────────────────────────────────
+/**
+ * Toggles a staff account's active status.
+ */
+export const patchStaffStatus = async (req, res) => {
+  try {
+    const access = await resolve(req, res);
+    if (!access) return;
+
+    const targetStaffAccountId = req.params.id;
+    const { active } = req.body || {};
+
+    if (typeof active !== "boolean") {
+      return res.status(400).json({ error: "'active' boolean is required in request body" });
+    }
+
+    const result = await setStaffActiveStatus(
+      targetStaffAccountId,
+      active,
+      access.venueId,
+      access.organisationId,
+      access,
+    );
+
+    return res.json({ message: `Staff account ${active ? "activated" : "deactivated"}`, ...result });
+  } catch (err) {
+    console.error("Set staff status error:", err);
+    return res.status(err.status || 500).json({ error: err.message || "Failed to update staff status" });
   }
 };

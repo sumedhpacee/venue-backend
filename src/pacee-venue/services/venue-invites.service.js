@@ -22,6 +22,7 @@ import {
 } from "./venue-email.service.js";
 import {
   invalidateVenueAccessCache,
+  resolveVenueAccess,
 } from "./venue-access.service.js";
 import { invalidateStaffVenuesCache } from "./venue-bootstrap.service.js";
 import {
@@ -215,7 +216,7 @@ export const createInvite = async (
     });
   }
 
-let firebaseUser = await getFirebaseUserByEmail(normalizedEmail);
+  let firebaseUser = await getFirebaseUserByEmail(normalizedEmail);
   let createdFirebase = false;
   let emailTempPassword = null;
   let setupLink = null;
@@ -225,17 +226,32 @@ let firebaseUser = await getFirebaseUserByEmail(normalizedEmail);
   try {
     if (!firebaseUser) {
       const bootstrapPassword = generateTempPassword();
-      firebaseUser = await createFirebaseUser({
-        email: normalizedEmail,
-        password: bootstrapPassword,
-        displayName: displayName || undefined,
-      });
-      createdFirebase = true;
-      if (credentialMode === "temp_password") {
-        emailTempPassword = bootstrapPassword;
-      } else {
-        const continueUrl = `${getVenueAppUrl()}/login?email=${encodeURIComponent(normalizedEmail)}`;
-        setupLink = await generatePasswordSetupLink(normalizedEmail, continueUrl);
+      try {
+        firebaseUser = await createFirebaseUser({
+          email: normalizedEmail,
+          password: bootstrapPassword,
+          displayName: displayName || undefined,
+        });
+        createdFirebase = true;
+      } catch (fbErr) {
+        if (
+          fbErr?.code === "auth/email-already-exists" ||
+          fbErr?.code === "auth/email-already-in-use" ||
+          fbErr?.message?.includes("already exists")
+        ) {
+          firebaseUser = await getFirebaseUserByEmail(normalizedEmail);
+        } else {
+          throw fbErr;
+        }
+      }
+
+      if (createdFirebase) {
+        if (credentialMode === "temp_password") {
+          emailTempPassword = bootstrapPassword;
+        } else {
+          const continueUrl = `${getVenueAppUrl()}/login?email=${encodeURIComponent(normalizedEmail)}`;
+          setupLink = await generatePasswordSetupLink(normalizedEmail, continueUrl);
+        }
       }
     } else {
       // Existing Firebase account: keep their password; do not issue a reset/setup link.
@@ -259,11 +275,14 @@ let firebaseUser = await getFirebaseUserByEmail(normalizedEmail);
       `;
     }
 
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+
     const rows = await venueDb`
       INSERT INTO staff_invites (
         organisation_id, venue_id, email, phone, role_id,
         status, expires_at, created_at,
-        invited_by_staff_account_id, display_name, email_status
+        invited_by_staff_account_id, display_name, email_status, token_hash
       )
       VALUES (
         ${organisationId},
@@ -276,7 +295,8 @@ let firebaseUser = await getFirebaseUserByEmail(normalizedEmail);
         NOW(),
         ${access.staffAccountId},
         ${displayName?.trim() || null},
-        'pending'
+        'pending',
+        ${tokenHash}
       )
       RETURNING id, email, phone, status, expires_at, venue_id, role_id, created_at,
                 display_name, email_status, email_last_error, invited_by_staff_account_id;
@@ -294,6 +314,7 @@ let firebaseUser = await getFirebaseUserByEmail(normalizedEmail);
       roleName: role.name,
       permissionKeys,
       inviteId: inviteRow.id,
+      inviteToken: rawToken,
       setupLink: !emailTempPassword ? setupLink : null,
       tempPassword: emailTempPassword,
       isExistingUser,
@@ -333,6 +354,8 @@ let firebaseUser = await getFirebaseUserByEmail(normalizedEmail);
       }),
       emailSent: mail.sent,
       emailMode: mail.mode,
+      emailError: mail.sent ? null : mail.error,
+      inviteUrl: `${getVenueAppUrl()}/login?email=${encodeURIComponent(normalizedEmail)}&inviteId=${encodeURIComponent(inviteRow.id)}&token=${encodeURIComponent(rawToken)}`,
       provisioned: true,
       existingUser: isExistingUser,
       createdFirebase,
@@ -400,6 +423,18 @@ export const resendInvite = async (inviteId, organisationId, access) => {
   const permissionKeys = await getRolePermissions(invite.role_id);
   const { orgName, venueName } = await getOrgAndVenueNames(organisationId, invite.venue_id);
 
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+
+  await venueDb`
+    UPDATE staff_invites
+    SET
+      token_hash = ${tokenHash},
+      expires_at = NOW() + (${INVITE_DAYS} * INTERVAL '1 day'),
+      email_status = 'pending'
+    WHERE id = ${invite.id};
+  `;
+
   const mail = await sendStaffOnboardingEmail({
     to: invite.email,
     displayName: invite.display_name || staff.display_name,
@@ -408,10 +443,11 @@ export const resendInvite = async (inviteId, organisationId, access) => {
     roleName: invite.role_name,
     permissionKeys,
     inviteId: invite.id,
+    inviteToken: rawToken,
     setupLink,
     tempPassword,
     isExistingUser: !staff.must_change_password && !tempPassword,
-    expiresAt: invite.expires_at ? String(invite.expires_at) : null,
+    expiresAt: new Date(Date.now() + INVITE_DAYS * 86400000).toISOString(),
   });
 
   await venueDb`
@@ -440,6 +476,8 @@ export const resendInvite = async (inviteId, organisationId, access) => {
     }),
     emailSent: mail.sent,
     emailMode: mail.mode,
+    emailError: mail.sent ? null : mail.error,
+    inviteUrl: `${getVenueAppUrl()}/login?email=${encodeURIComponent(invite.email)}&inviteId=${encodeURIComponent(invite.id)}&token=${encodeURIComponent(rawToken)}`,
   };
 };
 
@@ -501,7 +539,7 @@ export const revokeInvite = async (inviteId, organisationId, access) => {
 /**
  * Accept invite — creates active assignment. Does NOT clear must_change_password.
  */
-export const acceptInvite = async ({ inviteId, firebaseUid, firebaseEmail, displayName }) => {
+export const acceptInvite = async ({ inviteId, token, firebaseUid, firebaseEmail, displayName }) => {
   if (!firebaseUid || !firebaseEmail) {
     throw Object.assign(new Error("Authenticated email is required to accept an invite"), {
       status: 400,
@@ -543,6 +581,21 @@ export const acceptInvite = async ({ inviteId, firebaseUid, firebaseEmail, displ
     throw Object.assign(new Error("Invite email does not match authenticated user"), {
       status: 403,
     });
+  }
+
+  // Cryptographic token validation if token_hash exists on invite
+  if (invite.token_hash) {
+    if (!token?.trim()) {
+      throw Object.assign(new Error("Invitation token is required to accept this invite"), {
+        status: 400,
+      });
+    }
+    const incomingHash = crypto.createHash("sha256").update(token.trim()).digest("hex");
+    if (incomingHash !== invite.token_hash) {
+      throw Object.assign(new Error("Invalid or mismatched invitation token"), {
+        status: 403,
+      });
+    }
   }
 
   const roleOk = await venueDb`
@@ -700,6 +753,26 @@ export const getStaffMe = async (staffAccountId, firebaseEmail) => {
     throw Object.assign(new Error("Staff account not found"), { status: 404 });
   }
 
+  const assignmentRows = await venueDb`
+    SELECT sa.venue_id, sa.organisation_id, sa.role_id, r.name AS role_name
+    FROM staff_assignments sa
+    JOIN roles r ON r.id = sa.role_id
+    WHERE sa.staff_account_id = ${staffAccountId}
+      AND sa.active = true
+      AND (sa.ends_at IS NULL OR sa.ends_at > NOW())
+    ORDER BY sa.created_at DESC
+    LIMIT 1;
+  `;
+
+  let access = null;
+  if (assignmentRows[0]?.venue_id) {
+    try {
+      access = await resolveVenueAccess(staffAccountId, null, assignmentRows[0].venue_id);
+    } catch {
+      /* fallback to assignment snapshot */
+    }
+  }
+
   const pendingInvites = firebaseEmail
     ? await venueDb`
         SELECT i.id, i.organisation_id, i.venue_id, i.role_id, i.status, i.expires_at,
@@ -722,6 +795,11 @@ export const getStaffMe = async (staffAccountId, firebaseEmail) => {
     phone: account[0].phone,
     status: account[0].status,
     mustChangePassword: Boolean(account[0].must_change_password),
+    role: access?.role || assignmentRows[0]?.role_name || null,
+    roleId: access?.roleId || assignmentRows[0]?.role_id || null,
+    permissions: access?.permissions || [],
+    venueId: access?.venueId || assignmentRows[0]?.venue_id || null,
+    organisationId: access?.organisationId || assignmentRows[0]?.organisation_id || null,
     pendingInvites: pendingInvites.map((i) => ({
       id: i.id,
       organisationId: i.organisation_id,
@@ -750,15 +828,14 @@ export const listRbacStaffDirectory = async (organisationId, venueId) => {
       r.name AS role_name,
       sa.active,
       sa.starts_at,
+      sa.ends_at,
       sa.created_at
     FROM staff_assignments sa
     JOIN staff_accounts a ON a.id = sa.staff_account_id
     JOIN roles r ON r.id = sa.role_id
     WHERE sa.organisation_id = ${organisationId}
       AND sa.venue_id = ${venueId}
-      AND sa.active = true
-      AND (sa.ends_at IS NULL OR sa.ends_at > NOW())
-    ORDER BY a.display_name NULLS LAST, a.email, sa.created_at ASC NULLS LAST, sa.id ASC;
+    ORDER BY sa.active DESC, a.display_name NULLS LAST, a.email, sa.created_at ASC NULLS LAST, sa.id ASC;
   `;
 
   return mapRbacDirectoryRows(rows);

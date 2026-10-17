@@ -88,6 +88,7 @@ export const sendStaffOnboardingEmail = async ({
   roleName,
   permissionKeys,
   inviteId,
+  inviteToken,
   setupLink,
   tempPassword,
   isExistingUser,
@@ -96,9 +97,11 @@ export const sendStaffOnboardingEmail = async ({
   const sections = groupPermissionsForEmail(permissionKeys || []);
   const loginUrl = `${APP_URL}/login?email=${encodeURIComponent(to)}${
     inviteId ? `&inviteId=${encodeURIComponent(inviteId)}` : ""
-  }`;
+  }${inviteToken ? `&token=${encodeURIComponent(inviteToken)}` : ""}`;
   const acceptUrl = inviteId
-    ? `${APP_URL}/accept-invite?inviteId=${encodeURIComponent(inviteId)}`
+    ? `${APP_URL}/accept-invite?inviteId=${encodeURIComponent(inviteId)}${
+        inviteToken ? `&token=${encodeURIComponent(inviteToken)}` : ""
+      }`
     : loginUrl;
 
   const responsibilitiesHtml = sections.length
@@ -170,4 +173,90 @@ export const sendStaffOnboardingEmail = async ({
     });
   }
   return result;
+};
+
+/**
+ * Send notification when a staff member's role is updated.
+ */
+export const sendRoleChangedEmail = async ({
+  to,
+  displayName,
+  orgName,
+  venueName,
+  oldRoleName,
+  newRoleName,
+  permissionKeys = [],
+}) => {
+  if (!to) return { sent: false, mode: "none" };
+  const sections = groupPermissionsForEmail(permissionKeys);
+  const subject = `Your role at ${venueName || orgName || "VenueOS"} has been updated`;
+  const responsibilitiesHtml = sections
+    .map(
+      (s) => `
+        <div style="margin-bottom: 8px;">
+          <strong>${s.module}</strong>
+          <ul style="margin: 4px 0 0 16px; padding: 0;">
+            ${s.actions.map((a) => `<li>${a}</li>`).join("")}
+          </ul>
+        </div>
+      `,
+    )
+    .join("");
+
+  const html = `
+    <div style="font-family: sans-serif; line-height: 1.5; color: #111;">
+      <h2>Role update notice</h2>
+      <p>Hi ${displayName || "there"},</p>
+      <p>Your role at <strong>${venueName || orgName || "the venue"}</strong> has been updated from <strong>${oldRoleName || "your previous role"}</strong> to <strong>${newRoleName}</strong>.</p>
+      <h3>Your updated responsibilities</h3>
+      ${responsibilitiesHtml}
+      <p><a href="${APP_URL}/staff">View your dashboard</a></p>
+    </div>
+  `;
+
+  const text = [
+    `Role update notice`,
+    `Hi ${displayName || "there"},`,
+    `Your role at ${venueName || orgName || "the venue"} has been updated from ${oldRoleName || "previous"} to ${newRoleName}.`,
+    `Updated responsibilities:`,
+    ...sections.flatMap((s) => [`[${s.module}]`, ...s.actions.map((a) => `- ${a}`)]),
+    `View dashboard: ${APP_URL}/staff`,
+  ].join("\n");
+
+  return sendEmail({ to, subject, html, text });
+};
+
+/**
+ * Send notification when a staff account is activated or deactivated.
+ */
+export const sendStaffStatusEmail = async ({
+  to,
+  displayName,
+  orgName,
+  venueName,
+  status,
+}) => {
+  if (!to) return { sent: false, mode: "none" };
+  const isActive = status === "active";
+  const subject = `Your staff access at ${venueName || orgName || "VenueOS"} is now ${isActive ? "active" : "deactivated"}`;
+  const html = `
+    <div style="font-family: sans-serif; line-height: 1.5; color: #111;">
+      <h2>Staff access update</h2>
+      <p>Hi ${displayName || "there"},</p>
+      <p>Your staff access at <strong>${venueName || orgName || "the venue"}</strong> has been <strong>${isActive ? "reactivated" : "deactivated"}</strong>.</p>
+      ${
+        isActive
+          ? `<p><a href="${APP_URL}/login">Sign in to your account</a></p>`
+          : `<p>If you believe this is in error, please contact your organisation administrator.</p>`
+      }
+    </div>
+  `;
+
+  const text = [
+    `Staff access update`,
+    `Hi ${displayName || "there"},`,
+    `Your staff access at ${venueName || orgName || "the venue"} has been ${isActive ? "reactivated" : "deactivated"}.`,
+  ].join("\n");
+
+  return sendEmail({ to, subject, html, text });
 };

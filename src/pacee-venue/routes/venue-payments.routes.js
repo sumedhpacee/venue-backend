@@ -11,6 +11,8 @@ import {
   postPaymentAllocation,
   patchPaymentDetails,
   getSinglePayment,
+  createRazorpayOrder,
+  verifyRazorpayPayment,
 } from "../controllers/venue-payments.controller.js";
 
 const router = express.Router();
@@ -29,6 +31,11 @@ router.patch(
   requirePermission("payments.read", "payments.allocate"),
   patchPaymentDetails
 );
+
+// ── Razorpay checkout ─────────────────────────────────────────
+router.post("/razorpay/order",  requirePermission("payments.allocate"), createRazorpayOrder);
+router.post("/razorpay/verify", requirePermission("payments.allocate"), verifyRazorpayPayment);
+
 router.get("/:paymentId", requirePermission("payments.read"), getSinglePayment);
 
 export default router;

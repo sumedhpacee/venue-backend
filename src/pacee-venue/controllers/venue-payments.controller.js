@@ -14,6 +14,8 @@ import {
   listBookingPayments,
   requestRefund,
 } from "../services/venue-payments.service.js";
+import crypto from "crypto";
+import { getRazorpayClient } from "../../config/razorpay.js";
 
 const resolve = (req, res) => {
   if (!req.venueAccess) {
@@ -134,6 +136,103 @@ export const createRefund = async (req, res) => {
     const refund = await requestRefund(req.params.bookingId, access.venueId, amount, reason);
     return res.status(201).json({ refund });
   } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+/* ── Razorpay checkout helpers ──────────────────────────────────── */
+
+/**
+ * POST /api/v1/venue-dashboard/payments/razorpay/order
+ * Body: { amount (INR rupees), currency?, receipt?, bookingId? }
+ * Creates a Razorpay order and returns the order ID for the checkout popup.
+ */
+export const createRazorpayOrder = async (req, res) => {
+  try {
+    const access = resolve(req, res); if (!access) return;
+    const { amount, currency = "INR", receipt, bookingId } = req.body || {};
+    if (!amount || Number(amount) <= 0) {
+      return res.status(400).json({ error: "amount (in rupees) is required" });
+    }
+
+    const rzp = getRazorpayClient();
+    const amountPaise = Math.round(Number(amount) * 100); // convert ₹ → paise
+    const orderReceipt = receipt || `venue_${access.venueId}_${Date.now()}`;
+
+    const order = await rzp.orders.create({
+      amount: amountPaise,
+      currency,
+      receipt: orderReceipt,
+      notes: {
+        venueId:   String(access.venueId),
+        bookingId: bookingId ? String(bookingId) : "",
+      },
+    });
+
+    return res.json({
+      order: {
+        id:       order.id,
+        amount:   order.amount,
+        currency: order.currency,
+        receipt:  order.receipt,
+      },
+    });
+  } catch (err) {
+    console.error("Razorpay createOrder error:", err.message);
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+/**
+ * POST /api/v1/venue-dashboard/payments/razorpay/verify
+ * Body: { razorpay_order_id, razorpay_payment_id, razorpay_signature, bookingId? }
+ * Verifies the Razorpay HMAC signature, then records the payment in the DB.
+ */
+export const verifyRazorpayPayment = async (req, res) => {
+  try {
+    const access = resolve(req, res); if (!access) return;
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, bookingId } = req.body || {};
+
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ error: "razorpay_order_id, razorpay_payment_id and razorpay_signature are required" });
+    }
+
+    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+    if (!keySecret) {
+      return res.status(500).json({ error: "Razorpay not configured on server" });
+    }
+
+    // Verify HMAC-SHA256 signature
+    const body     = `${razorpay_order_id}|${razorpay_payment_id}`;
+    const expected = crypto.createHmac("sha256", keySecret).update(body).digest("hex");
+    const actual   = Buffer.from(String(razorpay_signature), "hex");
+    const exp      = Buffer.from(expected, "hex");
+
+    if (actual.length !== exp.length || !crypto.timingSafeEqual(actual, exp)) {
+      return res.status(400).json({ error: "Payment signature verification failed" });
+    }
+
+    // Fetch the order amount from Razorpay to record the correct value
+    let amountRupees = 0;
+    try {
+      const rzp   = getRazorpayClient();
+      const order = await rzp.orders.fetch(razorpay_order_id);
+      amountRupees = Number(order.amount) / 100; // paise → ₹
+    } catch { /* non-fatal — record with 0 amount so it's visible in DB */ }
+
+    // Persist to venue payments table
+    const payment = await createVenuePayment(access.venueId, req.staffAccountId, {
+      customerName:  "Razorpay Customer",
+      bookingId:     bookingId || null,
+      amount:        amountRupees,
+      paymentMethod: "UPI",
+      reference:     razorpay_payment_id,
+      notes:         `Razorpay order: ${razorpay_order_id}`,
+    });
+
+    return res.json({ success: true, payment });
+  } catch (err) {
+    console.error("Razorpay verify error:", err.message);
     return res.status(err.status || 500).json({ error: err.message });
   }
 };

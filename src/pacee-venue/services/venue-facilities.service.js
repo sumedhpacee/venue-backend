@@ -11,90 +11,200 @@ import { venueDb } from "../../config/db-venue.js";
 
 export const getVenueFacilities = async (venueId) => {
   const rows = await venueDb`
-    SELECT id, name, description, status, sport_id, created_at, updated_at
-    FROM   facilities
-    WHERE  venue_id = ${venueId}
-      AND  status  != 'archived'
-    ORDER  BY name ASC;
+    SELECT 
+      f.id, f.venue_id, f.sport_id, f.name, f.facility_type, f.environment,
+      f.capacity, f.status, f.base_price, f.description, f.created_at, f.updated_at,
+      s.name AS sport_name
+    FROM   facilities f
+    LEFT JOIN sports s ON s.id = f.sport_id
+    WHERE  f.venue_id = ${venueId}
+      AND  f.status  != 'archived'
+    ORDER  BY f.created_at DESC, f.name ASC;
   `;
   return rows.map((r) => ({
-    id:          r.id,
-    name:        r.name,
-    description: r.description,
-    status:      r.status,
-    sportId:     r.sport_id,
-    createdAt:   r.created_at,
+    id: r.id,
+    venueId: r.venue_id,
+    name: r.name,
+    description: r.description || "",
+    status: r.status,
+    sportId: r.sport_id,
+    sportName: r.sport_name || "Multi-sport",
+    facilityType: r.facility_type || "Court",
+    environment: r.environment || "Indoor",
+    capacity: r.capacity != null ? Number(r.capacity) : 4,
+    basePrice: r.base_price != null ? Number(r.base_price) : 500,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
   }));
 };
 
-export const createFacility = async (venueId, { name, description, sportId }) => {
-  if (!sportId) {
-    throw Object.assign(new Error("sportId is required"), { status: 400 });
+async function resolveSportId(venueId, { sportId, sport, sportName }) {
+  let resolvedId = sportId ? Number(sportId) : null;
+
+  // 1. If sport name passed (e.g. "Badminton", "Football", "Cricket", "Tennis")
+  const targetName = (sportName || sport || "").trim();
+  if (!resolvedId && targetName) {
+    const matchedSport = await venueDb`
+      SELECT id FROM sports 
+      WHERE LOWER(name) = LOWER(${targetName})
+      LIMIT 1;
+    `;
+    if (matchedSport[0]) {
+      resolvedId = matchedSport[0].id;
+    }
   }
 
-  const sport = await venueDb`
-    SELECT 1 FROM venue_sports
-    WHERE venue_id = ${venueId} AND sport_id = ${sportId}
-    LIMIT 1;
-  `;
-  if (!sport[0]) {
-    throw Object.assign(new Error("sportId must belong to this venue (venue_sports)"), { status: 400 });
+  // 2. If still not resolved, check venue's existing venue_sports
+  if (!resolvedId) {
+    const venueSport = await venueDb`
+      SELECT sport_id FROM venue_sports
+      WHERE venue_id = ${venueId}
+      LIMIT 1;
+    `;
+    if (venueSport[0]) {
+      resolvedId = venueSport[0].sport_id;
+    }
   }
+
+  // 3. Fallback to first sport in DB or 1
+  if (!resolvedId) {
+    const firstSport = await venueDb`SELECT id FROM sports ORDER BY id ASC LIMIT 1;`;
+    resolvedId = firstSport[0]?.id || 1;
+  }
+
+  // Ensure venue_sports mapping exists so queries remain consistent
+  try {
+    const exists = await venueDb`
+      SELECT 1 FROM venue_sports WHERE venue_id = ${venueId} AND sport_id = ${resolvedId} LIMIT 1;
+    `;
+    if (!exists[0]) {
+      await venueDb`
+        INSERT INTO venue_sports (venue_id, sport_id) VALUES (${venueId}, ${resolvedId});
+      `;
+    }
+  } catch {
+    // Ignore duplicate key error if concurrent
+  }
+
+  return resolvedId;
+}
+
+export const createFacility = async (venueId, {
+  name,
+  description,
+  sportId,
+  sport,
+  sportName,
+  facilityType,
+  environment,
+  capacity,
+  basePrice,
+  status = "active",
+}) => {
+  const finalSportId = await resolveSportId(venueId, { sportId, sport, sportName });
+
+  const normStatus = (status === "Open" || status === "active") ? "active" : "inactive";
+  const normType = facilityType || "Court";
+  const normEnv = environment ? String(environment).toLowerCase() : "indoor";
+  const normCap = capacity != null && !isNaN(Number(capacity)) ? Number(capacity) : 4;
+  const normPrice = basePrice != null && !isNaN(Number(basePrice)) ? Number(basePrice) : 500;
 
   const rows = await venueDb`
-    INSERT INTO facilities (venue_id, sport_id, name, description, status, created_at, updated_at)
-    VALUES (${venueId}, ${sportId}, ${name}, ${description ?? null}, 'active', NOW(), NOW())
-    RETURNING id, name, description, status, sport_id, created_at;
+    INSERT INTO facilities (
+      venue_id, sport_id, name, description, status,
+      facility_type, environment, capacity, base_price,
+      created_at, updated_at
+    )
+    VALUES (
+      ${venueId}, ${finalSportId}, ${name}, ${description ?? null}, ${normStatus},
+      ${normType}, ${normEnv}, ${normCap}, ${normPrice},
+      NOW(), NOW()
+    )
+    RETURNING id, venue_id, sport_id, name, description, status, facility_type, environment, capacity, base_price, created_at, updated_at;
   `;
   const r = rows[0];
+
+  const sportInfo = await venueDb`SELECT name FROM sports WHERE id = ${finalSportId} LIMIT 1;`;
+
   return {
-    id:          r.id,
-    name:        r.name,
+    id: r.id,
+    venueId: r.venue_id,
+    name: r.name,
     description: r.description,
-    status:      r.status,
-    sportId:     r.sport_id,
-    createdAt:   r.created_at,
+    status: r.status,
+    sportId: r.sport_id,
+    sportName: sportInfo[0]?.name || sportName || "Sport",
+    facilityType: r.facility_type,
+    environment: r.environment,
+    capacity: r.capacity != null ? Number(r.capacity) : 4,
+    basePrice: r.base_price != null ? Number(r.base_price) : 500,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
   };
 };
 
-export const updateFacility = async (facilityId, venueId, { name, description, status, sportId }) => {
-  const VALID_STATUSES = ["active", "inactive", "archived"];
-  if (status && !VALID_STATUSES.includes(status)) {
-    throw Object.assign(new Error(`status must be one of: ${VALID_STATUSES.join(", ")}`), { status: 400 });
+export const updateFacility = async (facilityId, venueId, {
+  name,
+  description,
+  status,
+  sportId,
+  sport,
+  sportName,
+  facilityType,
+  environment,
+  capacity,
+  basePrice,
+}) => {
+  let finalSportId = undefined;
+  if (sportId != null || sport != null || sportName != null) {
+    finalSportId = await resolveSportId(venueId, { sportId, sport, sportName });
   }
 
-  if (sportId != null) {
-    const sport = await venueDb`
-      SELECT 1 FROM venue_sports
-      WHERE venue_id = ${venueId} AND sport_id = ${sportId}
-      LIMIT 1;
-    `;
-    if (!sport[0]) {
-      throw Object.assign(new Error("sportId must belong to this venue (venue_sports)"), { status: 400 });
-    }
+  let dbStatus = undefined;
+  if (status) {
+    const s = String(status).toLowerCase();
+    dbStatus = (s === "open" || s === "active") ? "active" : (s === "closed" || s === "inactive") ? "inactive" : s === "archived" ? "archived" : "inactive";
   }
+
+  const normCap = capacity != null && !isNaN(Number(capacity)) ? Number(capacity) : undefined;
+  const normPrice = basePrice != null && !isNaN(Number(basePrice)) ? Number(basePrice) : undefined;
+  const normEnv = environment ? String(environment).toLowerCase() : undefined;
 
   const rows = await venueDb`
     UPDATE facilities
     SET
-      name        = COALESCE(${name        ?? null}, name),
-      description = COALESCE(${description ?? null}, description),
-      status      = COALESCE(${status      ?? null}, status),
-      sport_id    = COALESCE(${sportId     ?? null}, sport_id),
-      updated_at  = NOW()
+      name          = COALESCE(${name ?? null}, name),
+      description   = COALESCE(${description ?? null}, description),
+      status        = COALESCE(${dbStatus ?? null}, status),
+      sport_id      = COALESCE(${finalSportId ?? null}, sport_id),
+      facility_type = COALESCE(${facilityType ?? null}, facility_type),
+      environment   = COALESCE(${normEnv ?? null}, environment),
+      capacity      = COALESCE(${normCap ?? null}, capacity),
+      base_price    = COALESCE(${normPrice ?? null}, base_price),
+      updated_at    = NOW()
     WHERE  id       = ${facilityId}
       AND  venue_id = ${venueId}
-    RETURNING id, name, description, status, sport_id, created_at;
+    RETURNING id, venue_id, sport_id, name, description, status, facility_type, environment, capacity, base_price, created_at, updated_at;
   `;
   if (!rows[0]) return null;
   const r = rows[0];
+
+  const sportInfo = await venueDb`SELECT name FROM sports WHERE id = ${r.sport_id} LIMIT 1;`;
+
   return {
-    id:          r.id,
-    name:        r.name,
+    id: r.id,
+    venueId: r.venue_id,
+    name: r.name,
     description: r.description,
-    status:      r.status,
-    sportId:     r.sport_id,
-    createdAt:   r.created_at,
+    status: r.status,
+    sportId: r.sport_id,
+    sportName: sportInfo[0]?.name || "Sport",
+    facilityType: r.facility_type,
+    environment: r.environment,
+    capacity: r.capacity != null ? Number(r.capacity) : 4,
+    basePrice: r.base_price != null ? Number(r.base_price) : 500,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
   };
 };
 
@@ -130,12 +240,12 @@ export const getFacilityAllocations = async (facilityId, venueId, date) => {
     ORDER  BY fa.starts_at ASC;
   `;
   return rows.map((r) => ({
-    id:        r.id,
-    kind:      r.kind,
-    status:    r.status,
+    id: r.id,
+    kind: r.kind,
+    status: r.status,
     bookingId: r.booking_id,
-    startsAt:  r.starts_at,
-    endsAt:    r.ends_at,
+    startsAt: r.starts_at,
+    endsAt: r.ends_at,
   }));
 };
 
@@ -181,12 +291,12 @@ export const createFacilityAllocation = async (facilityId, venueId, { kind, book
     `;
     const r = rows[0];
     return {
-      id:        r.id,
-      kind:      r.kind,
-      status:    r.status,
+      id: r.id,
+      kind: r.kind,
+      status: r.status,
       bookingId: r.booking_id,
-      startsAt:  r.starts_at,
-      endsAt:    r.ends_at,
+      startsAt: r.starts_at,
+      endsAt: r.ends_at,
     };
   } catch (err) {
     if (err.code === "23P01" || (err.message && err.message.includes("exclusion"))) {

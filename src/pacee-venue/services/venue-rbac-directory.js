@@ -22,6 +22,17 @@ export const mapRbacDirectoryRows = (rows) => {
       byAccount.set(accountId, { row: r, createdAt });
       continue;
     }
+    // Prefer active assignment over inactive
+    const prevIsActive = prev.row.active !== false && (prev.row.ends_at == null || new Date(prev.row.ends_at) > new Date());
+    const currIsActive = r.active !== false && (r.ends_at == null || new Date(r.ends_at) > new Date());
+    if (currIsActive && !prevIsActive) {
+      byAccount.set(accountId, { row: r, createdAt });
+      continue;
+    }
+    if (!currIsActive && prevIsActive) {
+      continue;
+    }
+
     const prevCreated = prev.createdAt;
     const preferNew =
       createdAt < prevCreated ||
@@ -32,18 +43,25 @@ export const mapRbacDirectoryRows = (rows) => {
     }
   }
 
-  return [...byAccount.values()].map(({ row: r }) => ({
-    id: r.id,
-    assignmentId: r.assignment_id,
-    name: r.display_name || r.email || "Staff",
-    email: r.email,
-    phone: r.phone,
-    role: r.role_name,
-    roleId: r.role_id,
-    status: r.status === "active" ? "Active" : r.status,
-    mustChangePassword: Boolean(r.must_change_password),
-    access: "This venue",
-  }));
+  return [...byAccount.values()].map(({ row: r }) => {
+    const isAssignActive = r.active !== false && (r.ends_at == null || new Date(r.ends_at) > new Date());
+    const isAccActive = r.status == null || r.status === "active";
+    const isActive = isAssignActive && isAccActive;
+
+    return {
+      id: r.id,
+      assignmentId: r.assignment_id,
+      name: r.display_name || r.email || "Staff",
+      email: r.email,
+      phone: r.phone,
+      role: r.role_name,
+      roleId: r.role_id,
+      status: isActive ? "Active" : "Inactive",
+      active: isActive,
+      mustChangePassword: Boolean(r.must_change_password),
+      access: "This venue",
+    };
+  });
 };
 
 /**

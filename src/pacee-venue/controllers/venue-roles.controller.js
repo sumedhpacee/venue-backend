@@ -10,10 +10,18 @@ import { hasPermission } from "../services/venue-access.service.js";
 
 export const getRoles = async (req, res) => {
   try {
-    const roles = await listRoles(req.venueAccess.organisationId);
+    const canManageRoles = hasPermission(req.venueAccess, "roles.manage");
+    const canReadRoles = canManageRoles || hasPermission(req.venueAccess, "staff.read");
+
+    const roles = canReadRoles
+      ? await listRoles(req.venueAccess.organisationId)
+      : [];
+
     return res.json({
       roles,
-      canManageRoles: hasPermission(req.venueAccess, "roles.manage"),
+      canManageRoles,
+      role: req.venueAccess.role,
+      roleId: req.venueAccess.roleId,
       myPermissions: req.venueAccess.permissions || [],
     });
   } catch (err) {

@@ -20,7 +20,7 @@ import {
   cancelFacilityAllocation,
 } from "../services/venue-facilities.service.js";
 import { writeAuditEvent } from "../services/venue-audit.service.js";
-
+import { venueDb } from "../../config/db-venue.js";
 
 const resolve = (req, res) => {
   if (!req.venueAccess) {
@@ -30,12 +30,55 @@ const resolve = (req, res) => {
   return req.venueAccess;
 };
 
+const getStaffAndOrg = async (access, req) => {
+  let staffAccountId = access?.staffAccountId || req?.staffAccountId || null;
+  let organisationId = access?.organisationId || null;
+
+  if (!organisationId && access?.venueId) {
+    try {
+      const v = await venueDb`SELECT organisation_id FROM venues WHERE id = ${access.venueId} LIMIT 1`;
+      if (v[0]?.organisation_id) organisationId = v[0].organisation_id;
+    } catch {}
+  }
+
+  if ((!staffAccountId || !organisationId) && access?.venueId) {
+    try {
+      const a = await venueDb`
+        SELECT staff_account_id, organisation_id 
+        FROM staff_assignments 
+        WHERE venue_id = ${access.venueId} AND active = true 
+        ORDER BY created_at DESC 
+        LIMIT 1
+      `;
+      if (a[0]) {
+        if (!staffAccountId) staffAccountId = a[0].staff_account_id;
+        if (!organisationId) organisationId = a[0].organisation_id;
+      }
+    } catch {}
+  }
+
+  if (!staffAccountId && organisationId) {
+    try {
+      const s = await venueDb`
+        SELECT staff_account_id 
+        FROM staff_assignments 
+        WHERE organisation_id = ${organisationId} 
+        LIMIT 1
+      `;
+      if (s[0]) staffAccountId = s[0].staff_account_id;
+    } catch {}
+  }
+
+  return { staffAccountId, organisationId };
+};
+
 export const listFacilities = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
     const facilities = await getVenueFacilities(access.venueId);
     return res.json({ facilities });
   } catch (err) {
+    console.error("listFacilities error:", err);
     return res.status(err.status || 500).json({ error: err.message });
   }
 };
@@ -43,29 +86,56 @@ export const listFacilities = async (req, res) => {
 export const addFacility = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
-    const { name, description, sportId } = req.body;
+    const {
+      name,
+      description,
+      sportId,
+      sport,
+      sportName,
+      facilityType,
+      environment,
+      capacity,
+      basePrice,
+      status,
+    } = req.body;
     if (!name?.trim()) return res.status(400).json({ error: "Facility name is required" });
-    if (sportId == null) return res.status(400).json({ error: "sportId is required" });
+
     const facility = await createFacility(access.venueId, {
       name: name.trim(),
       description,
-      sportId: Number(sportId),
+      sportId: sportId != null ? Number(sportId) : undefined,
+      sport,
+      sportName,
+      facilityType,
+      environment,
+      capacity,
+      basePrice,
+      status,
     });
 
-    if (access.staffAccountId && access.organisationId) {
+    const { staffAccountId, organisationId } = await getStaffAndOrg(access, req);
+    if (staffAccountId && organisationId) {
       await writeAuditEvent({
-        staffAccountId: access.staffAccountId,
-        organisationId: access.organisationId,
+        staffAccountId,
+        organisationId,
         venueId: access.venueId,
         action: "facility.created",
         targetType: "facility",
         targetId: String(facility.id),
-        metadata: { name: facility.name, sportId },
+        metadata: {
+          name: facility.name,
+          sportId: facility.sportId,
+          sportName: facility.sportName,
+          facilityType: facility.facilityType,
+          capacity: facility.capacity,
+          basePrice: facility.basePrice,
+        },
       });
     }
 
     return res.status(201).json({ facility });
   } catch (err) {
+    console.error("addFacility error:", err);
     return res.status(err.status || 500).json({ error: err.message });
   }
 };
@@ -74,29 +144,54 @@ export const editFacility = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
     const facilityId = req.params.id;
-    const { name, description, status, sportId } = req.body;
+    const {
+      name,
+      description,
+      status,
+      sportId,
+      sport,
+      sportName,
+      facilityType,
+      environment,
+      capacity,
+      basePrice,
+    } = req.body;
+
     const facility = await updateFacility(facilityId, access.venueId, {
       name,
       description,
       status,
       sportId: sportId != null ? Number(sportId) : undefined,
+      sport,
+      sportName,
+      facilityType,
+      environment,
+      capacity,
+      basePrice,
     });
     if (!facility) return res.status(404).json({ error: "Facility not found" });
 
-    if (access.staffAccountId && access.organisationId) {
+    const { staffAccountId, organisationId } = await getStaffAndOrg(access, req);
+    if (staffAccountId && organisationId) {
       await writeAuditEvent({
-        staffAccountId: access.staffAccountId,
-        organisationId: access.organisationId,
+        staffAccountId,
+        organisationId,
         venueId: access.venueId,
         action: "facility.updated",
         targetType: "facility",
         targetId: String(facilityId),
-        metadata: { name, status },
+        metadata: {
+          name: facility.name,
+          status: facility.status,
+          sportName: facility.sportName,
+          basePrice: facility.basePrice,
+        },
       });
     }
 
     return res.json({ facility });
   } catch (err) {
+    console.error("editFacility error:", err);
     return res.status(err.status || 500).json({ error: err.message });
   }
 };
@@ -107,19 +202,22 @@ export const removeFacility = async (req, res) => {
     const facility = await deleteFacility(req.params.id, access.venueId);
     if (!facility) return res.status(404).json({ error: "Facility not found" });
 
-    if (access.staffAccountId && access.organisationId) {
+    const { staffAccountId, organisationId } = await getStaffAndOrg(access, req);
+    if (staffAccountId && organisationId) {
       await writeAuditEvent({
-        staffAccountId: access.staffAccountId,
-        organisationId: access.organisationId,
+        staffAccountId,
+        organisationId,
         venueId: access.venueId,
         action: "facility.archived",
         targetType: "facility",
         targetId: String(req.params.id),
+        metadata: { facilityId: req.params.id },
       });
     }
 
     return res.json({ message: "Facility removed", id: req.params.id });
   } catch (err) {
+    console.error("removeFacility error:", err);
     return res.status(err.status || 500).json({ error: err.message });
   }
 };

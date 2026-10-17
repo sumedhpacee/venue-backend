@@ -2,6 +2,7 @@
  * VenueOS RBAC middleware — load context + require permissions.
  */
 
+import { venueDb } from "../../config/db-venue.js";
 import { resolveVenueAccess, hasPermission } from "../services/venue-access.service.js";
 import { enforceMustChangePassword } from "./venue-must-change-password.middleware.js";
 
@@ -23,6 +24,16 @@ export const loadVenueAccess = async (req, res, next) => {
         const requestedVenue = req.headers["x-venue-id"] || req.query.venueId;
         const access = await resolveVenueAccess(req.staffAccountId, req.userId, requestedVenue);
         if (!access) {
+          // Verify if staff account was deactivated
+          const inactive = await venueDb`
+            SELECT 1 FROM staff_assignments
+            WHERE staff_account_id = ${req.staffAccountId}
+              AND (active = false OR (ends_at IS NOT NULL AND ends_at <= NOW()))
+            LIMIT 1;
+          `;
+          if (inactive[0]) {
+            return res.status(403).json({ error: "Staff account access has been deactivated" });
+          }
           return res.status(404).json({ error: "No venue found for this account." });
         }
         req.venueAccess = access;

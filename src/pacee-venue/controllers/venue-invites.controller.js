@@ -27,7 +27,8 @@ export const postInvite = async (req, res) => {
     );
     return res.status(201).json(result);
   } catch (err) {
-    return res.status(err.status || 500).json({ error: err.message });
+    console.error("[venue-invites.controller] postInvite error:", err);
+    return res.status(err.status || 500).json({ error: err.message, code: err.code });
   }
 };
 
@@ -63,8 +64,11 @@ export const postAcceptInvite = async (req, res) => {
     const inviteId = req.body?.inviteId || req.params.id;
     if (!inviteId) return res.status(400).json({ error: "inviteId is required" });
 
+    const token = req.body?.token || req.query?.token;
+
     const result = await acceptInvite({
       inviteId,
+      token,
       firebaseUid: req.firebaseUid,
       firebaseEmail: req.firebaseEmail,
       displayName: req.body?.displayName,
@@ -81,7 +85,14 @@ export const getMe = async (req, res) => {
       return res.status(403).json({ error: "VenueOS staff account required" });
     }
     const me = await getStaffMe(req.staffAccountId, req.firebaseEmail);
-    return res.json({ me });
+    return res.json({
+      me,
+      role: me.role,
+      roleId: me.roleId,
+      permissions: me.permissions,
+      venueId: me.venueId,
+      organisationId: me.organisationId,
+    });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
