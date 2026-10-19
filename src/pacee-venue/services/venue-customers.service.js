@@ -27,45 +27,45 @@ import { venueDb } from "../../config/db-venue.js";
  *  - VenueOS guest customers registered at this venue
  */
 export const listVenueCustomers = async (venueId, { limit = 50, offset = 0 } = {}) => {
-  // PACEE booking customers
-  const paceeRows = await venueDb`
-    SELECT
-      'pacee'           AS source,
-      u.id::text        AS id,
-      u.display_name    AS name,
-      u.email,
-      u.phone,
-      NULL              AS status,
-      COUNT(b.id)::int  AS total_bookings,
-      COALESCE(SUM(b.price), 0) AS total_spent,
-      MAX(b.booking_date)       AS last_visit
-    FROM  bookings b
-    JOIN  users u ON u.id = b.user_id
-    WHERE b.venue_id = ${venueId}
-      AND b.status  != 'cancelled'
-    GROUP BY u.id, u.display_name, u.email, u.phone
-    ORDER BY last_visit DESC
-    LIMIT  ${limit} OFFSET ${offset};
-  `;
-
-  // VenueOS guest customers
-  const guestRows = await venueDb`
-    SELECT
-      'guest'           AS source,
-      gc.id::text       AS id,
-      gc.name,
-      gc.email,
-      gc.phone,
-      gc.status,
-      0                 AS total_bookings,
-      0                 AS total_spent,
-      gc.created_at     AS last_visit
-    FROM  guest_customers gc
-    WHERE gc.venue_id = ${venueId}
-      AND gc.status  != 'archived'
-    ORDER BY gc.created_at DESC
-    LIMIT  ${limit} OFFSET ${offset};
-  `;
+  // Run PACEE booking customers and VenueOS guest customers queries concurrently
+  const [paceeRows, guestRows] = await Promise.all([
+    venueDb`
+      SELECT
+        'pacee'           AS source,
+        u.id::text        AS id,
+        u.display_name    AS name,
+        u.email,
+        u.phone,
+        NULL              AS status,
+        COUNT(b.id)::int  AS total_bookings,
+        COALESCE(SUM(b.price), 0) AS total_spent,
+        MAX(b.booking_date)       AS last_visit
+      FROM  bookings b
+      JOIN  users u ON u.id = b.user_id
+      WHERE b.venue_id = ${venueId}
+        AND b.status  != 'cancelled'
+      GROUP BY u.id, u.display_name, u.email, u.phone
+      ORDER BY last_visit DESC
+      LIMIT  ${limit} OFFSET ${offset};
+    `,
+    venueDb`
+      SELECT
+        'guest'           AS source,
+        gc.id::text       AS id,
+        gc.name,
+        gc.email,
+        gc.phone,
+        gc.status,
+        0                 AS total_bookings,
+        0                 AS total_spent,
+        gc.created_at     AS last_visit
+      FROM  guest_customers gc
+      WHERE gc.venue_id = ${venueId}
+        AND gc.status  != 'archived'
+      ORDER BY gc.created_at DESC
+      LIMIT  ${limit} OFFSET ${offset};
+    `,
+  ]);
 
   const allCustomers = [
     ...paceeRows.map((r) => ({

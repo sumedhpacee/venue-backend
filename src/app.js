@@ -53,6 +53,25 @@ app.use((req, res, next) => {
   next();
 });
 
+// ── HTTP response caching — zero-latency repeat navigations ─────────────────
+// GET/HEAD responses: private (per-user, not shared cache) + 10s max-age so
+// the browser can serve instantly on back/forward + stale-while-revalidate=30
+// so the page renders from cache while a fresh fetch runs in the background.
+// Mutations (POST/PUT/PATCH/DELETE) are always no-store — the frontend already
+// calls clearApiCache() on mutations to keep in-memory state fresh.
+// Health endpoint skips this middleware entirely (it sets its own no-store).
+app.use((req, res, next) => {
+  if (req.path === "/" || req.path === "/health" || req.path.startsWith("/api/docs")) {
+    return next();
+  }
+  if (req.method === "GET" || req.method === "HEAD") {
+    res.setHeader("Cache-Control", "private, max-age=10, stale-while-revalidate=30");
+  } else {
+    res.setHeader("Cache-Control", "no-store");
+  }
+  next();
+});
+
 app.use(
   helmet({
     crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },

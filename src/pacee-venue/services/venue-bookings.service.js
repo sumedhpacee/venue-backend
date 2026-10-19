@@ -40,41 +40,42 @@ import { writeAuditEvent } from "./venue-audit.service.js";
 export const getVenueBookings = async (venueId, filters = {}) => {
   const { status, date, sport, limit = 50, offset = 0 } = filters;
 
-  const rows = await venueDb`
-    SELECT
-      b.id,
-      b.booking_date,
-      b.start_time,
-      b.end_time,
-      b.price,
-      b.status,
-      b.created_at,
-      s.name                AS sport_name,
-      u.display_name        AS customer_name,
-      u.phone               AS customer_phone,
-      u.email               AS customer_email
-    FROM bookings b
-    JOIN sports   s ON s.id = b.sport_id
-    JOIN users    u ON u.id = b.user_id
-    WHERE b.venue_id = ${venueId}
-      ${status ? venueDb`AND b.status = ${status}`          : venueDb``}
-      ${date   ? venueDb`AND b.booking_date = ${date}::date` : venueDb``}
-      ${sport  ? venueDb`AND LOWER(s.name) LIKE ${'%' + sport.toLowerCase() + '%'}` : venueDb``}
-    ORDER BY b.booking_date DESC, b.start_time DESC
-    LIMIT  ${limit}
-    OFFSET ${offset};
-  `;
-
-  // Total count for pagination (same filters, no limit)
-  const countRows = await venueDb`
-    SELECT COUNT(*)::int AS total
-    FROM bookings b
-    JOIN sports   s ON s.id = b.sport_id
-    WHERE b.venue_id = ${venueId}
-      ${status ? venueDb`AND b.status = ${status}` : venueDb``}
-      ${date   ? venueDb`AND b.booking_date = ${date}::date` : venueDb``}
-      ${sport  ? venueDb`AND LOWER(s.name) LIKE ${'%' + sport.toLowerCase() + '%'}` : venueDb``};
-  `;
+  // Execute data query and total count query in parallel
+  const [rows, countRows] = await Promise.all([
+    venueDb`
+      SELECT
+        b.id,
+        b.booking_date,
+        b.start_time,
+        b.end_time,
+        b.price,
+        b.status,
+        b.created_at,
+        s.name                AS sport_name,
+        u.display_name        AS customer_name,
+        u.phone               AS customer_phone,
+        u.email               AS customer_email
+      FROM bookings b
+      JOIN sports   s ON s.id = b.sport_id
+      JOIN users    u ON u.id = b.user_id
+      WHERE b.venue_id = ${venueId}
+        ${status ? venueDb`AND b.status = ${status}`          : venueDb``}
+        ${date   ? venueDb`AND b.booking_date = ${date}::date` : venueDb``}
+        ${sport  ? venueDb`AND LOWER(s.name) LIKE ${'%' + sport.toLowerCase() + '%'}` : venueDb``}
+      ORDER BY b.booking_date DESC, b.start_time DESC
+      LIMIT  ${limit}
+      OFFSET ${offset};
+    `,
+    venueDb`
+      SELECT COUNT(*)::int AS total
+      FROM bookings b
+      JOIN sports   s ON s.id = b.sport_id
+      WHERE b.venue_id = ${venueId}
+        ${status ? venueDb`AND b.status = ${status}` : venueDb``}
+        ${date   ? venueDb`AND b.booking_date = ${date}::date` : venueDb``}
+        ${sport  ? venueDb`AND LOWER(s.name) LIKE ${'%' + sport.toLowerCase() + '%'}` : venueDb``};
+    `,
+  ]);
 
   return {
     total: countRows[0]?.total ?? 0,

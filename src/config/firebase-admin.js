@@ -19,7 +19,7 @@ if (!admin.apps.length && projectId && clientEmail && privateKey) {
 
 // In-memory token cache to prevent repeated RSA JWT verification overhead on concurrent requests
 const tokenCache = new Map();
-const TOKEN_TTL_MS = 60 * 1000; // 60 seconds
+const TOKEN_TTL_MS = 10 * 60 * 1000; // 10 minutes — Firebase ID tokens are valid for 1 hour
 
 export const verifyFirebaseIdToken = async (idToken) => {
   if (!admin.apps.length) {

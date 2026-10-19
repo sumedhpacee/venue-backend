@@ -14,7 +14,7 @@ const STAFF_OPTIONAL_SUFFIXES = [
 ];
 
 // Cache mapping firebaseUid -> { staffAccountId, status, expiresAt }
-const STAFF_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const STAFF_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes — matches token verify cache, well within 1h token lifetime
 const staffCache = new Map();
 
 export const setStaffAuthCache = (firebaseUid, staffAccountId, status = "active") => {
