@@ -38,7 +38,9 @@ const getStaffAndOrg = async (access, req) => {
     try {
       const v = await venueDb`SELECT organisation_id FROM venues WHERE id = ${access.venueId} LIMIT 1`;
       if (v[0]?.organisation_id) organisationId = v[0].organisation_id;
-    } catch {}
+    } catch {
+      /* ignore lookup failure */
+    }
   }
 
   if ((!staffAccountId || !organisationId) && access?.venueId) {
@@ -54,7 +56,9 @@ const getStaffAndOrg = async (access, req) => {
         if (!staffAccountId) staffAccountId = a[0].staff_account_id;
         if (!organisationId) organisationId = a[0].organisation_id;
       }
-    } catch {}
+    } catch {
+      /* ignore lookup failure */
+    }
   }
 
   if (!staffAccountId && organisationId) {
@@ -66,7 +70,9 @@ const getStaffAndOrg = async (access, req) => {
         LIMIT 1
       `;
       if (s[0]) staffAccountId = s[0].staff_account_id;
-    } catch {}
+    } catch {
+      /* ignore lookup failure */
+    }
   }
 
   return { staffAccountId, organisationId };

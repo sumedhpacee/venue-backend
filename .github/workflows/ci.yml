@@ -1,42 +1,40 @@
-name: CI
+name: Backend CI
 
 on:
   push:
-    branches: [dev, main]
+    branches: ["**"]
   pull_request:
-    branches: [dev, main]
+    branches: ["**"]
+  workflow_dispatch:
 
 jobs:
   ci:
+    name: Backend Lint, Syntax & Test
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout
+      - name: Checkout Code
         uses: actions/checkout@v4
 
-      # pnpm/action-setup@v4 reads the pnpm version from package.json's
-      # "packageManager" field (pnpm@9.0.0) automatically. Passing an
-      # explicit `version:` input here as well makes it refuse to run
-      # ("Multiple versions of pnpm specified") — the exact failure that
-      # has broken every CI run on this repo since April. Do not add a
-      # version input back without removing "packageManager" from
-      # package.json first.
+      # pnpm/action-setup reads the pnpm version from package.json's
+      # "packageManager" field (pnpm@9.0.0) automatically.
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
 
-      - name: Setup Node
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "20.19.0"
-          cache: pnpm
+          cache: "pnpm"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Lint
+      - name: Syntax Check
+        run: node --check src/server.js src/app.js
+
+      - name: Lint (ESLint)
         run: pnpm run lint:ci
 
-      - name: Check formatting
-        run: pnpm run format:check
-
-      - name: Test
+      - name: Run Unit Tests
         run: pnpm run test

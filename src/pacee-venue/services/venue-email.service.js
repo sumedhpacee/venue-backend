@@ -115,8 +115,8 @@ export const sendStaffOnboardingEmail = async ({
         .join("")
     : "<p>Your manager will confirm day-to-day responsibilities.</p>";
 
-  let credentialsBlock = "";
-  let credentialsText = "";
+  let credentialsBlock;
+  let credentialsText;
   if (isExistingUser) {
     credentialsBlock = `<p>You already have a VenueOS login. Sign in with your <strong>existing password</strong>, then accept the invitation.</p>
       <p><a href="${loginUrl}">Sign in to VenueOS</a></p>`;
