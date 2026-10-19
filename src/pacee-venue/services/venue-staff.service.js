@@ -466,19 +466,29 @@ export const setStaffActiveStatus = async (
   }
   const account = accounts[0];
 
+  // All venue-scoped assignments for this staff (newest first).
+  // Partial unique index staff_assignments_one_active_per_venue allows only one
+  // active row per (staff, org, venue) — reactivation must not flip a second row on.
   const assignments = await venueDb`
-    SELECT sa.id, sa.role_id, sa.active, r.name AS role_name
+    SELECT sa.id, sa.role_id, sa.active, sa.ends_at, r.name AS role_name
     FROM staff_assignments sa
     JOIN roles r ON r.id = sa.role_id
     WHERE sa.staff_account_id = ${targetStaffAccountId}::uuid
       AND sa.venue_id = ${venueId}
       AND (sa.organisation_id = ${organisationId} OR ${organisationId}::uuid IS NULL)
-    ORDER BY sa.created_at DESC
-    LIMIT 1;
+    ORDER BY sa.created_at DESC;
   `;
 
-  const assignment = assignments[0];
-  const roleNorm = normalizeRoleName(assignment?.role_name || "");
+  const activeAssignments = assignments.filter(
+    (a) => a.active && (a.ends_at == null || new Date(a.ends_at) > new Date()),
+  );
+  const inactiveAssignments = assignments.filter(
+    (a) => !a.active || (a.ends_at != null && new Date(a.ends_at) <= new Date()),
+  );
+
+  // Prefer an active row for role checks; otherwise the newest inactive row.
+  const primaryAssignment = activeAssignments[0] || inactiveAssignments[0] || null;
+  const roleNorm = normalizeRoleName(primaryAssignment?.role_name || "");
 
   // Safeguards when deactivating
   if (!active) {
@@ -499,15 +509,37 @@ export const setStaffActiveStatus = async (
     WHERE id = ${targetStaffAccountId}::uuid;
   `;
 
-  // Update staff_assignments
-  if (assignment) {
-    await venueDb`
-      UPDATE staff_assignments
-      SET
-        active = ${Boolean(active)},
-        ends_at = ${active ? null : venueDb`NOW()`}
-      WHERE id = ${assignment.id};
-    `;
+  // Update staff_assignments without violating one-active-per-venue uniqueness.
+  if (active) {
+    if (activeAssignments.length > 0) {
+      // Already has an active assignment — only ensure ends_at is cleared on those.
+      // Do not reactivate a second (inactive) duplicate row.
+      for (const row of activeAssignments) {
+        if (row.ends_at != null) {
+          await venueDb`
+            UPDATE staff_assignments
+            SET ends_at = NULL
+            WHERE id = ${row.id};
+          `;
+        }
+      }
+    } else if (inactiveAssignments[0]) {
+      // No active row — reactivate the newest inactive assignment only.
+      await venueDb`
+        UPDATE staff_assignments
+        SET active = true, ends_at = NULL
+        WHERE id = ${inactiveAssignments[0].id};
+      `;
+    }
+  } else if (activeAssignments.length > 0) {
+    // Deactivate every active assignment at this venue (not just LIMIT 1).
+    for (const row of activeAssignments) {
+      await venueDb`
+        UPDATE staff_assignments
+        SET active = false, ends_at = NOW()
+        WHERE id = ${row.id};
+      `;
+    }
   }
 
   // Update legacy venue_staff if present
@@ -540,7 +572,7 @@ export const setStaffActiveStatus = async (
       targetId: targetStaffAccountId,
       metadata: {
         email: account.email,
-        role: assignment?.role_name,
+        role: primaryAssignment?.role_name,
         active: Boolean(active),
       },
     });
