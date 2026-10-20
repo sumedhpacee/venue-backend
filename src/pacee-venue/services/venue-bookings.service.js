@@ -222,19 +222,38 @@ export const createDeskBooking = async (venueId, staffAccountId, {
   // 1. Resolve effective facility if needed
   let effectiveSportId = sportId ? Number(sportId) : null;
   if (facilityId) {
-    const fac = await venueDb`
-      SELECT id, status, sport_id, base_price FROM facilities
-      WHERE id = ${facilityId} AND venue_id = ${venueId}
-      LIMIT 1;
-    `;
-    if (!fac[0]) {
-      throw Object.assign(new Error("Facility not found"), { status: 404 });
-    }
-    if (fac[0].status === "inactive" || fac[0].status === "archived") {
-      throw Object.assign(new Error("Facility is not active"), { status: 409 });
-    }
-    if (!effectiveSportId && fac[0].sport_id) {
-      effectiveSportId = fac[0].sport_id;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(facilityId).trim());
+    if (!isUuid) {
+      // Mock / placeholder ID from frontend (e.g. a45-f1) — treat as null facility
+      facilityId = null;
+    } else {
+      let fac = await venueDb`
+        SELECT id, status, sport_id, base_price, venue_id FROM facilities
+        WHERE id = ${facilityId} AND venue_id = ${venueId}
+        LIMIT 1;
+      `;
+      if (!fac[0] && staffAccountId) {
+        const facOrg = await venueDb`
+          SELECT f.id, f.status, f.sport_id, f.base_price, f.venue_id
+          FROM facilities f
+          JOIN staff_assignments sa ON sa.venue_id = f.venue_id
+          WHERE f.id = ${facilityId} AND sa.staff_account_id = ${staffAccountId} AND sa.active = true
+          LIMIT 1;
+        `;
+        if (facOrg[0]) {
+          fac = facOrg;
+          venueId = facOrg[0].venue_id;
+        }
+      }
+      if (!fac[0]) {
+        throw Object.assign(new Error("Facility not found"), { status: 404 });
+      }
+      if (fac[0].status === "inactive" || fac[0].status === "archived") {
+        throw Object.assign(new Error("Facility is not active"), { status: 409 });
+      }
+      if (!effectiveSportId && fac[0].sport_id) {
+        effectiveSportId = fac[0].sport_id;
+      }
     }
   }
 
