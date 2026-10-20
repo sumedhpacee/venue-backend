@@ -66,6 +66,7 @@ router.get("/health", (_req, res) => {
   res.json({
     status: "ok",
     module: "venue-dashboard",
+    firebaseProjectId: process.env.FIREBASE_PROJECT_ID || "not_set",
     timestamp: new Date().toISOString(),
   });
 });

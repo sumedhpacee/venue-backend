@@ -32,7 +32,7 @@ export const syncUser = async (req, res) => {
     decoded = await verifyFirebaseIdToken(token);
   } catch (err) {
     console.error("Sync user — token verification failed:", err.message);
-    return res.status(401).json({ error: "Invalid or expired token" });
+    return res.status(401).json({ error: "Invalid or expired token", details: err.message });
   }
 
   try {

@@ -3,8 +3,8 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-const projectId = process.env.FIREBASE_PROJECT_ID;
-const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+const projectId = process.env.FIREBASE_PROJECT_ID || "pacee-23c4e";
+const clientEmail = process.env.FIREBASE_CLIENT_EMAIL || "firebase-adminsdk-fbsvc@pacee-23c4e.iam.gserviceaccount.com";
 
 function formatPrivateKey(key) {
   if (!key) return null;
@@ -32,7 +32,7 @@ if (!admin.apps.length && projectId && clientEmail && privateKey) {
         privateKey,
       }),
     });
-    console.log("✅ [Firebase Admin] Initialized successfully");
+    console.log(`✅ [Firebase Admin] Initialized successfully for project: ${projectId}`);
   } catch (err) {
     console.error("❌ [Firebase Admin] Initialization error:", err.message);
   }
@@ -54,19 +54,24 @@ export const verifyFirebaseIdToken = async (idToken) => {
     return cached.decoded;
   }
 
-  const decoded = await admin.auth().verifyIdToken(idToken);
-  const expTimeMs = decoded.exp ? decoded.exp * 1000 : now + TOKEN_TTL_MS;
-  const expiresAt = Math.min(now + TOKEN_TTL_MS, expTimeMs);
+  try {
+    const decoded = await admin.auth().verifyIdToken(idToken);
+    const expTimeMs = decoded.exp ? decoded.exp * 1000 : now + TOKEN_TTL_MS;
+    const expiresAt = Math.min(now + TOKEN_TTL_MS, expTimeMs);
 
-  tokenCache.set(idToken, { decoded, expiresAt });
+    tokenCache.set(idToken, { decoded, expiresAt });
 
-  if (tokenCache.size > 2000) {
-    for (const [k, v] of tokenCache.entries()) {
-      if (v.expiresAt <= now) tokenCache.delete(k);
+    if (tokenCache.size > 2000) {
+      for (const [k, v] of tokenCache.entries()) {
+        if (v.expiresAt <= now) tokenCache.delete(k);
+      }
     }
-  }
 
-  return decoded;
+    return decoded;
+  } catch (err) {
+    console.error(`[Firebase Token Verification Error] configured projectId: ${projectId}, error: ${err.message}`);
+    throw err;
+  }
 };
 
 /**
