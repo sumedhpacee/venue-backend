@@ -10,7 +10,7 @@ const options = {
     },
     servers: [
       { url: "http://localhost:5000", description: "Local" },
-      { url: "https://pacee-backend.onrender.com", description: "Production" },
+      { url: "https://pacee-test.onrender.com", description: "Production" },
     ],
     components: {
       securitySchemes: {
