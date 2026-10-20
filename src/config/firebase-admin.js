@@ -5,17 +5,39 @@ dotenv.config();
 
 const projectId = process.env.FIREBASE_PROJECT_ID;
 const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
+
+function formatPrivateKey(key) {
+  if (!key) return null;
+  let cleaned = key.trim();
+  // Strip surrounding quotes if pasted with quotes into environment variables
+  while (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  // Replace literal '\n' string representations with actual newlines
+  cleaned = cleaned.replace(/\\n/g, "\n").replace(/\r/g, "");
+  return cleaned;
+}
+
+const privateKey = formatPrivateKey(process.env.FIREBASE_PRIVATE_KEY);
 
 if (!admin.apps.length && projectId && clientEmail && privateKey) {
-  admin.initializeApp({
-    credential: admin.credential.cert({
-      projectId,
-      clientEmail,
-      privateKey,
-    }),
-  });
+  try {
+    admin.initializeApp({
+      credential: admin.credential.cert({
+        projectId,
+        clientEmail,
+        privateKey,
+      }),
+    });
+    console.log("✅ [Firebase Admin] Initialized successfully");
+  } catch (err) {
+    console.error("❌ [Firebase Admin] Initialization error:", err.message);
+  }
 }
+
 
 // In-memory token cache to prevent repeated RSA JWT verification overhead on concurrent requests
 const tokenCache = new Map();
