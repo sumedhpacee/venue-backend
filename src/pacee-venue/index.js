@@ -62,6 +62,14 @@ import bulkAgreementsRoutes from "./routes/venue-bulk-agreements.routes.js";
 
 const router = express.Router();
 
+router.get("/health", (_req, res) => {
+  res.json({
+    status: "ok",
+    module: "venue-dashboard",
+    timestamp: new Date().toISOString(),
+  });
+});
+
 router.use("/",             dashboardRoutes);
 router.use("/organisation", orgRoutes);
 router.use("/roles",        rolesRoutes);
