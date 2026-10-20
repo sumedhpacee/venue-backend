@@ -16,7 +16,8 @@ export const checkOrigin = (origin, callback) => {
   if (
     !origin ||
     ALLOWED_ORIGINS.includes(origin) ||
-    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
+    /^https:\/\/([a-z0-9-]+\.)*vercel\.app$/.test(origin)
   ) {
     return callback(null, true);
   }
