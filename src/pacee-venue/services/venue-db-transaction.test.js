@@ -18,7 +18,7 @@ describe("Neon HTTP driver transaction (installed @neondatabase/serverless)", ()
   });
 
   it("does not swallow transaction failures", async () => {
-    const sql = (strings, ..._v) => Promise.resolve([{ ok: true }]);
+    const sql = (_strings, ..._v) => Promise.resolve([{ ok: true }]);
     sql.transaction = async () => {
       throw new Error("deadlock");
     };
