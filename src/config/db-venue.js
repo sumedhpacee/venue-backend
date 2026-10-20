@@ -23,7 +23,10 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-const venueDatabaseUrl = process.env.NEW_VENUE_DB_URL;
+const isProduction = process.env.NODE_ENV === "production";
+const venueDatabaseUrl =
+  process.env.NEW_VENUE_DB_URL ||
+  (!isProduction ? "postgresql://mock:mock@localhost:5432/pacee_test" : null);
 
 if (!venueDatabaseUrl) {
   throw new Error(

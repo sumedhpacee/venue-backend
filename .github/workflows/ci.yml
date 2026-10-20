@@ -38,4 +38,9 @@ jobs:
         run: pnpm run lint:ci
 
       - name: Run Unit Tests
+        env:
+          NODE_ENV: test
+          CI: true
+          NEW_VENUE_DB_URL: postgresql://test:test@localhost:5432/pacee_test
+          DATABASE_URL: postgresql://test:test@localhost:5432/pacee_test
         run: pnpm run test
