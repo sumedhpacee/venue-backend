@@ -255,10 +255,10 @@ export const resolveVenueAccess = async (
     return null;
   }
 
-  let venueId = null;
-  let organisationId = null;
-  let roleId = null;
-  let role = null;
+  let venueId;
+  let organisationId;
+  let roleId;
+  let role;
 
   if (parsed.kind === "valid") {
     const explicit = await resolveExplicitVenueContext(db, staffAccountId, parsed.venueId);

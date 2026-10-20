@@ -182,7 +182,6 @@ function defaultState() {
         const v = this.venues.get(venueId);
         if (!v || v.deleted_at) return [];
         if (sql.includes("organisation_id") && values.length >= 2) {
-          const organisationId = values[1] ?? values[0];
           // tagged order: venueId then organisationId in venueBelongsToOrganisation secondary query
           // SQL: WHERE v.id = ${venueId} AND v.organisation_id = ${organisationId}
           const orgId = values[1];
