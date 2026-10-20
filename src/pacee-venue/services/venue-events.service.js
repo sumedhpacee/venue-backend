@@ -10,7 +10,7 @@ const STATUS_ARCHIVED = "archived";
 const STATUS_CANCELLED = "cancelled";
 const STATUS_REGISTRATION_OPEN = "registration_open";
 
-const registrationCountSql = venueDb`
+const getRegistrationCountSql = () => venueDb`
   (
     SELECT COUNT(*)::int
     FROM event_registrations er
@@ -18,6 +18,7 @@ const registrationCountSql = venueDb`
       AND (er.status IS DISTINCT FROM ${STATUS_CANCELLED})
   )
 `;
+
 
 const formatEvent = (r) => ({
   id: r.id,
@@ -54,7 +55,7 @@ const getEventRow = async (eventId, venueId) => {
     SELECT
       e.*,
       s.name AS sport_name,
-      ${registrationCountSql} AS registration_count_derived
+      ${getRegistrationCountSql()} AS registration_count_derived
     FROM events e
     LEFT JOIN sports s ON s.id = e.sport_id
     WHERE e.id = ${eventId} AND e.venue_id = ${venueId}
@@ -114,7 +115,7 @@ export const listEvents = async (venueId, { status, includeArchived = false, lim
     SELECT
       e.*,
       s.name AS sport_name,
-      ${registrationCountSql} AS registration_count_derived
+      ${getRegistrationCountSql()} AS registration_count_derived
     FROM events e
     LEFT JOIN sports s ON s.id = e.sport_id
     WHERE e.venue_id = ${venueId}
