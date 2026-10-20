@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test \"src/**/*.test.js\"",
+    "test": "node --test --test-force-exit \"src/pacee-venue/services/*.test.js\" \"src/utils/*.test.js\" \"src/controllers/*Validation.test.js\"",
     "test:all": "node --test",
     "test:db:up": "bash scripts/test-db-up.sh",
     "test:db:down": "bash scripts/test-db-down.sh",
