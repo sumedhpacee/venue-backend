@@ -26,13 +26,9 @@ dotenv.config();
 const isProduction = process.env.NODE_ENV === "production";
 const venueDatabaseUrl =
   process.env.NEW_VENUE_DB_URL ||
+  process.env.VENUE_DATABASE_URL ||
+  process.env.DATABASE_URL ||
   (!isProduction ? "postgresql://mock:mock@localhost:5432/pacee_test" : null);
-
-if (!venueDatabaseUrl) {
-  throw new Error(
-    "NEW_VENUE_DB_URL is required for VenueOS database connection"
-  );
-}
 
 /**
  * Neon serverless SQL client for the VenueOS database.
@@ -40,15 +36,32 @@ if (!venueDatabaseUrl) {
  * fetchConnectionCache: true  — reuses the underlying HTTP/2 connection
  * across concurrent queries in the same event-loop tick, cutting
  * per-query TCP + TLS handshake overhead by ~40-60%.
- *
- * Usage (inside pacee-venue services):
- *   import { venueDb } from "../../config/db-venue.js";
- *   const rows = await venueDb`SELECT * FROM ...`;
  */
-export const venueDb = neon(venueDatabaseUrl, {
-  fetchConnectionCache: true,
-});
+let client;
 
-// Warm-up: fire a cheap query at startup so the first real request
-// does not pay the cold-start TCP + TLS + PG auth penalty.
-venueDb`SELECT 1`.catch(() => {/* ignore startup probe errors */});
+if (venueDatabaseUrl) {
+  client = neon(venueDatabaseUrl, {
+    fetchConnectionCache: true,
+  });
+  // Warm-up: fire a cheap query at startup so the first real request
+  // does not pay the cold-start TCP + TLS + PG auth penalty.
+  client`SELECT 1`.catch((err) => {
+    console.warn("[VenueOS] Database warmup skipped:", err?.message || err);
+  });
+} else {
+  console.warn(
+    "⚠️ [VenueOS] WARNING: NEW_VENUE_DB_URL is not set in environment variables! Database operations will fail until NEW_VENUE_DB_URL is set in Render Dashboard."
+  );
+  const dummyHandler = {
+    get: () => dummyHandler,
+    apply: () =>
+      Promise.reject(
+        new Error(
+          "NEW_VENUE_DB_URL is required for VenueOS database connection. Please add NEW_VENUE_DB_URL in Render Dashboard."
+        )
+      ),
+  };
+  client = new Proxy(() => {}, dummyHandler);
+}
+
+export const venueDb = client;
