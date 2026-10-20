@@ -146,6 +146,11 @@ export const setFirebaseUserDisabled = async (uid, disabled) => {
   return requireAuth().updateUser(uid, { disabled: Boolean(disabled) });
 };
 
+/** Invalidate refresh tokens. Existing ID tokens remain valid until expiry; app-layer DB status denies them. */
+export const revokeRefreshTokens = async (uid) => {
+  return requireAuth().revokeRefreshTokens(uid);
+};
+
 /**
  * Firebase-hosted password setup / reset link for new invitees.
  * Compatible with existing email/password auth.

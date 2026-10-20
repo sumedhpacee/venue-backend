@@ -4,6 +4,7 @@
 
 import { verifyFirebaseIdToken } from "../config/firebase-admin.js";
 import { venueDb }               from "../config/db-venue.js";
+import { reconcileInactiveFirebase } from "../pacee-venue/services/venue-firebase-sync.js";
 
 const STAFF_OPTIONAL_SUFFIXES = [
   "/sync",
@@ -13,8 +14,13 @@ const STAFF_OPTIONAL_SUFFIXES = [
   "/staff/me/password-changed",
 ];
 
-// Cache mapping firebaseUid -> { staffAccountId, status, expiresAt }
-const STAFF_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes — matches token verify cache, well within 1h token lifetime
+/** Inactive staff may only hit invite-accept (new invitee path). /staff/me is not allowed. */
+export const inactiveStaffMayUsePath = (path) => {
+  const p = path || "";
+  return p.endsWith("/invites/accept");
+};
+
+// Kept for call-site compatibility. Status is never read from this Map.
 const staffCache = new Map();
 
 export const setStaffAuthCache = (firebaseUid, staffAccountId, status = "active") => {
@@ -22,13 +28,46 @@ export const setStaffAuthCache = (firebaseUid, staffAccountId, status = "active"
   staffCache.set(firebaseUid, {
     staffAccountId,
     status: status || "active",
-    expiresAt: Date.now() + STAFF_CACHE_TTL_MS,
   });
 };
 
 export const invalidateStaffAuthCache = (firebaseUid) => {
   if (firebaseUid) staffCache.delete(firebaseUid);
   else staffCache.clear();
+};
+
+/**
+ * Always query staff_accounts. Do not trust JWT claims or staffCache for status.
+ */
+export const fetchLiveStaffAccount = async (firebaseUid, email, db = venueDb) => {
+  if (firebaseUid) {
+    const byUid = await db`
+      SELECT id, status, firebase_uid FROM staff_accounts
+      WHERE firebase_uid = ${firebaseUid}
+      LIMIT 1;
+    `;
+    if (byUid[0]) {
+      return { id: byUid[0].id, status: byUid[0].status || "active" };
+    }
+  }
+  if (email) {
+    const byEmail = await db`
+      SELECT id, status, firebase_uid FROM staff_accounts
+      WHERE lower(email) = lower(${email})
+      LIMIT 1;
+    `;
+    if (byEmail[0]) {
+      if (firebaseUid && !byEmail[0].firebase_uid) {
+        await db`
+          UPDATE staff_accounts
+          SET firebase_uid = ${firebaseUid}, updated_at = NOW()
+          WHERE id = ${byEmail[0].id};
+        `;
+      }
+      return { id: byEmail[0].id, status: byEmail[0].status || "active" };
+    }
+  }
+  return null;
 };
 
 export const requireVenueAuth = async (req, res, next) => {
@@ -46,51 +85,19 @@ export const requireVenueAuth = async (req, res, next) => {
     req.firebaseEmail = decoded.email || null;
     req.userId        = null;
 
-    let staffAccountId = decoded.staffAccountId || decoded.staff_account_id || null;
+    let staffAccountId = null;
     let staffStatus = "active";
 
-    // Fast-path: In-memory TTL cache (<0.1ms latency)
-    const cached = staffCache.get(decoded.uid);
-    if (cached && cached.expiresAt > Date.now()) {
-      staffAccountId = cached.staffAccountId;
-      staffStatus = cached.status || "active";
-    }
-
-    // Fallback: Query venue database and cache result
-    if (!staffAccountId) {
-      try {
-        const staffRows = await venueDb`
-          SELECT id, status FROM staff_accounts
-          WHERE  firebase_uid = ${decoded.uid}
-          LIMIT  1;
-        `;
-        if (staffRows[0]) {
-          staffAccountId = staffRows[0].id;
-          staffStatus = staffRows[0].status || "active";
-          setStaffAuthCache(decoded.uid, staffAccountId, staffStatus);
-        } else if (decoded.email) {
-          // Resolve invited staff account by verified email and link firebase_uid
-          const emailRows = await venueDb`
-            SELECT id, status, firebase_uid FROM staff_accounts
-            WHERE lower(email) = lower(${decoded.email})
-            LIMIT 1;
-          `;
-          if (emailRows[0]) {
-            staffAccountId = emailRows[0].id;
-            staffStatus = emailRows[0].status || "active";
-            if (!emailRows[0].firebase_uid) {
-              await venueDb`
-                UPDATE staff_accounts
-                SET firebase_uid = ${decoded.uid}, updated_at = NOW()
-                WHERE id = ${staffAccountId};
-              `;
-            }
-            setStaffAuthCache(decoded.uid, staffAccountId, staffStatus);
-          }
-        }
-      } catch (err) {
-        console.warn("VenueOS staff lookup failed:", err.message);
+    try {
+      const live = await fetchLiveStaffAccount(decoded.uid, decoded.email || null, venueDb);
+      if (live) {
+        staffAccountId = live.id;
+        staffStatus = live.status || "active";
+        setStaffAuthCache(decoded.uid, staffAccountId, staffStatus);
       }
+    } catch (err) {
+      console.warn("VenueOS staff lookup failed:", err.message);
+      return res.status(503).json({ error: "Unable to verify staff status" });
     }
 
     req.staffAccountId = staffAccountId;
@@ -101,7 +108,16 @@ export const requireVenueAuth = async (req, res, next) => {
       return res.status(403).json({ error: "VenueOS staff account required" });
     }
 
-    if (staffAccountId && staffStatus === "inactive" && !staffOptional) {
+    if (
+      staffAccountId &&
+      String(staffStatus).toLowerCase() === "inactive" &&
+      !inactiveStaffMayUsePath(path)
+    ) {
+      if (decoded.uid) {
+        void reconcileInactiveFirebase(decoded.uid).catch((err) => {
+          console.error("[VenueOS] inactive Firebase reconcile failed:", err?.message || err);
+        });
+      }
       return res.status(403).json({ error: "Staff account is suspended" });
     }
 

@@ -28,7 +28,7 @@ router.get("/:paymentId/allocations", requirePermission("payments.read"), getPay
 router.post("/:paymentId/allocations", requirePermission("payments.allocate"), postPaymentAllocation);
 router.patch(
   "/:paymentId/details",
-  requirePermission("payments.read", "payments.allocate"),
+  requirePermission("payments.allocate"),
   patchPaymentDetails
 );
 

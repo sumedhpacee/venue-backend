@@ -6,9 +6,8 @@ import { venueDb } from "../../config/db-venue.js";
 import { computeEffectivePermissions } from "./venue-permission-resolve.js";
 import { normalizeRoleName } from "./venue-role-defaults.js";
 
-// High-performance RBAC cache — 5-minute TTL eliminates repeated DB queries
-// for the same staff member. Invalidated on role/permission changes.
-const ACCESS_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes (up from 2)
+// Authorization is read from the database on every protected request.
+// Process-local Maps cannot be invalidated across Render instances.
 const accessCache = new Map();
 
 export const invalidateVenueAccessCache = (staffAccountId) => {
@@ -242,12 +241,6 @@ export const resolveVenueAccess = async (
 ) => {
   if (!staffAccountId) return null;
 
-  const cacheKey = `${staffAccountId}:${requestedVenueId || "default"}`;
-  const cached = accessCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.access;
-  }
-
   const parsed = parseRequestedVenueId(requestedVenueId);
 
   // Explicit but malformed header/query — deny (do not silently use default venue).
@@ -324,11 +317,6 @@ export const resolveVenueAccess = async (
     venueId,
     roleId,
     role,
-  });
-
-  accessCache.set(cacheKey, {
-    access,
-    expiresAt: Date.now() + ACCESS_CACHE_TTL_MS,
   });
 
   return access;

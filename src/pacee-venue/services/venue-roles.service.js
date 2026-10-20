@@ -1,6 +1,7 @@
 import { venueDb } from "../../config/db-venue.js";
 import { writeAuditEvent } from "./venue-audit.service.js";
 import { invalidateAccessCacheForRole } from "./venue-access.service.js";
+import { assertCustomRoleCreateAllowed } from "./venue-rbac-guards.js";
 import {
   defaultKeysForRole,
   diffAgainstDefaults,
@@ -120,6 +121,7 @@ export const getRestorePreview = async (roleId, organisationId) => {
 };
 
 export const createRole = async (organisationId, access, { name, description, permissionKeys = [] }) => {
+  assertCustomRoleCreateAllowed();
   if (!name?.trim()) {
     throw Object.assign(new Error("Role name is required"), { status: 400 });
   }

@@ -330,6 +330,20 @@ describe("resolveVenueAccess — P0 x-venue-id authorization", () => {
     const explicit = await resolveExplicitVenueContext(db, STAFF_ID, 20);
     assert.equal(explicit, null);
   });
+
+  it("reads permissions from the database on the next request after a role key is revoked", async () => {
+    const first = await resolveVenueAccess(STAFF_ID, null, 10, { db });
+    assert.ok(hasPermission(first, "bookings.create"));
+    state.rolePermissions[ROLE_STAFF] = [{ key: "bookings.read" }];
+    const second = await resolveVenueAccess(STAFF_ID, null, 10, { db });
+    assert.equal(hasPermission(second, "bookings.create"), false);
+    assert.ok(hasPermission(second, "bookings.read"));
+  });
+
+  it("denies unknown permission keys", async () => {
+    const access = await resolveVenueAccess(STAFF_ID, null, 10, { db });
+    assert.equal(hasPermission(access, "not.a.real.permission"), false);
+  });
 });
 
 describe("venueBelongsToOrganisation", () => {

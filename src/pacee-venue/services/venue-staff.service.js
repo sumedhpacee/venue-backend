@@ -24,12 +24,16 @@
  */
 
 import { venueDb } from "../../config/db-venue.js";
+import { setFirebaseUserDisabled } from "../../config/firebase-admin.js";
 import { invalidateVenueAccessCache } from "./venue-access.service.js";
 import { invalidateStaffAuthCache } from "../../middleware/venue-auth.middleware.js";
 import { writeAuditEvent } from "./venue-audit.service.js";
 import { normalizeRoleName } from "./venue-role-defaults.js";
 import { sendRoleChangedEmail, sendStaffStatusEmail } from "./venue-email.service.js";
 import { clearStaffPermissionOverrides } from "./venue-staff-permissions.service.js";
+import { assertActorCanAssignRole } from "./venue-rbac-guards.js";
+import { reconcileInactiveFirebase } from "./venue-firebase-sync.js";
+import { revokePendingInvitesForEmail } from "./venue-invites.service.js";
 
 // ─────────────────────────────────────────────────────────────
 // getVenueStaff
@@ -128,6 +132,10 @@ export const updateStaffMember = async (staffId, venueId, { name, role, phone, e
   };
 };
 
+/** Account-wide inactive + Firebase only when no other active assignments remain. */
+export const shouldDeactivateAccountAfterVenueRemoval = (hasRemainingActiveAssignment) =>
+  !hasRemainingActiveAssignment;
+
 // ─────────────────────────────────────────────────────────────
 // deactivateStaffMember
 // ─────────────────────────────────────────────────────────────
@@ -165,7 +173,8 @@ export const deactivateStaffMember = async (
         r.name AS role_name,
         a.email,
         a.phone,
-        a.display_name
+        a.display_name,
+        a.firebase_uid
       FROM staff_assignments sa
       JOIN staff_accounts a ON a.id = sa.staff_account_id
       JOIN roles r ON r.id = sa.role_id
@@ -209,6 +218,27 @@ export const deactivateStaffMember = async (
       }
 
       invalidateVenueAccessCache(assignment.staff_account_id);
+
+      const remaining = await venueDb`
+        SELECT 1 FROM staff_assignments
+        WHERE staff_account_id = ${assignment.staff_account_id}
+          AND active = true
+          AND (ends_at IS NULL OR ends_at > NOW())
+        LIMIT 1;
+      `;
+      if (shouldDeactivateAccountAfterVenueRemoval(Boolean(remaining[0]))) {
+        await venueDb`
+          UPDATE staff_accounts
+          SET status = 'inactive', updated_at = NOW()
+          WHERE id = ${assignment.staff_account_id};
+        `;
+        invalidateStaffAuthCache(assignment.firebase_uid);
+        await revokePendingInvitesForEmail(
+          organisationId || assignment.organisation_id,
+          assignment.email,
+        );
+        await reconcileInactiveFirebase(assignment.firebase_uid);
+      }
 
       try {
         await writeAuditEvent({
@@ -323,6 +353,11 @@ export const changeStaffRole = async (
       status: 403,
     });
   }
+
+  assertActorCanAssignRole({
+    actorRoleName: actorAccess.role,
+    targetRoleName: newRole.name,
+  });
 
   // Non-owners cannot promote anyone to Owner
   if (newRoleNorm === "owner" && actorRoleNorm !== "owner") {
@@ -555,10 +590,42 @@ export const setStaffActiveStatus = async (
     `;
   }
 
-  // Invalidate access cache immediately
+  // Invalidate access cache immediately — DB status is already authoritative.
   invalidateVenueAccessCache(targetStaffAccountId);
   if (account.firebase_uid) {
     invalidateStaffAuthCache(account.firebase_uid);
+  }
+
+  if (!active) {
+    await revokePendingInvitesForEmail(organisationId, account.email);
+    const firebaseSync = await reconcileInactiveFirebase(account.firebase_uid);
+    try {
+      await writeAuditEvent({
+        staffAccountId: actorAccess.staffAccountId,
+        organisationId,
+        venueId,
+        action: "staff.deactivated.firebase_sync",
+        targetType: "staff_accounts",
+        targetId: targetStaffAccountId,
+        metadata: {
+          firebaseUid: account.firebase_uid,
+          firebaseSyncOk: firebaseSync.ok,
+          disableError: firebaseSync.disableError,
+          revokeError: firebaseSync.revokeError,
+          needsReconcile: firebaseSync.needsReconcile,
+        },
+      });
+    } catch {
+      /* best effort */
+    }
+  } else if (account.firebase_uid) {
+    try {
+      await setFirebaseUserDisabled(account.firebase_uid, false);
+    } catch (err) {
+      console.error(
+        `[VenueOS] Firebase re-enable failed for uid=${account.firebase_uid}: ${err.message}`,
+      );
+    }
   }
 
   // Audit log
