@@ -392,10 +392,10 @@ export const changeStaffRole = async (
     }
   }
 
-  // 4. Update assignment
+  // 4. Update assignment (staff_assignments has no updated_at — see 006_staff_assignments.sql)
   await venueDb`
     UPDATE staff_assignments
-    SET role_id = ${newRoleId}::uuid, updated_at = NOW()
+    SET role_id = ${newRoleId}::uuid
     WHERE id = ${assignment.id};
   `;
 
