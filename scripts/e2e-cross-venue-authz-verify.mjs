@@ -7,27 +7,56 @@
  * - Does not INSERT/UPDATE/DELETE assignments or venue data.
  *
  * Prerequisites:
- * - VenueOS API running (default http://localhost:5011/api/v1/venue-dashboard)
- * - NEW_VENUE_DB_URL, FIREBASE_* admin cert, FIREBASE_WEB_API_KEY
+ * - NEW_VENUE_DB_URL, Firebase Admin credentials, and a loopback Auth Emulator
  * - Test staff accounts with firebase_uid (override via env)
  *
- * Usage:
- *   VENUE_API_BASE=http://localhost:5011/api/v1/venue-dashboard \
- *     node scripts/e2e-cross-venue-authz-verify.mjs
+ * The API is started in-process on an ephemeral loopback port so it necessarily
+ * shares the guarded database environment used by the direct verification queries.
  */
 import "dotenv/config";
-import { venueDb } from "../src/config/db-venue.js";
-import { createCustomToken } from "../src/config/firebase-admin.js";
+import { assertVenueIntegrationSafety } from "../src/config/venue-integration-safety.js";
 
-const BASE =
-  process.env.VENUE_API_BASE ||
-  process.env.VENUEOS_VERIFY_API_BASE ||
-  "http://127.0.0.1:5011/api/v1/venue-dashboard";
-const API_KEY = process.env.FIREBASE_WEB_API_KEY;
+const safety = assertVenueIntegrationSafety(process.env, {
+  operation: "VenueOS cross-venue authorization E2E",
+  requireEmbeddedApi: true,
+  requireFirebaseEmulator: true,
+});
+const { venueDb } = await import("../src/config/db-venue.js");
+const { createCustomToken } = await import("../src/config/firebase-admin.js");
+const { default: app } = await import("../src/app.js");
 
-const STAFF_EMAIL = process.env.E2E_STAFF_EMAIL || "standalone-test@example.com";
-const OWNER_EMAIL = process.env.E2E_OWNER_EMAIL || "sumedh.jaltare@gmail.com";
-const MANAGER_EMAIL = process.env.E2E_MANAGER_EMAIL || "sumedhpacee@gmail.com";
+let baseUrl = null;
+let embeddedServer = null;
+const API_KEY = "venueos-emulator-key";
+const STAFF_EMAIL = safety.identities.staff;
+const OWNER_EMAIL = safety.identities.owner;
+const MANAGER_EMAIL = safety.identities.manager;
+const ENDED_STAFF_EMAIL = safety.identities.endedStaff;
+
+const tokenExchangeUrl = () => {
+  const endpoint = `http://${safety.authentication.emulator.host}:${safety.authentication.emulator.port}`;
+  return `${endpoint}/v1/accounts:signInWithCustomToken?key=${encodeURIComponent(API_KEY)}`;
+};
+
+async function startEmbeddedApi() {
+  embeddedServer = await new Promise((resolve, reject) => {
+    const server = app.listen(0, "127.0.0.1", () => resolve(server));
+    server.once("error", reject);
+  });
+  const address = embeddedServer.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Embedded VenueOS API address unavailable");
+  }
+  baseUrl = `http://127.0.0.1:${address.port}/api/v1/venue-dashboard`;
+}
+
+async function stopEmbeddedApi() {
+  if (!embeddedServer) return;
+  await new Promise((resolve, reject) => {
+    embeddedServer.close((error) => (error ? reject(error) : resolve()));
+  });
+  embeddedServer = null;
+}
 
 const results = [];
 const record = (id, status, detail = {}) => {
@@ -47,14 +76,11 @@ async function idTokenForEmail(email) {
     throw new Error(`No firebase_uid for account`);
   }
   const custom = await createCustomToken(rows[0].firebase_uid);
-  const res = await fetch(
-    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${API_KEY}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: custom, returnSecureToken: true }),
-    },
-  );
+  const res = await fetch(tokenExchangeUrl(), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: custom, returnSecureToken: true }),
+  });
   const body = await res.json();
   if (!res.ok || !body.idToken) {
     throw new Error(`Token exchange failed (${res.status})`);
@@ -71,20 +97,17 @@ async function apiGet(path, { token, venueId } = {}) {
   if (venueId !== undefined && venueId !== null) {
     headers["X-Venue-Id"] = String(venueId);
   }
-  const res = await fetch(`${BASE}${path}`, { method: "GET", headers });
-  let json = null;
-  try {
-    json = await res.json();
-  } catch {
-    json = null;
-  }
+  const res = await fetch(`${baseUrl}${path}`, { method: "GET", headers });
+  const json = await res.json().catch(() => null);
   return { status: res.status, json };
 }
 
 function facilityVenueIds(json) {
   const list = Array.isArray(json?.facilities) ? json.facilities : [];
   return list
-    .map((f) => (f && f.venueId != null ? Number(f.venueId) : f?.venue_id != null ? Number(f.venue_id) : null))
+    .map((f) =>
+      f && f.venueId != null ? Number(f.venueId) : f?.venue_id != null ? Number(f.venue_id) : null,
+    )
     .filter((n) => Number.isFinite(n));
 }
 
@@ -114,29 +137,24 @@ async function pickForeignVenue(excludeVenueIds, excludeOrgIds) {
     LIMIT 50
   `;
   return rows.find(
-    (r) =>
-      !excludeVenueIds.has(Number(r.venue_id)) &&
-      !excludeOrgIds.has(String(r.org)),
+    (r) => !excludeVenueIds.has(Number(r.venue_id)) && !excludeOrgIds.has(String(r.org)),
   );
 }
 
 async function main() {
-  if (!API_KEY) {
-    record("prereq", "BLOCKED", { reason: "FIREBASE_WEB_API_KEY missing" });
-    process.exit(2);
-  }
+  await startEmbeddedApi();
 
   let healthStatus = 0;
   try {
-    const health = await fetch(`${BASE}/facilities`);
+    const health = await fetch(`${baseUrl}/facilities`);
     healthStatus = health.status;
   } catch (e) {
     record("prereq", "BLOCKED", {
       reason: "API unreachable",
-      base: BASE.replace(/^(https?:\/\/[^/]+).*/, "$1"),
+      base: baseUrl.replace(/^(https?:\/\/[^/]+).*/, "$1"),
       message: e instanceof Error ? e.message : "fetch failed",
     });
-    process.exit(2);
+    throw new Error("Embedded API unreachable");
   }
   // Unauthenticated 401/403 means the route is mounted and reachable.
   if (healthStatus !== 401 && healthStatus !== 403 && healthStatus !== 404) {
@@ -149,9 +167,10 @@ async function main() {
   const managerAsg = await activeAssignments(MANAGER_EMAIL);
 
   const staffVenue = staffAsg.find((a) => a.role === "staff")?.venue_id ?? staffAsg[0]?.venue_id;
-  const ownerVenue = ownerAsg.find((a) => a.role === "owner" || a.role === "organisation owner")?.venue_id;
+  const ownerVenue = ownerAsg.find(
+    (a) => a.role === "owner" || a.role === "organisation owner",
+  )?.venue_id;
   const ownerOrg = ownerAsg.find((a) => a.role === "owner" || a.role === "organisation owner")?.org;
-  const managerVenue = managerAsg[0]?.venue_id;
   const managerAcct = managerAsg[0]?.acct;
 
   record("topology", "INFO", {
@@ -168,7 +187,7 @@ async function main() {
     ownerTok = await idTokenForEmail(OWNER_EMAIL);
   } catch (err) {
     record("prereq", "BLOCKED", { reason: "token_mint_failed", message: err.message });
-    process.exit(2);
+    throw new Error("Synthetic Firebase token mint failed");
   }
 
   // 1) Assigned staff access
@@ -210,8 +229,8 @@ async function main() {
       ORDER BY v.id
       LIMIT 20
     `;
-    unassignedVenue = candidates.find((c) => !excludeVenues.has(Number(c.id)))?.id
-      ?? candidates[0]?.id;
+    unassignedVenue =
+      candidates.find((c) => !excludeVenues.has(Number(c.id)))?.id ?? candidates[0]?.id;
   }
 
   // 2) Unassigned staff denial
@@ -220,9 +239,7 @@ async function main() {
   } else {
     const res = await apiGet("/facilities", { token: staffTok.idToken, venueId: unassignedVenue });
     const denied = res.status === 404 || res.status === 403;
-    const noLeak =
-      !Array.isArray(res.json?.facilities) ||
-      res.json.facilities.length === 0;
+    const noLeak = !Array.isArray(res.json?.facilities) || res.json.facilities.length === 0;
     record("unassigned_staff_denial", denied && noLeak ? "PASS" : "FAIL", {
       http: res.status,
       error: res.json?.error || null,
@@ -244,8 +261,7 @@ async function main() {
       const mgrTok = await idTokenForEmail(MANAGER_EMAIL);
       const res = await apiGet("/facilities", { token: mgrTok.idToken, venueId: unassignedVenue });
       const denied = res.status === 404 || res.status === 403;
-      const noLeak =
-        !Array.isArray(res.json?.facilities) || res.json.facilities.length === 0;
+      const noLeak = !Array.isArray(res.json?.facilities) || res.json.facilities.length === 0;
       record("unassigned_manager_denial", denied && noLeak ? "PASS" : "FAIL", {
         http: res.status,
         error: res.json?.error || null,
@@ -277,9 +293,7 @@ async function main() {
       venueIdsIsolated: isolated,
       orgVenueCount: orgVenues.length,
       orgWideWithoutPersonalAssignment:
-        orgVenues.length > 1
-          ? "fixture_available"
-          : "NOT_TESTED — org has only one linked venue",
+        orgVenues.length > 1 ? "fixture_available" : "NOT_TESTED — org has only one linked venue",
     });
   }
 
@@ -298,7 +312,10 @@ async function main() {
     );
     let crossVenue = Number(unassignedVenue);
     if (ownerOrgVenueSet.has(crossVenue)) {
-      const alt = await pickForeignVenue(new Set([Number(ownerVenue)]), new Set([String(ownerOrg)]));
+      const alt = await pickForeignVenue(
+        new Set([Number(ownerVenue)]),
+        new Set([String(ownerOrg)]),
+      );
       crossVenue = alt?.venue_id ?? null;
     }
     if (crossVenue == null) {
@@ -306,8 +323,7 @@ async function main() {
     } else {
       const res = await apiGet("/facilities", { token: ownerTok.idToken, venueId: crossVenue });
       const denied = res.status === 404 || res.status === 403;
-      const noLeak =
-        !Array.isArray(res.json?.facilities) || res.json.facilities.length === 0;
+      const noLeak = !Array.isArray(res.json?.facilities) || res.json.facilities.length === 0;
       record("cross_org_owner_denial", denied && noLeak ? "PASS" : "FAIL", {
         http: res.status,
         error: res.json?.error || null,
@@ -317,12 +333,13 @@ async function main() {
     }
   }
 
-  // 6) Revoked/ended assignment denial — requires ended-without-active fixture (read-only)
+  // 6) Revoked/ended assignment denial — requires this run's synthetic fixture (read-only)
   const endedOnly = await venueDb`
     SELECT sa2.email, sa.venue_id
     FROM staff_assignments sa
     JOIN staff_accounts sa2 ON sa2.id = sa.staff_account_id
-    WHERE (sa.active = false OR (sa.ends_at IS NOT NULL AND sa.ends_at <= NOW()))
+    WHERE lower(sa2.email) = ${ENDED_STAFF_EMAIL.toLowerCase()}
+      AND (sa.active = false OR (sa.ends_at IS NOT NULL AND sa.ends_at <= NOW()))
       AND sa.venue_id IS NOT NULL
       AND sa2.firebase_uid IS NOT NULL
       AND sa2.status = 'active'
@@ -337,7 +354,8 @@ async function main() {
   `;
   if (!endedOnly[0]) {
     record("ended_assignment_denial", "BLOCKED", {
-      reason: "no active account with ended-only assignment fixture (refusing to mutate DB)",
+      reason:
+        "run-scoped synthetic ended-assignment fixture is missing (refusing to use existing accounts)",
     });
   } else {
     const tok = await idTokenForEmail(endedOnly[0].email);
@@ -346,8 +364,7 @@ async function main() {
       venueId: endedOnly[0].venue_id,
     });
     const denied = res.status === 404 || res.status === 403;
-    const noLeak =
-      !Array.isArray(res.json?.facilities) || res.json.facilities.length === 0;
+    const noLeak = !Array.isArray(res.json?.facilities) || res.json.facilities.length === 0;
     record("ended_assignment_denial", denied && noLeak ? "PASS" : "FAIL", {
       http: res.status,
       error: res.json?.error || null,
@@ -375,11 +392,22 @@ async function main() {
     INFO: results.filter((r) => r.status === "INFO").length,
   };
   console.log(JSON.stringify({ summary }));
-  if (summary.FAIL > 0) process.exit(1);
-  if (summary.PASS === 0) process.exit(2);
+  if (summary.FAIL > 0) throw new Error("One or more cross-venue assertions failed");
+  if (summary.PASS === 0) throw new Error("No cross-venue assertion was exercised");
 }
 
-main().catch((err) => {
-  console.log(JSON.stringify({ fatal: err.message }));
-  process.exit(2);
+async function run() {
+  try {
+    await main();
+  } catch (err) {
+    console.log(JSON.stringify({ fatal: err.message }));
+    process.exitCode = 2;
+  } finally {
+    await stopEmbeddedApi();
+  }
+}
+
+run().catch((err) => {
+  console.log(JSON.stringify({ cleanupFatal: err.message }));
+  process.exitCode = 2;
 });
