@@ -3,9 +3,15 @@
  * Populates all VenueOS database tables with real data for all active venues
  * so that NO FRONTEND COMPONENT RELIES ON HARDCODED MOCKS.
  */
-import { venueDb } from "../src/config/db-venue.js";
+import "dotenv/config";
+import { assertVenueWriteTarget } from "../src/config/venue-db-safety.js";
 
 async function seedAll() {
+  assertVenueWriteTarget(process.env, {
+    operation: "VenueOS seed",
+    optInEnv: "VENUEOS_SEED_OK",
+  });
+  const { venueDb } = await import("../src/config/db-venue.js");
   console.log("=========================================");
   console.log("   SEEDING ALL REAL DATA INTO NEON DB    ");
   console.log("=========================================\n");
@@ -19,9 +25,12 @@ async function seedAll() {
 
     // 1. SPORTS
     const sports = await venueDb`SELECT id, name FROM sports;`;
-    const badmSport = sports.find(s => s.name.toLowerCase().includes('badminton'))?.id || sports[0]?.id || 1;
-    const footSport = sports.find(s => s.name.toLowerCase().includes('football'))?.id || sports[1]?.id || 2;
-    const cricSport = sports.find(s => s.name.toLowerCase().includes('cricket'))?.id || sports[2]?.id || 3;
+    const badmSport =
+      sports.find((s) => s.name.toLowerCase().includes("badminton"))?.id || sports[0]?.id || 1;
+    const footSport =
+      sports.find((s) => s.name.toLowerCase().includes("football"))?.id || sports[1]?.id || 2;
+    const cricSport =
+      sports.find((s) => s.name.toLowerCase().includes("cricket"))?.id || sports[2]?.id || 3;
 
     // 2. FACILITIES (ensure at least 4 active facilities)
     const existingFac = await venueDb`SELECT id FROM facilities WHERE venue_id = ${venueId};`;
@@ -77,7 +86,8 @@ async function seedAll() {
     }
 
     // 5. MAINTENANCE TASKS
-    const existingTasks = await venueDb`SELECT id FROM maintenance_tasks WHERE venue_id = ${venueId};`;
+    const existingTasks =
+      await venueDb`SELECT id FROM maintenance_tasks WHERE venue_id = ${venueId};`;
     if (existingTasks.length <= 1) {
       await venueDb`
         INSERT INTO maintenance_tasks (venue_id, title, priority, status, description, created_at, updated_at)
@@ -90,7 +100,8 @@ async function seedAll() {
     }
 
     // 6. MEMBERSHIP PLANS
-    const existingPlans = await venueDb`SELECT id FROM membership_plans WHERE venue_id = ${venueId};`;
+    const existingPlans =
+      await venueDb`SELECT id FROM membership_plans WHERE venue_id = ${venueId};`;
     if (existingPlans.length === 0) {
       await venueDb`
         INSERT INTO membership_plans (venue_id, name, description, price, duration_days, status, created_at, updated_at)
@@ -152,16 +163,8 @@ async function seedAll() {
       console.log("  ✅ Seeded venue policies");
     }
 
-    // 11. BANK ACCOUNTS
-    const existingBank = await venueDb`SELECT id FROM venue_bank_accounts WHERE venue_id = ${venueId};`;
-    if (existingBank.length === 0) {
-      await venueDb`
-        INSERT INTO venue_bank_accounts (venue_id, account_name, account_number_encrypted, ifsc, bank_name, verification_status, is_primary, created_at, updated_at)
-        VALUES
-          (${venueId}, 'PlayFit Sports Arena Pvt Ltd', '50200012345678', 'HDFC0000123', 'HDFC Bank Ltd', 'verified', true, NOW(), NOW());
-      `;
-      console.log("  ✅ Seeded primary bank account");
-    }
+    // Bank accounts are intentionally never seeded. They contain sensitive
+    // venue-provided data and must only be created through the encrypted API path.
   }
 
   console.log("\n=========================================");
@@ -170,7 +173,7 @@ async function seedAll() {
   process.exit(0);
 }
 
-seedAll().catch(err => {
+seedAll().catch((err) => {
   console.error("Seeder failed:", err);
   process.exit(1);
 });

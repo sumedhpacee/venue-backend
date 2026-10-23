@@ -9,20 +9,17 @@ const read = (name) => readFileSync(join(dir, name), "utf8");
 
 describe("Phase 3 authorization contracts", () => {
   it("does not read accessCache on the resolveVenueAccess path", () => {
-    const src = readFileSync(
-      join(dir, "../services/venue-access.service.js"),
-      "utf8",
-    );
+    const src = readFileSync(join(dir, "../services/venue-access.service.js"), "utf8");
     assert.equal(src.includes("accessCache.get("), false);
     assert.equal(src.includes("accessCache.set("), false);
   });
 
   it("fails closed when staff_accounts lookup throws", () => {
-    const src = readFileSync(
-      join(dir, "../../middleware/venue-auth.middleware.js"),
-      "utf8",
+    const src = readFileSync(join(dir, "../../middleware/venue-auth.middleware.js"), "utf8");
+    assert.match(
+      src,
+      /return res\.status\(503\)\.json\(\{ error: "Unable to verify staff status" \}\)/,
     );
-    assert.match(src, /return res\.status\(503\)\.json\(\{ error: "Unable to verify staff status" \}\)/);
     assert.match(src, /void reconcileInactiveFirebase\(/);
   });
 
@@ -34,10 +31,7 @@ describe("Phase 3 authorization contracts", () => {
   });
 
   it("GET /roles exposes myPermissions from req.venueAccess", () => {
-    const src = readFileSync(
-      join(dir, "../controllers/venue-roles.controller.js"),
-      "utf8",
-    );
+    const src = readFileSync(join(dir, "../controllers/venue-roles.controller.js"), "utf8");
     assert.match(src, /myPermissions: req\.venueAccess\.permissions/);
   });
 });
@@ -61,5 +55,40 @@ describe("list vs detail requirePermission contracts", () => {
     const src = read("venue-customers.routes.js");
     assert.match(src, /router\.get\("\/", requirePermission\("customers\.read"\)/);
     assert.match(src, /router\.get\("\/:id\/history", requirePermission\("customers\.read"\)/);
+  });
+});
+
+describe("documented multi-permission OR contracts", () => {
+  it("preserves calendar, dashboard, pricing, reviews, and invite read alternatives", () => {
+    assert.match(
+      read("venue-calendar.routes.js"),
+      /requirePermission\("bookings\.read", "facilities\.read"\)/,
+    );
+    assert.match(
+      read("venue-dashboard.routes.js"),
+      /requirePermission\("reports\.read", "bookings\.read"\)/,
+    );
+    assert.match(
+      read("venue-pricing.routes.js"),
+      /requirePermission\("pricing\.manage", "venue\.read"\)/,
+    );
+    assert.match(
+      read("venue-reviews.routes.js"),
+      /requirePermission\("venue\.read", "reports\.read"\)/,
+    );
+    assert.match(
+      read("venue-invites.routes.js"),
+      /requirePermission\("staff\.invite", "staff\.read"\)/,
+    );
+  });
+
+  it("preserves the current staff and role administration alternatives", () => {
+    const src = read("venue-staff.routes.js");
+    assert.match(src, /requirePermission\("staff\.read", "staff\.invite"\)/);
+    assert.match(src, /requirePermission\("staff\.read", "roles\.manage", "staff\.invite"\)/);
+    assert.match(src, /requirePermission\("roles\.manage", "staff\.invite"\)/);
+    assert.match(src, /requirePermission\("roles\.manage", "staff\.manage"\)/);
+    assert.match(src, /requirePermission\("roles\.manage", "staff\.manage", "staff\.invite"\)/);
+    assert.match(src, /requirePermission\("staff\.manage", "staff\.invite", "roles\.manage"\)/);
   });
 });

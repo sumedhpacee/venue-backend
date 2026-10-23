@@ -32,6 +32,11 @@ import venueModuleRoutes from "./pacee-venue/index.js";
 
 const app = express();
 
+// Trust forwarding headers only from loopback/private reverse proxies. Direct
+// public clients remain untrusted, so they cannot spoof X-Forwarded-For to
+// bypass IP-based pre-authentication limits.
+app.set("trust proxy", "loopback, linklocal, uniquelocal");
+
 app.use(requestId);
 
 // ── Gzip compression — dramatically reduces JSON payload size over the wire ──

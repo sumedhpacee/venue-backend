@@ -1,4 +1,10 @@
-import { rateLimit } from "express-rate-limit";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
+
+const venueActorKey = (req) => {
+  const actorId =
+    req.venueAccess?.staffAccountId || req.staffAccountId || req.firebaseUid || req.userId;
+  return actorId ? `actor:${actorId}` : `ip:${ipKeyGenerator(req.ip)}`;
+};
 
 /**
  * /login-phone is brute-forceable (phone + password guessing), so it gets a
@@ -204,5 +210,48 @@ export const accountDeleteLimiter = rateLimit({
   legacyHeaders: false,
   handler: (req, res) => {
     res.status(429).json({ error: "Too many requests. Please try again later." });
+  },
+});
+
+/**
+ * Invite acceptance runs after Firebase authentication and is keyed by that
+ * actor. This avoids a shared proxy IP letting one invitee exhaust another
+ * invitee's acceptance budget.
+ */
+export const venueInviteAcceptLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: venueActorKey,
+  handler: (_req, res) => {
+    res.status(429).json({ error: "Too many invite acceptance attempts. Please try again later." });
+  },
+});
+
+/**
+ * Administrative invitation and access-control mutations are intentionally
+ * much lower volume than ordinary VenueOS reads. Authentication and RBAC
+ * still run first; this limiter only bounds an already-authorized account.
+ */
+export const venueInviteWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: venueActorKey,
+  handler: (_req, res) => {
+    res.status(429).json({ error: "Too many invitation changes. Please try again later." });
+  },
+});
+
+export const venuePermissionWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: venueActorKey,
+  handler: (_req, res) => {
+    res.status(429).json({ error: "Too many access-control changes. Please try again later." });
   },
 });

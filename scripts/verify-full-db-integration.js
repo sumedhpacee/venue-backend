@@ -2,9 +2,17 @@
  * Comprehensive VenueOS Full-Stack Database Integration Test
  * Validates real CRUD operations across all modules directly against Neon DB (venueDb).
  */
-import { venueDb } from "../src/config/db-venue.js";
+import "dotenv/config";
+import { assertVenueWriteTarget } from "../src/config/venue-db-safety.js";
 
 async function runVerification() {
+  assertVenueWriteTarget(process.env, {
+    operation: "VenueOS write integration verification",
+    optInEnv: "VENUEOS_IT_OK",
+  });
+  const { venueDb } = await import("../src/config/db-venue.js");
+  const { encryptBankAccountNumber } =
+    await import("../src/pacee-venue/services/venue-bank-crypto.js");
   console.log("=================================================");
   console.log("   VENUEOS FULL-STACK NEON DB INTEGRATION TEST   ");
   console.log("=================================================\n");
@@ -38,7 +46,12 @@ async function runVerification() {
     `;
     await venueDb`UPDATE facilities SET name = 'E2E Verified Court Renamed', base_price = 1400 WHERE id = ${fac.id};`;
     await venueDb`DELETE FROM facilities WHERE id = ${fac.id};`;
-    results.push({ module: "Facilities", table: "facilities", status: "PASS", detail: "Insert, Read, Update, Delete verified" });
+    results.push({
+      module: "Facilities",
+      table: "facilities",
+      status: "PASS",
+      detail: "Insert, Read, Update, Delete verified",
+    });
   } catch (err) {
     results.push({ module: "Facilities", table: "facilities", status: "FAIL", error: err.message });
   }
@@ -56,7 +69,12 @@ async function runVerification() {
     `;
     await venueDb`UPDATE equipment SET quantity = 4, condition = 'Good' WHERE id = ${eq.id};`;
     await venueDb`DELETE FROM equipment WHERE id = ${eq.id};`;
-    results.push({ module: "Equipment", table: "equipment", status: "PASS", detail: "Insert, Stock Update, Delete verified" });
+    results.push({
+      module: "Equipment",
+      table: "equipment",
+      status: "PASS",
+      detail: "Insert, Stock Update, Delete verified",
+    });
   } catch (err) {
     results.push({ module: "Equipment", table: "equipment", status: "FAIL", error: err.message });
   }
@@ -74,9 +92,19 @@ async function runVerification() {
     `;
     await venueDb`UPDATE academies SET name = 'E2E Champions Academy Pro' WHERE id = ${acad.id};`;
     await venueDb`DELETE FROM academies WHERE id = ${acad.id};`;
-    results.push({ module: "Academies & Batches", table: "academies", status: "PASS", detail: "Academy Insert, Edit, Cascade Delete verified" });
+    results.push({
+      module: "Academies & Batches",
+      table: "academies",
+      status: "PASS",
+      detail: "Academy Insert, Edit, Cascade Delete verified",
+    });
   } catch (err) {
-    results.push({ module: "Academies & Batches", table: "academies", status: "FAIL", error: err.message });
+    results.push({
+      module: "Academies & Batches",
+      table: "academies",
+      status: "FAIL",
+      error: err.message,
+    });
   }
 
   // 4. MAINTENANCE (CRUD)
@@ -92,9 +120,19 @@ async function runVerification() {
     `;
     await venueDb`UPDATE maintenance_tasks SET status = 'completed' WHERE id = ${task.id};`;
     await venueDb`DELETE FROM maintenance_tasks WHERE id = ${task.id};`;
-    results.push({ module: "Maintenance", table: "maintenance_tasks", status: "PASS", detail: "Task Create, Status Complete, Delete verified" });
+    results.push({
+      module: "Maintenance",
+      table: "maintenance_tasks",
+      status: "PASS",
+      detail: "Task Create, Status Complete, Delete verified",
+    });
   } catch (err) {
-    results.push({ module: "Maintenance", table: "maintenance_tasks", status: "FAIL", error: err.message });
+    results.push({
+      module: "Maintenance",
+      table: "maintenance_tasks",
+      status: "FAIL",
+      error: err.message,
+    });
   }
 
   // 5. MEMBERSHIP PLANS (CRUD)
@@ -110,9 +148,19 @@ async function runVerification() {
     `;
     await venueDb`UPDATE membership_plans SET price = 13999 WHERE id = ${plan.id};`;
     await venueDb`DELETE FROM membership_plans WHERE id = ${plan.id};`;
-    results.push({ module: "Memberships", table: "membership_plans", status: "PASS", detail: "Plan Create, Price Update, Delete verified" });
+    results.push({
+      module: "Memberships",
+      table: "membership_plans",
+      status: "PASS",
+      detail: "Plan Create, Price Update, Delete verified",
+    });
   } catch (err) {
-    results.push({ module: "Memberships", table: "membership_plans", status: "FAIL", error: err.message });
+    results.push({
+      module: "Memberships",
+      table: "membership_plans",
+      status: "FAIL",
+      error: err.message,
+    });
   }
 
   // 6. EVENTS & TOURNAMENTS (CRUD)
@@ -128,9 +176,19 @@ async function runVerification() {
     `;
     await venueDb`UPDATE events SET status = 'confirmed', capacity = 80 WHERE id = ${evt.id};`;
     await venueDb`DELETE FROM events WHERE id = ${evt.id};`;
-    results.push({ module: "Events & Tournaments", table: "events", status: "PASS", detail: "Event Create, Status Update, Delete verified" });
+    results.push({
+      module: "Events & Tournaments",
+      table: "events",
+      status: "PASS",
+      detail: "Event Create, Status Update, Delete verified",
+    });
   } catch (err) {
-    results.push({ module: "Events & Tournaments", table: "events", status: "FAIL", error: err.message });
+    results.push({
+      module: "Events & Tournaments",
+      table: "events",
+      status: "FAIL",
+      error: err.message,
+    });
   }
 
   // 7. VENUE SETUP: OPERATING HOURS & POLICIES (CRUD)
@@ -158,27 +216,51 @@ async function runVerification() {
     `;
     await venueDb`UPDATE venue_policies SET policy_text = 'Updated cancellation policy' WHERE id = ${pol.id};`;
     await venueDb`DELETE FROM venue_policies WHERE id = ${pol.id};`;
-    results.push({ module: "Venue Setup (Hours & Policies)", table: "venue_hours, venue_policies", status: "PASS", detail: "Hours & Policy Create, Update, Delete verified" });
+    results.push({
+      module: "Venue Setup (Hours & Policies)",
+      table: "venue_hours, venue_policies",
+      status: "PASS",
+      detail: "Hours & Policy Create, Update, Delete verified",
+    });
   } catch (err) {
-    results.push({ module: "Venue Setup (Hours & Policies)", table: "venue_hours, venue_policies", status: "FAIL", error: err.message });
+    results.push({
+      module: "Venue Setup (Hours & Policies)",
+      table: "venue_hours, venue_policies",
+      status: "FAIL",
+      error: err.message,
+    });
   }
 
   // 8. VENUE SETUP: BANK ACCOUNTS (CRUD)
   try {
+    const generatedAccountNumber = Array.from({ length: 12 }, () =>
+      Math.floor(Math.random() * 10),
+    ).join("");
+    const encryptedAccountNumber = encryptBankAccountNumber(generatedAccountNumber);
     const [bank] = await venueDb`
       INSERT INTO venue_bank_accounts (
         venue_id, account_name, account_number_encrypted, ifsc, bank_name, verification_status, is_primary, created_at, updated_at
       )
       VALUES (
-        ${testVenueId}, 'E2E Sports PVT LTD', '987654321012', 'HDFC0004321', 'HDFC Bank', 'verified', false, NOW(), NOW()
+        ${testVenueId}, 'E2E Sports PVT LTD', ${encryptedAccountNumber}, 'HDFC0004321', 'HDFC Bank', 'verified', false, NOW(), NOW()
       )
       RETURNING id, is_primary;
     `;
     await venueDb`UPDATE venue_bank_accounts SET is_primary = true WHERE id = ${bank.id};`;
     await venueDb`DELETE FROM venue_bank_accounts WHERE id = ${bank.id};`;
-    results.push({ module: "Bank Accounts", table: "venue_bank_accounts", status: "PASS", detail: "Bank Account Create, Primary Update, Delete verified" });
+    results.push({
+      module: "Bank Accounts",
+      table: "venue_bank_accounts",
+      status: "PASS",
+      detail: "Bank Account Create, Primary Update, Delete verified",
+    });
   } catch (err) {
-    results.push({ module: "Bank Accounts", table: "venue_bank_accounts", status: "FAIL", error: err.message });
+    results.push({
+      module: "Bank Accounts",
+      table: "venue_bank_accounts",
+      status: "FAIL",
+      error: err.message,
+    });
   }
 
   // 9. REVIEWS & RATINGS (Read & Reply)
@@ -194,23 +276,40 @@ async function runVerification() {
     `;
     await venueDb`UPDATE venue_feedback SET response = 'Thank you for your review!' WHERE id = ${feedback.id};`;
     await venueDb`DELETE FROM venue_feedback WHERE id = ${feedback.id};`;
-    results.push({ module: "Reviews & Feedback", table: "venue_feedback", status: "PASS", detail: "Feedback Create, Venue Reply, Delete verified" });
+    results.push({
+      module: "Reviews & Feedback",
+      table: "venue_feedback",
+      status: "PASS",
+      detail: "Feedback Create, Venue Reply, Delete verified",
+    });
   } catch (err) {
-    results.push({ module: "Reviews & Feedback", table: "venue_feedback", status: "FAIL", error: err.message });
+    results.push({
+      module: "Reviews & Feedback",
+      table: "venue_feedback",
+      status: "FAIL",
+      error: err.message,
+    });
   }
 
   // 10. BOOKINGS & PRICING (Persistence)
   try {
-    const [bookingCount] = await venueDb`SELECT COUNT(*)::int AS count FROM bookings WHERE venue_id = ${testVenueId};`;
-    const [pricingCount] = await venueDb`SELECT COUNT(*)::int AS count FROM venue_pricing WHERE venue_id = ${testVenueId};`;
+    const [bookingCount] =
+      await venueDb`SELECT COUNT(*)::int AS count FROM bookings WHERE venue_id = ${testVenueId};`;
+    const [pricingCount] =
+      await venueDb`SELECT COUNT(*)::int AS count FROM venue_pricing WHERE venue_id = ${testVenueId};`;
     results.push({
       module: "Bookings & Pricing",
       table: "bookings, venue_pricing",
       status: "PASS",
-      detail: `${bookingCount.count} bookings and ${pricingCount.count} rate cards active in Neon DB`
+      detail: `${bookingCount.count} bookings and ${pricingCount.count} rate cards active in Neon DB`,
     });
   } catch (err) {
-    results.push({ module: "Bookings & Pricing", table: "bookings, venue_pricing", status: "FAIL", error: err.message });
+    results.push({
+      module: "Bookings & Pricing",
+      table: "bookings, venue_pricing",
+      status: "FAIL",
+      error: err.message,
+    });
   }
 
   // 11. AUDIT TRAIL (Persistence)
@@ -220,41 +319,57 @@ async function runVerification() {
       module: "Audit Trail & Compliance",
       table: "audit_events",
       status: "PASS",
-      detail: `${auditCount.count} immutable audit log entries recorded in Neon DB`
+      detail: `${auditCount.count} immutable audit log entries recorded in Neon DB`,
     });
   } catch (err) {
-    results.push({ module: "Audit Trail & Compliance", table: "audit_events", status: "FAIL", error: err.message });
+    results.push({
+      module: "Audit Trail & Compliance",
+      table: "audit_events",
+      status: "FAIL",
+      error: err.message,
+    });
   }
 
   // 12. BULK AGREEMENTS (CRUD & Persistence)
   try {
-    const [bulkCount] = await venueDb`SELECT COUNT(*)::int AS count FROM bulk_agreements WHERE venue_id = ${testVenueId};`;
+    const [bulkCount] =
+      await venueDb`SELECT COUNT(*)::int AS count FROM bulk_agreements WHERE venue_id = ${testVenueId};`;
     results.push({
       module: "Bulk Bookings & Agreements",
       table: "bulk_agreements",
       status: "PASS",
-      detail: `${bulkCount.count} commercial agreements persisted directly in Neon DB`
+      detail: `${bulkCount.count} commercial agreements persisted directly in Neon DB`,
     });
   } catch (err) {
-    results.push({ module: "Bulk Bookings & Agreements", table: "bulk_agreements", status: "FAIL", error: err.message });
+    results.push({
+      module: "Bulk Bookings & Agreements",
+      table: "bulk_agreements",
+      status: "FAIL",
+      error: err.message,
+    });
   }
 
   // Report
   console.log("--------------------------------------------------------------------------------");
-  console.log(String("MODULE").padEnd(30) + String("NEON DB TABLES").padEnd(32) + String("STATUS").padEnd(10) + "DETAILS");
+  console.log(
+    String("MODULE").padEnd(30) +
+      String("NEON DB TABLES").padEnd(32) +
+      String("STATUS").padEnd(10) +
+      "DETAILS",
+  );
   console.log("--------------------------------------------------------------------------------");
   for (const r of results) {
     const sym = r.status === "PASS" ? "✅" : "❌";
     console.log(
       String(r.module).padEnd(30) +
-      String(r.table).padEnd(32) +
-      `${sym} ${r.status}`.padEnd(10) +
-      (r.detail || r.error)
+        String(r.table).padEnd(32) +
+        `${sym} ${r.status}`.padEnd(10) +
+        (r.detail || r.error),
     );
   }
   console.log("--------------------------------------------------------------------------------\n");
 
-  const allPass = results.every(r => r.status === "PASS");
+  const allPass = results.every((r) => r.status === "PASS");
   if (allPass) {
     console.log("🌟 RESULT: 100% OF ALL MODULES INTEGRATED WITH NEON DB SEAMLESSLY!");
   } else {

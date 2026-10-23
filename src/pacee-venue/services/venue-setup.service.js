@@ -4,45 +4,9 @@
  *
  * venue_hours is the VenueOS weekly schedule only — we do NOT sync or write venues.open_time / close_time.
  */
-import crypto from "node:crypto";
 import { venueDb } from "../../config/db-venue.js";
 import { writeAuditEvent } from "./venue-audit.service.js";
-
-const bankEncryptionKey = () => {
-  const secret = process.env.VENUE_BANK_ENCRYPTION_KEY || process.env.NEW_VENUE_DB_URL;
-  if (!secret) {
-    throw Object.assign(new Error("Bank account encryption is not configured"), { status: 503 });
-  }
-  return crypto.createHash("sha256").update(secret).digest();
-};
-
-const encryptAccountNumber = (accountNumber) => {
-  const plain = String(accountNumber).replace(/\s/g, "");
-  if (!plain) {
-    throw Object.assign(new Error("accountNumber is required"), { status: 400 });
-  }
-  const last4 = plain.slice(-4);
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", bankEncryptionKey(), iv);
-  const enc = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return JSON.stringify({
-    last4,
-    iv: iv.toString("base64"),
-    tag: tag.toString("base64"),
-    data: enc.toString("base64"),
-  });
-};
-
-const parseAccountPayload = (stored) => {
-  if (!stored) return { last4: null };
-  try {
-    const p = JSON.parse(stored);
-    return { last4: p.last4 ?? null };
-  } catch {
-    return { last4: null };
-  }
-};
+import { encryptBankAccountNumber, maskBankAccountRow } from "./venue-bank-crypto.js";
 
 const normalizeTime = (value) => {
   if (value == null || value === "") return null;
@@ -117,21 +81,7 @@ const formatLegalEntity = (r) => ({
   updatedAt: r.updated_at,
 });
 
-const formatBankAccount = (r) => {
-  const { last4 } = parseAccountPayload(r.account_number_encrypted);
-  return {
-    id: r.id,
-    venueId: r.venue_id,
-    accountName: r.account_name,
-    accountNumberLast4: last4,
-    ifsc: r.ifsc,
-    bankName: r.bank_name,
-    verificationStatus: r.verification_status,
-    isPrimary: Boolean(r.is_primary),
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-  };
-};
+const formatBankAccount = maskBankAccountRow;
 
 const assertNoOtherPrimary = async (venueId, excludeId = null) => {
   const rows = await venueDb`
@@ -141,10 +91,9 @@ const assertNoOtherPrimary = async (venueId, excludeId = null) => {
     LIMIT 1;
   `;
   if (rows[0]) {
-    throw Object.assign(
-      new Error("Another primary bank account already exists for this venue"),
-      { status: 409 }
-    );
+    throw Object.assign(new Error("Another primary bank account already exists for this venue"), {
+      status: 409,
+    });
   }
 };
 
@@ -183,16 +132,15 @@ export const putHours = async (venueId, access, { days } = {}) => {
       if (day.openTime == null || day.closeTime == null) {
         throw Object.assign(
           new Error(`openTime and closeTime are required when day ${dayOfWeek} is not closed`),
-          { status: 400 }
+          { status: 400 },
         );
       }
       openTime = normalizeTime(day.openTime);
       closeTime = normalizeTime(day.closeTime);
       if (timeToMinutes(openTime) >= timeToMinutes(closeTime)) {
-        throw Object.assign(
-          new Error(`openTime must be before closeTime for day ${dayOfWeek}`),
-          { status: 400 }
-        );
+        throw Object.assign(new Error(`openTime must be before closeTime for day ${dayOfWeek}`), {
+          status: 400,
+        });
       }
     }
 
@@ -213,7 +161,7 @@ export const putHours = async (venueId, access, { days } = {}) => {
           closed = EXCLUDED.closed,
           updated_at = NOW()
         RETURNING *;
-      `
+      `,
     );
   }
 
@@ -347,7 +295,11 @@ export const listPolicies = async (venueId) => {
   return rows.map(formatPolicy);
 };
 
-export const createPolicy = async (venueId, access, { policyType, policyText, active = true } = {}) => {
+export const createPolicy = async (
+  venueId,
+  access,
+  { policyType, policyText, active = true } = {},
+) => {
   if (!policyType?.trim()) {
     throw Object.assign(new Error("policyType is required"), { status: 400 });
   }
@@ -522,6 +474,10 @@ export const createBankAccount = async (venueId, access, body = {}) => {
     throw Object.assign(new Error("ifsc is required"), { status: 400 });
   }
 
+  // Validate and encrypt before any replacePrimary mutation so a missing or
+  // invalid key cannot leave the venue without its previous primary account.
+  const accountNumberEncrypted = encryptBankAccountNumber(accountNumber);
+
   if (isPrimary) {
     if (replacePrimary) {
       await venueDb`
@@ -533,8 +489,6 @@ export const createBankAccount = async (venueId, access, body = {}) => {
       await assertNoOtherPrimary(venueId);
     }
   }
-
-  const accountNumberEncrypted = encryptAccountNumber(accountNumber);
 
   const rows = await venueDb`
     INSERT INTO venue_bank_accounts (
@@ -585,6 +539,13 @@ export const patchBankAccount = async (accountId, venueId, access, body = {}) =>
     replacePrimary = false,
   } = body;
 
+  // Fail before any replacePrimary mutation when encryption configuration or
+  // the replacement account number is invalid.
+  let accountNumberEncrypted;
+  if (accountNumber !== undefined) {
+    accountNumberEncrypted = encryptBankAccountNumber(accountNumber);
+  }
+
   if (isPrimary === true) {
     if (replacePrimary) {
       await venueDb`
@@ -595,11 +556,6 @@ export const patchBankAccount = async (accountId, venueId, access, body = {}) =>
     } else {
       await assertNoOtherPrimary(venueId, accountId);
     }
-  }
-
-  let accountNumberEncrypted;
-  if (accountNumber !== undefined) {
-    accountNumberEncrypted = encryptAccountNumber(accountNumber);
   }
 
   const rows = await venueDb`
@@ -676,4 +632,3 @@ export const setPrimaryBankAccount = async (accountId, venueId, access) => {
 
   return account;
 };
-

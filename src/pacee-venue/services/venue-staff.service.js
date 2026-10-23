@@ -315,6 +315,7 @@ export const changeStaffRole = async (
       AND sa.staff_account_id = ${targetStaffAccountId}::uuid
       AND sa.active = true
       AND (sa.ends_at IS NULL OR sa.ends_at > NOW())
+    ORDER BY sa.created_at ASC NULLS LAST, sa.id ASC
     LIMIT 1;
   `;
 

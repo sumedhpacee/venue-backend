@@ -18,6 +18,9 @@ export const assertInviteAcceptor = ({ invite, token, firebaseEmail }) => {
       status: 403,
     });
   }
+  if (invite.status !== "pending") {
+    throw Object.assign(new Error(`Invite is ${invite.status}`), { status: 410 });
+  }
   if (!invite.token_hash) {
     throw Object.assign(new Error("Invitation token is required to accept this invite"), {
       status: 400,
@@ -29,7 +32,12 @@ export const assertInviteAcceptor = ({ invite, token, firebaseEmail }) => {
     });
   }
   const incomingHash = crypto.createHash("sha256").update(token.trim()).digest("hex");
-  if (incomingHash !== invite.token_hash) {
+  const incomingBuffer = Buffer.from(incomingHash, "hex");
+  const expectedBuffer = Buffer.from(invite.token_hash, "hex");
+  if (
+    incomingBuffer.length !== expectedBuffer.length ||
+    !crypto.timingSafeEqual(incomingBuffer, expectedBuffer)
+  ) {
     throw Object.assign(new Error("Invalid or mismatched invitation token"), {
       status: 403,
     });
@@ -39,3 +47,7 @@ export const assertInviteAcceptor = ({ invite, token, firebaseEmail }) => {
 /** INSERT assignment only if the pending invite row was consumed in the same statement/txn. */
 export const shouldInsertAssignmentWithConsumedInvite = ({ consumed, shouldInsert }) =>
   Boolean(consumed) && Boolean(shouldInsert);
+
+/** True only when the first query in this transaction returned the consumed invite row. */
+export const inviteWasConsumedByTransaction = (transactionResults) =>
+  Array.isArray(transactionResults?.[0]) && transactionResults[0].length === 1;

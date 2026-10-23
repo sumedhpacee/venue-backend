@@ -20,18 +20,16 @@ import {
   getInviteCredentialMode,
   getVenueAppUrl,
 } from "./venue-email.service.js";
-import {
-  invalidateVenueAccessCache,
-  resolveVenueAccess,
-} from "./venue-access.service.js";
+import { invalidateVenueAccessCache, resolveVenueAccess } from "./venue-access.service.js";
 import { invalidateStaffVenuesCache } from "./venue-bootstrap.service.js";
-import {
-  mapRbacDirectoryRows,
-  resolveAcceptAssignmentAction,
-} from "./venue-rbac-directory.js";
+import { mapRbacDirectoryRows, resolveAcceptAssignmentAction } from "./venue-rbac-directory.js";
 import { clearStaffPermissionOverrides } from "./venue-staff-permissions.service.js";
 import { assertActorCanAssignRole } from "./venue-rbac-guards.js";
-import { assertInviteAcceptor, shouldInsertAssignmentWithConsumedInvite } from "./venue-invite-accept.js";
+import {
+  assertInviteAcceptor,
+  inviteWasConsumedByTransaction,
+  shouldInsertAssignmentWithConsumedInvite,
+} from "./venue-invite-accept.js";
 import { runVenueTransaction } from "./venue-db-transaction.js";
 import { normalizeRoleName } from "./venue-role-defaults.js";
 
@@ -39,9 +37,15 @@ const INVITE_DAYS = 7;
 
 const touchExpired = async (invite) => {
   if (!invite) return invite;
-  if (invite.status === "pending" && invite.expires_at && new Date(invite.expires_at) < new Date()) {
+  if (
+    invite.status === "pending" &&
+    invite.expires_at &&
+    new Date(invite.expires_at) < new Date()
+  ) {
     await venueDb`
-      UPDATE staff_invites SET status = 'expired' WHERE id = ${invite.id} AND status = 'pending';
+      UPDATE staff_invites
+      SET status = 'expired', token_hash = NULL
+      WHERE id = ${invite.id} AND status = 'pending';
     `;
     return { ...invite, status: "expired" };
   }
@@ -329,7 +333,7 @@ export const createInvite = async (
       UPDATE staff_invites
       SET
         email_status = ${mail.sent ? "sent" : "failed"},
-        email_last_error = ${mail.sent ? null : (mail.error || "send failed")}
+        email_last_error = ${mail.sent ? null : mail.error || "send failed"}
       WHERE id = ${inviteRow.id};
     `;
 
@@ -409,7 +413,9 @@ export const resendInvite = async (inviteId, organisationId, access) => {
   `;
   const staff = staffRows[0];
   if (!staff?.firebase_uid) {
-    throw Object.assign(new Error("Staff account not provisioned for this invite"), { status: 409 });
+    throw Object.assign(new Error("Staff account not provisioned for this invite"), {
+      status: 409,
+    });
   }
 
   const credentialMode = getInviteCredentialMode();
@@ -458,7 +464,7 @@ export const resendInvite = async (inviteId, organisationId, access) => {
     UPDATE staff_invites
     SET
       email_status = ${mail.sent ? "sent" : "failed"},
-      email_last_error = ${mail.sent ? null : (mail.error || "send failed")}
+      email_last_error = ${mail.sent ? null : mail.error || "send failed"}
     WHERE id = ${invite.id};
   `;
 
@@ -510,7 +516,7 @@ export const revokeInvite = async (inviteId, organisationId, access) => {
 
   if (invite.status === "pending") {
     await venueDb`
-      UPDATE staff_invites SET status = 'revoked'
+      UPDATE staff_invites SET status = 'revoked', token_hash = NULL
       WHERE id = ${inviteId} AND status = 'pending';
     `;
   }
@@ -569,7 +575,13 @@ export const revokeInvite = async (inviteId, organisationId, access) => {
 /**
  * Accept invite — creates active assignment. Does NOT clear must_change_password.
  */
-export const acceptInvite = async ({ inviteId, token, firebaseUid, firebaseEmail, displayName }) => {
+export const acceptInvite = async ({
+  inviteId,
+  token,
+  firebaseUid,
+  firebaseEmail,
+  displayName,
+}) => {
   if (!firebaseUid || !firebaseEmail) {
     throw Object.assign(new Error("Authenticated email is required to accept an invite"), {
       status: 400,
@@ -586,25 +598,6 @@ export const acceptInvite = async ({ inviteId, token, firebaseUid, firebaseEmail
   invite = await touchExpired(invite);
 
   assertInviteAcceptor({ invite, token, firebaseEmail });
-
-  if (invite.status === "accepted") {
-    const staff = await ensureStaffAccount({
-      firebaseUid,
-      email: firebaseEmail,
-      displayName,
-    });
-    return {
-      staffAccountId: staff.id,
-      organisationId: invite.organisation_id,
-      venueId: invite.venue_id,
-      roleId: invite.role_id,
-      alreadyAccepted: true,
-    };
-  }
-
-  if (invite.status !== "pending") {
-    throw Object.assign(new Error(`Invite is ${invite.status}`), { status: 410 });
-  }
 
   const roleOk = await venueDb`
     SELECT id FROM roles
@@ -650,10 +643,9 @@ export const acceptInvite = async ({ inviteId, token, firebaseUid, firebaseEmail
     inviteRoleId: invite.role_id,
   });
   if (action === "conflict") {
-    throw Object.assign(
-      new Error("This account already has an active assignment at this venue"),
-      { status: 409 },
-    );
+    throw Object.assign(new Error("This account already has an active assignment at this venue"), {
+      status: 409,
+    });
   }
 
   const shouldInsert = action === "create";
@@ -663,7 +655,7 @@ export const acceptInvite = async ({ inviteId, token, firebaseUid, firebaseEmail
     ops.push(venueDb`
       WITH taken AS (
         UPDATE staff_invites
-        SET status = 'accepted', accepted_at = NOW()
+        SET status = 'accepted', accepted_at = NOW(), token_hash = NULL
         WHERE id = ${inviteId} AND status = 'pending'
         RETURNING organisation_id, venue_id, role_id
       )
@@ -673,41 +665,35 @@ export const acceptInvite = async ({ inviteId, token, firebaseUid, firebaseEmail
       )
       SELECT ${staff.id}, taken.organisation_id, taken.venue_id, taken.role_id,
              NOW(), true, NOW()
-      FROM taken;
+      FROM taken
+      RETURNING id;
     `);
   } else {
     ops.push(venueDb`
       UPDATE staff_invites
-      SET status = 'accepted', accepted_at = NOW()
-      WHERE id = ${inviteId} AND status = 'pending';
+      SET status = 'accepted', accepted_at = NOW(), token_hash = NULL
+      WHERE id = ${inviteId} AND status = 'pending'
+      RETURNING id;
     `);
   }
 
+  let transactionResults;
   try {
-    await runVenueTransaction(ops, venueDb);
+    transactionResults = await runVenueTransaction(ops, venueDb);
   } catch (err) {
-    if (err?.code === "23505" && shouldInsert) {
-      const replay = await venueDb`
-        SELECT status FROM staff_invites WHERE id = ${inviteId} LIMIT 1;
-      `;
-      if (replay[0]?.status === "accepted") {
-        return {
-          staffAccountId: staff.id,
-          organisationId: invite.organisation_id,
-          venueId,
-          roleId: invite.role_id,
-          alreadyAccepted: true,
-        };
-      }
+    if (err?.code === "23505") {
+      throw Object.assign(new Error("This invite or venue assignment was already consumed"), {
+        status: 409,
+      });
     }
     throw err;
   }
 
-  const consumed = await venueDb`
-    SELECT status FROM staff_invites WHERE id = ${inviteId} LIMIT 1;
-  `;
-  const inviteConsumed = consumed[0]?.status === "accepted";
-  if (shouldInsert && !shouldInsertAssignmentWithConsumedInvite({ consumed: inviteConsumed, shouldInsert: true })) {
+  const inviteConsumed = inviteWasConsumedByTransaction(transactionResults);
+  if (
+    shouldInsert &&
+    !shouldInsertAssignmentWithConsumedInvite({ consumed: inviteConsumed, shouldInsert: true })
+  ) {
     throw Object.assign(new Error("Invite could not be accepted atomically"), { status: 409 });
   }
   if (!shouldInsert && !inviteConsumed) {

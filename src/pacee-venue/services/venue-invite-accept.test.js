@@ -1,7 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { assertInviteAcceptor, shouldInsertAssignmentWithConsumedInvite } from "./venue-invite-accept.js";
+import {
+  assertInviteAcceptor,
+  inviteWasConsumedByTransaction,
+  shouldInsertAssignmentWithConsumedInvite,
+} from "./venue-invite-accept.js";
 
 const rawToken = "a".repeat(64);
 const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
@@ -47,6 +51,18 @@ describe("assertInviteAcceptor", () => {
     );
   });
 
+  it("rejects replay after an invite has already been accepted", () => {
+    assert.throws(
+      () =>
+        assertInviteAcceptor({
+          invite: { ...pending, status: "accepted" },
+          token: rawToken,
+          firebaseEmail: "invitee@example.com",
+        }),
+      (err) => err.status === 410,
+    );
+  });
+
   it("fails closed when token_hash is missing", () => {
     assert.throws(
       () =>
@@ -62,8 +78,25 @@ describe("assertInviteAcceptor", () => {
 
 describe("shouldInsertAssignmentWithConsumedInvite", () => {
   it("inserts only when the pending invite row was consumed", () => {
-    assert.equal(shouldInsertAssignmentWithConsumedInvite({ consumed: true, shouldInsert: true }), true);
-    assert.equal(shouldInsertAssignmentWithConsumedInvite({ consumed: false, shouldInsert: true }), false);
-    assert.equal(shouldInsertAssignmentWithConsumedInvite({ consumed: true, shouldInsert: false }), false);
+    assert.equal(
+      shouldInsertAssignmentWithConsumedInvite({ consumed: true, shouldInsert: true }),
+      true,
+    );
+    assert.equal(
+      shouldInsertAssignmentWithConsumedInvite({ consumed: false, shouldInsert: true }),
+      false,
+    );
+    assert.equal(
+      shouldInsertAssignmentWithConsumedInvite({ consumed: true, shouldInsert: false }),
+      false,
+    );
+  });
+});
+
+describe("inviteWasConsumedByTransaction", () => {
+  it("accepts only a row returned by this transaction", () => {
+    assert.equal(inviteWasConsumedByTransaction([[{ id: "invite-1" }]]), true);
+    assert.equal(inviteWasConsumedByTransaction([[]]), false);
+    assert.equal(inviteWasConsumedByTransaction([]), false);
   });
 });

@@ -5,9 +5,17 @@
  * Usage: node scripts/e2e-staff-overrides-verify.mjs
  */
 import "dotenv/config";
-import { venueDb } from "../src/config/db-venue.js";
-import { createCustomToken } from "../src/config/firebase-admin.js";
-import { invalidateVenueAccessCache } from "../src/pacee-venue/services/venue-access.service.js";
+import { assertVenueWriteTarget } from "../src/config/venue-db-safety.js";
+
+assertVenueWriteTarget(process.env, {
+  operation: "VenueOS staff-override E2E",
+  optInEnv: "VENUEOS_IT_OK",
+});
+
+const { venueDb } = await import("../src/config/db-venue.js");
+const { createCustomToken } = await import("../src/config/firebase-admin.js");
+const { invalidateVenueAccessCache } =
+  await import("../src/pacee-venue/services/venue-access.service.js");
 
 const BASE = process.env.VENUE_API_BASE || "http://localhost:5001/api/v1/venue-dashboard";
 const API_KEY = process.env.FIREBASE_WEB_API_KEY;
@@ -221,9 +229,7 @@ async function main() {
     body: { grants: [], denies: ["payments.read"] },
     status: mgrDeny.status,
     error: mgrDeny.json?.error || null,
-    staffA_effective_has_payments_read: Boolean(
-      mgrDeny.json?.effective?.includes("payments.read"),
-    ),
+    staffA_effective_has_payments_read: Boolean(mgrDeny.json?.effective?.includes("payments.read")),
     db_denies_before: beforeRestrict.denies,
     db_denies_after: afterRestrict.denies,
   });
@@ -353,7 +359,11 @@ async function main() {
 
   console.log("\n=== SUMMARY ===");
   for (const row of report) {
-    if (row.scenario === "setup" || row.scenario.startsWith("prep") || row.scenario.startsWith("cleanup"))
+    if (
+      row.scenario === "setup" ||
+      row.scenario.startsWith("prep") ||
+      row.scenario.startsWith("cleanup")
+    )
       continue;
     console.log(row.scenario, "→", row.status ?? row.grant_status ?? "see fields");
   }

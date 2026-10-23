@@ -18,6 +18,7 @@ import {
   putStaffMemberPermissions,
   postResetStaffMemberPermissions,
 } from "../controllers/venue-staff-permissions.controller.js";
+import { venuePermissionWriteLimiter } from "../../middleware/rateLimit.middleware.js";
 
 const router = express.Router();
 
@@ -39,11 +40,13 @@ router.get(
 router.put(
   "/:staffAccountId/permissions",
   requirePermission("roles.manage", "staff.invite"),
+  venuePermissionWriteLimiter,
   putStaffMemberPermissions,
 );
 router.post(
   "/:staffAccountId/permissions/reset",
   requirePermission("roles.manage", "staff.invite"),
+  venuePermissionWriteLimiter,
   postResetStaffMemberPermissions,
 );
 
@@ -51,11 +54,13 @@ router.post(
 router.put(
   "/:id/role",
   requirePermission("roles.manage", "staff.manage"),
+  venuePermissionWriteLimiter,
   putStaffRole,
 );
 router.patch(
   "/:id/status",
   requirePermission("roles.manage", "staff.manage", "staff.invite"),
+  venuePermissionWriteLimiter,
   patchStaffStatus,
 );
 
@@ -65,6 +70,7 @@ router.put("/:id", requirePermission("staff.manage"), editStaff);
 router.delete(
   "/:id",
   requirePermission("staff.manage", "staff.invite", "roles.manage"),
+  venuePermissionWriteLimiter,
   removeStaff,
 );
 

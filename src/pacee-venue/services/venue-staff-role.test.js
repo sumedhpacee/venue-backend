@@ -17,6 +17,13 @@ describe("changeStaffRole schema contract", () => {
     assert.equal(/updated_at/i.test(schemaSrc), false);
   });
 
+  it("updates the same assignment row the directory maps (earliest active)", () => {
+    assert.match(
+      serviceSrc,
+      /sa\.staff_account_id = \$\{targetStaffAccountId\}::uuid[\s\S]*ORDER BY sa\.created_at ASC NULLS LAST, sa\.id ASC\s+LIMIT 1/s,
+    );
+  });
+
   it("does not SET updated_at when changing a staff assignment role", () => {
     const roleUpdate = serviceSrc.match(
       /UPDATE staff_assignments\s+SET role_id = \$\{newRoleId\}::uuid[^;]*/s,
