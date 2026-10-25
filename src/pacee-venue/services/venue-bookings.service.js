@@ -131,17 +131,23 @@ export const getVenueBookings = async (venueId, filters = {}) => {
   };
 };
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // ─────────────────────────────────────────────────────────────
 // getBookingById
 // ─────────────────────────────────────────────────────────────
 /**
  * Fetch a single booking, scoped to a venue (ownership check).
  *
- * @param {number} bookingId
+ * @param {number|string} bookingId
  * @param {number} venueId
  * @returns {Promise<object|null>}
  */
 export const getBookingById = async (bookingId, venueId) => {
+  if (!bookingId || !UUID_REGEX.test(String(bookingId).trim())) {
+    return null;
+  }
+
   const rows = await venueDb`
     SELECT
       b.id,
@@ -209,13 +215,17 @@ export const getBookingById = async (bookingId, venueId) => {
  * @returns {Promise<boolean>} true if cancelled, false if not found / already cancelled
  */
 export const cancelVenueBooking = async (bookingId, venueId, auditContext = {}) => {
+  if (!bookingId || !UUID_REGEX.test(String(bookingId).trim())) {
+    return false;
+  }
+
   const rows = await venueDb`
     UPDATE bookings
     SET    status     = 'cancelled',
            updated_at = NOW()
     WHERE  id       = ${bookingId}
       AND  venue_id = ${venueId}
-      AND  status  != 'cancelled'
+      AND  status NOT IN ('cancelled', 'completed')
     RETURNING id;
   `;
   if (rows.length === 0) return false;
@@ -277,26 +287,13 @@ export const createDeskBooking = async (venueId, staffAccountId, {
       // Mock / placeholder ID from frontend (e.g. a45-f1) — treat as null facility
       facilityId = null;
     } else {
-      let fac = await venueDb`
+      const fac = await venueDb`
         SELECT id, status, sport_id, base_price, venue_id FROM facilities
         WHERE id = ${facilityId} AND venue_id = ${venueId}
         LIMIT 1;
       `;
-      if (!fac[0] && staffAccountId) {
-        const facOrg = await venueDb`
-          SELECT f.id, f.status, f.sport_id, f.base_price, f.venue_id
-          FROM facilities f
-          JOIN staff_assignments sa ON sa.venue_id = f.venue_id
-          WHERE f.id = ${facilityId} AND sa.staff_account_id = ${staffAccountId} AND sa.active = true
-          LIMIT 1;
-        `;
-        if (facOrg[0]) {
-          fac = facOrg;
-          venueId = facOrg[0].venue_id;
-        }
-      }
       if (!fac[0]) {
-        throw Object.assign(new Error("Facility not found"), { status: 404 });
+        throw Object.assign(new Error("Facility not found for this venue"), { status: 404 });
       }
       if (fac[0].status === "inactive" || fac[0].status === "archived") {
         throw Object.assign(new Error("Facility is not active"), { status: 409 });

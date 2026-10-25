@@ -1,5 +1,6 @@
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { calculateEloChange } from "../utils/competitiveRating.js";
 
 // See bookings.service.test.js for why this must run before importing db.js.
 const TEST_DATABASE_URL =
@@ -10,7 +11,6 @@ let sql;
 let createMatch, createJoinRequest, respondToJoinRequest, recordMatchAttendance;
 let setMatchFormat, setMatchSides, submitMatchResult, confirmMatchResult, disputeMatchResult;
 let resolveMatchResultDispute, correctMatchResult, getMyCompetitiveRatings, getMatchRatingStatus;
-let calculateEloChange;
 let dbReachable = true;
 
 try {
@@ -34,7 +34,6 @@ if (dbReachable) {
     getMyCompetitiveRatings,
     getMatchRatingStatus,
   } = await import("./competitiveRating.service.js"));
-  ({ calculateEloChange } = await import("../utils/competitiveRating.js"));
 }
 
 const p1 = "eeee0001-0000-0000-0000-000000000001"; // creator, plays
@@ -136,21 +135,18 @@ const makeRatedMatch = async ({
 };
 
 test("Elo math: equal ratings produces a symmetric +16/-16 change at K=32", () => {
-  if (!dbReachable) return;
   const { expectedA, changeA } = calculateEloChange(1200, 1200, 1);
   assert.equal(expectedA, 0.5);
   assert.equal(changeA, 16);
 });
 
 test("Elo math: a big underdog win produces close to the full K-factor change", () => {
-  if (!dbReachable) return;
   const { expectedA, changeA } = calculateEloChange(1000, 1400, 1);
   assert.ok(expectedA < 0.1);
   assert.ok(changeA > 28);
 });
 
 test("Elo math: a draw between equal ratings produces zero change", () => {
-  if (!dbReachable) return;
   const { changeA } = calculateEloChange(1200, 1200, 0.5);
   assert.equal(changeA, 0);
 });

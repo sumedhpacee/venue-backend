@@ -54,3 +54,53 @@ describe("formatVenueBookingRow", () => {
     );
   });
 });
+
+describe("getBookingById and cancelVenueBooking validation", () => {
+  it("returns null for malformed booking IDs without executing a query", async () => {
+    assert.equal(await bookingService.getBookingById("invalid-id", 1), null);
+    assert.equal(await bookingService.getBookingById("", 1), null);
+    assert.equal(await bookingService.getBookingById(null, 1), null);
+  });
+
+  it("returns false for malformed booking IDs on cancel without executing a query", async () => {
+    assert.equal(await bookingService.cancelVenueBooking("not-a-uuid", 1), false);
+    assert.equal(await bookingService.cancelVenueBooking(undefined, 1), false);
+    assert.equal(await bookingService.cancelVenueBooking("12345", 1), false);
+  });
+});
+
+describe("createDeskBooking input validation", () => {
+  it("rejects missing bookingDate, startTime, or endTime with 400", async () => {
+    await assert.rejects(
+      () => bookingService.createDeskBooking(1, "staff-1", { startTime: "10:00", endTime: "11:00" }),
+      (err) => err.status === 400 && err.message.includes("bookingDate"),
+    );
+    await assert.rejects(
+      () => bookingService.createDeskBooking(1, "staff-1", { bookingDate: "2026-10-25", endTime: "11:00" }),
+      (err) => err.status === 400 && err.message.includes("startTime"),
+    );
+    await assert.rejects(
+      () => bookingService.createDeskBooking(1, "staff-1", { bookingDate: "2026-10-25", startTime: "10:00" }),
+      (err) => err.status === 400 && err.message.includes("endTime"),
+    );
+  });
+
+  it("rejects endTime earlier than or equal to startTime with 400", async () => {
+    await assert.rejects(
+      () => bookingService.createDeskBooking(1, "staff-1", {
+        bookingDate: "2026-10-25",
+        startTime: "11:00",
+        endTime: "10:00",
+      }),
+      (err) => err.status === 400 && err.message.includes("endTime must be after startTime"),
+    );
+    await assert.rejects(
+      () => bookingService.createDeskBooking(1, "staff-1", {
+        bookingDate: "2026-10-25",
+        startTime: "10:00",
+        endTime: "10:00",
+      }),
+      (err) => err.status === 400 && err.message.includes("endTime must be after startTime"),
+    );
+  });
+});

@@ -9,30 +9,39 @@
 
 import { venueDb } from "../../config/db-venue.js";
 
-const formatVenuePayment = (r) => ({
-  id:                   r.id,
-  bookingId:            r.booking_id,
-  amount:               Number(r.amount),
-  status:               r.status,
-  createdAt:            r.created_at,
-  reconciliationStatus: r.reconciliation_status ?? null,
-  collectedByStaffId:   r.collected_by_staff_id ?? null,
-  paymentMethod:        r.payment_method ?? null,
-  customerName:         r.customer_name ?? null,
-  proofReference:       r.proof_reference ?? null,
-  notes:                r.notes ?? null,
-});
+export const formatVenuePayment = (r) => {
+  let paymentMethod = null;
+  if (r.notes && typeof r.notes === "string") {
+    const m = r.notes.match(/\[(?:.*Method:\s*([^|\]]+))?[^\]]*\]/);
+    if (m && m[1]) paymentMethod = m[1].trim();
+  }
+  return {
+    id:                   r.id,
+    bookingId:            r.booking_id,
+    amount:               Number(r.amount),
+    status:               r.status,
+    createdAt:            r.created_at,
+    reconciliationStatus: r.reconciliation_status ?? null,
+    collectedByStaffId:   r.collected_by_staff_id ?? null,
+    paymentMethod:        paymentMethod ?? (r.payment_method ?? null),
+    customerName:         r.customer_name ?? null,
+    proofReference:       r.proof_reference ?? null,
+    notes:                r.notes ?? null,
+  };
+};
 
 const getPaymentRowForVenue = async (paymentId, venueId) => {
   const rows = await venueDb`
     SELECT
       p.id, p.booking_id, p.amount, p.status, p.created_at,
       pd.reconciliation_status, pd.collected_by_staff_id,
-      pd.payment_method, pd.customer_name, pd.proof_reference, pd.notes
+      pd.proof_reference, pd.notes,
+      u.display_name AS customer_name
     FROM   payments p
-    LEFT JOIN bookings b ON b.id = p.booking_id
+    JOIN   bookings b ON b.id = p.booking_id
+    LEFT JOIN users u ON u.id = b.user_id
     LEFT JOIN payment_details pd ON pd.payment_id = p.id
-    WHERE  p.id = ${paymentId} AND (b.venue_id = ${venueId} OR p.venue_id = ${venueId})
+    WHERE  p.id = ${paymentId} AND b.venue_id = ${venueId}
     LIMIT  1;
   `;
   return rows[0] ?? null;
@@ -43,11 +52,13 @@ export const listVenuePayments = async (venueId, { limit = 50, offset = 0 } = {}
     SELECT
       p.id, p.booking_id, p.amount, p.status, p.created_at,
       pd.reconciliation_status, pd.collected_by_staff_id,
-      pd.payment_method, pd.customer_name, pd.proof_reference, pd.notes
+      pd.proof_reference, pd.notes,
+      u.display_name AS customer_name
     FROM   payments p
-    LEFT JOIN bookings b ON b.id = p.booking_id
+    JOIN   bookings b ON b.id = p.booking_id
+    LEFT JOIN users u ON u.id = b.user_id
     LEFT JOIN payment_details pd ON pd.payment_id = p.id
-    WHERE  b.venue_id = ${venueId} OR p.venue_id = ${venueId}
+    WHERE  b.venue_id = ${venueId}
     ORDER  BY p.created_at DESC NULLS LAST
     LIMIT  ${limit} OFFSET ${offset};
   `;
@@ -64,48 +75,106 @@ export const createVenuePayment = async (
     throw Object.assign(new Error("Valid payment amount is required"), { status: 400 });
   }
 
+  const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!bookingId || !UUID_REGEX.test(String(bookingId).trim())) {
+    throw Object.assign(new Error("A valid bookingId belonging to this venue is required"), { status: 400 });
+  }
+
+  const bookingRows = await venueDb`
+    SELECT id, venue_id, user_id FROM bookings
+    WHERE id = ${bookingId} AND venue_id = ${venueId}
+    LIMIT 1;
+  `;
+  if (!bookingRows[0]) {
+    throw Object.assign(new Error("Booking not found for this venue"), { status: 404 });
+  }
+
   const orderId = `desk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const ref = reference || `REF-${Date.now()}`;
 
-  const rows = await venueDb`
-    INSERT INTO payments (
-      venue_id, booking_id, razorpay_order_id, razorpay_payment_id,
-      amount, currency, status, created_at, updated_at
-    )
-    VALUES (
-      ${venueId},
-      ${bookingId && bookingId.length === 36 ? bookingId : null},
-      ${orderId},
-      ${ref},
-      ${amt},
-      'INR',
-      'paid',
-      NOW(), NOW()
-    )
-    RETURNING id, booking_id, amount, status, created_at;
-  `;
-  const payment = rows[0];
+  let combinedNotes = notes || null;
+  const metaNotes = [];
+  if (paymentMethod) metaNotes.push(`Method: ${paymentMethod}`);
+  if (customerName) metaNotes.push(`Customer: ${customerName}`);
+  if (metaNotes.length > 0) {
+    combinedNotes = notes ? `[${metaNotes.join(" | ")}] ${notes}` : `[${metaNotes.join(" | ")}]`;
+  }
 
-  await venueDb`
-    INSERT INTO payment_details (
-      payment_id, collected_by_staff_id, reconciliation_status,
-      proof_reference, notes, payment_method, customer_name, reconciled_at
-    )
-    VALUES (
-      ${payment.id},
-      ${staffAccountId || null},
-      'Pending review',
-      ${ref},
-      ${notes || null},
-      ${paymentMethod || 'UPI'},
-      ${customerName || 'Customer'},
-      NOW()
-    )
-    ON CONFLICT (payment_id) DO UPDATE SET
-      payment_method = EXCLUDED.payment_method,
-      customer_name  = EXCLUDED.customer_name,
-      notes          = EXCLUDED.notes;
-  `;
+  let payment;
+  if (typeof venueDb.transaction === "function") {
+    const insertPayment = venueDb`
+      INSERT INTO payments (
+        booking_id, razorpay_order_id, razorpay_payment_id,
+        amount, currency, status, created_at, updated_at
+      )
+      VALUES (
+        ${bookingId},
+        ${orderId},
+        ${ref},
+        ${amt},
+        'INR',
+        'paid',
+        NOW(), NOW()
+      )
+      RETURNING id, booking_id, amount, status, created_at;
+    `;
+    const paymentResults = await insertPayment;
+    payment = paymentResults[0];
+
+    await venueDb`
+      INSERT INTO payment_details (
+        payment_id, collected_by_staff_id, reconciliation_status,
+        proof_reference, notes, reconciled_at
+      )
+      VALUES (
+        ${payment.id},
+        ${staffAccountId || null},
+        'Pending review',
+        ${ref},
+        ${combinedNotes},
+        NOW()
+      )
+      ON CONFLICT (payment_id) DO UPDATE SET
+        proof_reference = EXCLUDED.proof_reference,
+        notes           = EXCLUDED.notes;
+    `;
+  } else {
+    const rows = await venueDb`
+      INSERT INTO payments (
+        booking_id, razorpay_order_id, razorpay_payment_id,
+        amount, currency, status, created_at, updated_at
+      )
+      VALUES (
+        ${bookingId},
+        ${orderId},
+        ${ref},
+        ${amt},
+        'INR',
+        'paid',
+        NOW(), NOW()
+      )
+      RETURNING id, booking_id, amount, status, created_at;
+    `;
+    payment = rows[0];
+
+    await venueDb`
+      INSERT INTO payment_details (
+        payment_id, collected_by_staff_id, reconciliation_status,
+        proof_reference, notes, reconciled_at
+      )
+      VALUES (
+        ${payment.id},
+        ${staffAccountId || null},
+        'Pending review',
+        ${ref},
+        ${combinedNotes},
+        NOW()
+      )
+      ON CONFLICT (payment_id) DO UPDATE SET
+        proof_reference = EXCLUDED.proof_reference,
+        notes           = EXCLUDED.notes;
+    `;
+  }
 
   return {
     id: payment.id,
@@ -118,7 +187,7 @@ export const createVenuePayment = async (
     paymentMethod: paymentMethod || 'UPI',
     customerName: customerName || 'Customer',
     proofReference: ref,
-    notes: notes || null,
+    notes: combinedNotes,
   };
 };
 
@@ -171,6 +240,15 @@ export const upsertPaymentDetails = async (
 };
 
 export const allocatePayment = async (paymentId, venueId, { bookingId, amount }) => {
+  const allocAmount = Number(amount);
+  if (!Number.isFinite(allocAmount) || allocAmount <= 0) {
+    throw Object.assign(new Error("Allocation amount must be positive."), { status: 400 });
+  }
+  const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!bookingId || !UUID_REGEX.test(String(bookingId).trim())) {
+    throw Object.assign(new Error("Valid bookingId is required"), { status: 400 });
+  }
+
   const paymentRows = await venueDb`
     SELECT p.id, p.booking_id, p.amount
     FROM   payments p
@@ -197,11 +275,6 @@ export const allocatePayment = async (paymentId, venueId, { bookingId, amount })
   `;
   if (!booking[0]) {
     throw Object.assign(new Error("Booking not found for this venue."), { status: 404 });
-  }
-
-  const allocAmount = Number(amount);
-  if (!Number.isFinite(allocAmount) || allocAmount <= 0) {
-    throw Object.assign(new Error("Allocation amount must be positive."), { status: 400 });
   }
 
   const sumRows = await venueDb`
@@ -306,6 +379,16 @@ export const listBookingPayments = async (bookingId, venueId) => {
 };
 
 export const requestRefund = async (bookingId, venueId, amount, reason) => {
+  const refundAmount = Number(amount);
+  if (!Number.isFinite(refundAmount) || refundAmount <= 0) {
+    throw Object.assign(new Error("Refund amount must be positive."), { status: 400 });
+  }
+
+  const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!bookingId || !UUID_REGEX.test(String(bookingId).trim())) {
+    throw Object.assign(new Error("Valid bookingId is required"), { status: 400 });
+  }
+
   const bookingRows = await venueDb`
     SELECT id, booking_date, start_time, status
     FROM   bookings
@@ -337,11 +420,6 @@ export const requestRefund = async (bookingId, venueId, amount, reason) => {
   }
   const paidPayment  = paidPayments[0];
   const paidAmount   = Number(paidPayment.amount);
-  const refundAmount = Number(amount);
-
-  if (refundAmount <= 0) {
-    throw Object.assign(new Error("Refund amount must be positive."), { status: 400 });
-  }
 
   const existingRefunds = await venueDb`
     SELECT COALESCE(SUM(amount), 0)::numeric AS total
