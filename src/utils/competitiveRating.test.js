@@ -7,7 +7,6 @@ import {
   K_FACTOR,
   PLACEMENT_GAMES,
   ALGORITHM_VERSION,
-  SPORT_RATING_FORMATS,
   SIDE_SIZE_BY_FORMAT,
 } from "./competitiveRating.js";
 
