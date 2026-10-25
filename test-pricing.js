@@ -1,7 +1,15 @@
-import { venueDb } from "./src/config/db-venue.js";
-import { createPricingRule, updatePricingRule, getPricingRules } from "./src/pacee-venue/services/venue-pricing.service.js";
+import { assertVenueIntegrationSafety } from "./src/config/venue-integration-safety.js";
 
 async function main() {
+  assertVenueIntegrationSafety(process.env, {
+    operation: "VenueOS pricing integration verification",
+    requireFirebase: false,
+    requireApi: false,
+  });
+  const { venueDb } = await import("./src/config/db-venue.js");
+  const { createPricingRule, updatePricingRule, getPricingRules } = await import(
+    "./src/pacee-venue/services/venue-pricing.service.js"
+  );
   const venueId = 17;
   console.log("Testing pricing rule creation with active status...");
 

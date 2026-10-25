@@ -14,8 +14,13 @@ import { writeAuditEvent } from "./venue-audit.service.js";
 const INVOICE_VOID = "void";
 
 
-export const listInvoices = async (venueId, { limit = 50, offset = 0 } = {}) => {
-  const rows = await venueDb`
+export const listInvoices = async (
+  venueId,
+  { limit = 50, offset = 0 } = {},
+  db = venueDb,
+) => {
+  const [rows, countRows] = await Promise.all([
+    db`
     SELECT
       i.id, i.venue_id, i.user_id, i.guest_customer_id,
       i.invoice_number, i.invoice_type, i.customer_name, i.customer_phone, i.customer_gstin,
@@ -30,8 +35,17 @@ export const listInvoices = async (venueId, { limit = 50, offset = 0 } = {}) => 
     WHERE  i.venue_id = ${venueId}
     ORDER  BY i.created_at DESC NULLS LAST
     LIMIT  ${limit} OFFSET ${offset};
-  `;
-  return rows.map(formatInvoice);
+  `,
+    db`
+      SELECT COUNT(*)::int AS total
+      FROM invoices i
+      WHERE i.venue_id = ${venueId};
+    `,
+  ]);
+  return {
+    invoices: rows.map(formatInvoice),
+    total: Number(countRows[0]?.total ?? 0),
+  };
 };
 
 export const getInvoice = async (invoiceId, venueId) => {

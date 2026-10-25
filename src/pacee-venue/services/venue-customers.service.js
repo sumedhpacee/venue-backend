@@ -17,6 +17,7 @@
  */
 
 import { venueDb } from "../../config/db-venue.js";
+import { requireIndianMobile } from "../../utils/indianMobile.js";
 
 // ─────────────────────────────────────────────────────────────
 // listVenueCustomers
@@ -26,73 +27,101 @@ import { venueDb } from "../../config/db-venue.js";
  *  - PACEE users who have made bookings at this venue
  *  - VenueOS guest customers registered at this venue
  */
-export const listVenueCustomers = async (venueId, { limit = 50, offset = 0 } = {}) => {
-  // Run PACEE booking customers and VenueOS guest customers queries concurrently
-  const [paceeRows, guestRows] = await Promise.all([
-    venueDb`
-      SELECT
-        'pacee'           AS source,
-        u.id::text        AS id,
-        u.display_name    AS name,
-        u.email,
-        u.phone,
-        NULL              AS status,
-        COUNT(b.id)::int  AS total_bookings,
-        COALESCE(SUM(b.price), 0) AS total_spent,
-        MAX(b.booking_date)       AS last_visit
-      FROM  bookings b
-      JOIN  users u ON u.id = b.user_id
-      WHERE b.venue_id = ${venueId}
-        AND b.status  != 'cancelled'
-      GROUP BY u.id, u.display_name, u.email, u.phone
-      ORDER BY last_visit DESC
-      LIMIT  ${limit} OFFSET ${offset};
+export const listVenueCustomers = async (
+  venueId,
+  { limit = 50, offset = 0 } = {},
+  db = venueDb,
+) => {
+  const [rows, countRows] = await Promise.all([
+    db`
+      WITH venue_user_ids AS (
+        SELECT vc.user_id
+        FROM venue_customers vc
+        WHERE vc.venue_id = ${venueId}
+        UNION
+        SELECT b.user_id
+        FROM bookings b
+        WHERE b.venue_id = ${venueId}
+          AND b.status != 'cancelled'
+      ),
+      user_customers AS (
+        SELECT
+          'pacee'::text AS source,
+          u.id::text AS id,
+          u.display_name AS name,
+          u.email,
+          u.phone,
+          COALESCE(vc.status, 'active') AS status,
+          COUNT(b.id)::int AS total_bookings,
+          COALESCE(SUM(b.price), 0) AS total_spent,
+          COALESCE(MAX(b.booking_date)::timestamptz, vc.first_seen_at, vc.created_at) AS last_visit
+        FROM venue_user_ids vui
+        JOIN users u ON u.id = vui.user_id
+        LEFT JOIN venue_customers vc
+          ON vc.user_id = u.id AND vc.venue_id = ${venueId}
+        LEFT JOIN bookings b
+          ON b.user_id = u.id
+         AND b.venue_id = ${venueId}
+         AND b.status != 'cancelled'
+        GROUP BY u.id, u.display_name, u.email, u.phone,
+                 vc.status, vc.first_seen_at, vc.created_at
+      ),
+      guest_customers_for_venue AS (
+        SELECT
+          'guest'::text AS source,
+          gc.id::text AS id,
+          gc.name,
+          gc.email,
+          gc.phone,
+          gc.status,
+          0::int AS total_bookings,
+          0::numeric AS total_spent,
+          gc.created_at AS last_visit
+        FROM guest_customers gc
+        WHERE gc.venue_id = ${venueId}
+          AND gc.status != 'archived'
+      ),
+      combined AS (
+        SELECT * FROM user_customers
+        UNION ALL
+        SELECT * FROM guest_customers_for_venue
+      )
+      SELECT * FROM combined
+      ORDER BY last_visit DESC NULLS LAST, name ASC
+      LIMIT ${limit} OFFSET ${offset};
     `,
-    venueDb`
-      SELECT
-        'guest'           AS source,
-        gc.id::text       AS id,
-        gc.name,
-        gc.email,
-        gc.phone,
-        gc.status,
-        0                 AS total_bookings,
-        0                 AS total_spent,
-        gc.created_at     AS last_visit
-      FROM  guest_customers gc
-      WHERE gc.venue_id = ${venueId}
-        AND gc.status  != 'archived'
-      ORDER BY gc.created_at DESC
-      LIMIT  ${limit} OFFSET ${offset};
+    db`
+      WITH venue_user_ids AS (
+        SELECT vc.user_id
+        FROM venue_customers vc
+        WHERE vc.venue_id = ${venueId}
+        UNION
+        SELECT b.user_id
+        FROM bookings b
+        WHERE b.venue_id = ${venueId}
+          AND b.status != 'cancelled'
+      )
+      SELECT (
+        (SELECT COUNT(*) FROM venue_user_ids) +
+        (SELECT COUNT(*) FROM guest_customers gc
+         WHERE gc.venue_id = ${venueId} AND gc.status != 'archived')
+      )::int AS total;
     `,
   ]);
 
-  const allCustomers = [
-    ...paceeRows.map((r) => ({
-      source: "pacee",
+  const customers = rows.map((r) => ({
+      source: r.source,
       id: r.id,
       name: r.name,
       email: r.email,
       phone: r.phone,
-      status: "active",
-      totalBookings: r.total_bookings,
-      totalSpent: Number(r.total_spent),
+      status: r.status || "active",
+      totalBookings: Number(r.total_bookings ?? 0),
+      totalSpent: Number(r.total_spent ?? 0),
       lastVisit: r.last_visit,
-    })),
-    ...guestRows.map((r) => ({
-      source: "guest",
-      id: r.id,
-      name: r.name,
-      email: r.email,
-      phone: r.phone,
-      status: r.status,
-      totalBookings: 0,
-      totalSpent: 0,
-      lastVisit: r.last_visit,
-    })),
-  ];
+    }));
 
-  return { customers: allCustomers, total: allCustomers.length };
+  return { customers, total: Number(countRows[0]?.total ?? 0) };
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -108,16 +137,18 @@ export const listVenueCustomers = async (venueId, { limit = 50, offset = 0 } = {
  *
  * Returns { source: 'user'|'guest', customer: {...} }
  */
-export const registerWalkIn = async (venueId, { name, phone }) => {
-  const cleanPhone = (phone && String(phone).trim()) || `98${Math.floor(10000000 + Math.random() * 90000000)}`;
+export const registerWalkIn = async (venueId, { name, phone }, db = venueDb) => {
+  const cleanPhone = requireIndianMobile(phone);
+  const nationalPhone = cleanPhone.slice(3);
   const cleanName = (name && String(name).trim()) || "Guest Customer";
 
   // VenueOS-local users table only (cloned/shared shape) — never PACEE DATABASE_URL
   let localUser;
   try {
-    const rows = await venueDb`
+    const rows = await db`
       SELECT id, display_name, email, phone FROM users
-      WHERE  phone = ${cleanPhone} AND deleted_at IS NULL
+      WHERE regexp_replace(phone, '[^0-9]', '', 'g') IN (${nationalPhone}, ${`91${nationalPhone}`})
+        AND deleted_at IS NULL
       LIMIT  1;
     `;
     localUser = rows[0] ?? null;
@@ -126,7 +157,7 @@ export const registerWalkIn = async (venueId, { name, phone }) => {
   }
 
   if (localUser) {
-    await venueDb`
+    await db`
       INSERT INTO venue_customers (venue_id, user_id, created_at)
       VALUES (${venueId}, ${localUser.id}, NOW())
       ON CONFLICT (venue_id, user_id) DO UPDATE SET updated_at = NOW()
@@ -143,10 +174,11 @@ export const registerWalkIn = async (venueId, { name, phone }) => {
     };
   }
 
-  const existing = await venueDb`
+  const existing = await db`
     SELECT id, name, phone, email, status
     FROM   guest_customers
-    WHERE  venue_id = ${venueId} AND phone = ${cleanPhone}
+    WHERE  venue_id = ${venueId}
+      AND regexp_replace(phone, '[^0-9]', '', 'g') IN (${nationalPhone}, ${`91${nationalPhone}`})
     LIMIT  1;
   `;
   if (existing[0]) {
@@ -162,7 +194,7 @@ export const registerWalkIn = async (venueId, { name, phone }) => {
     };
   }
 
-  const rows = await venueDb`
+  const rows = await db`
     INSERT INTO guest_customers (venue_id, name, phone, status, created_at, updated_at)
     VALUES (${venueId}, ${cleanName}, ${cleanPhone}, 'active', NOW(), NOW())
     RETURNING id, name, phone, email, status;

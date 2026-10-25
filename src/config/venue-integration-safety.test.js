@@ -298,3 +298,33 @@ describe("live integration entry points", () => {
     );
   });
 });
+
+describe("test command isolation", () => {
+  it("never lets the all-tests command auto-discover root database scripts", () => {
+    const packageJson = JSON.parse(readFileSync(resolve("package.json"), "utf8"));
+    assert.notEqual(packageJson.scripts["test:all"].trim(), "node --test");
+    assert.match(packageJson.scripts["test:all"], /src\/.*\.test\.js/);
+    assert.doesNotMatch(
+      packageJson.scripts["test:all"],
+      /test-(db|invoices|pricing|create-index)\.js/,
+    );
+  });
+
+  it("guards every standalone database writer before importing database clients", () => {
+    for (const relativePath of [
+      "test-create-index.js",
+      "test-invoices.js",
+      "test-pricing.js",
+    ]) {
+      const source = readFileSync(resolve(relativePath), "utf8");
+      const guardIndex = source.indexOf("assertVenueIntegrationSafety(");
+      const databaseImportIndex = source.search(/await import\(\s*["']\.\/src\//);
+      assert.ok(guardIndex >= 0, `${relativePath} does not call the integration guard`);
+      assert.ok(databaseImportIndex > guardIndex, `${relativePath} imports a writer before the guard`);
+      assert.doesNotMatch(
+        source,
+        /^import .*\.\/src\/(?:config\/db-venue|pacee-venue\/services)\//m,
+      );
+    }
+  });
+});

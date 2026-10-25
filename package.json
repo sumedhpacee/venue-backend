@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test src/config/*.test.js src/middleware/*.test.js src/pacee-venue/controllers/*.test.js src/pacee-venue/routes/*.test.js src/pacee-venue/services/*.test.js src/utils/*.test.js src/controllers/*Validation.test.js src/controllers/profileGalleryUpload.test.js",
-    "test:all": "node --test",
+    "test:all": "node --test src/config/*.test.js src/middleware/*.test.js src/pacee-venue/controllers/*.test.js src/pacee-venue/routes/*.test.js src/pacee-venue/services/*.test.js src/utils/*.test.js src/controllers/*.test.js src/services/*.test.js",
     "test:db:up": "bash scripts/test-db-up.sh",
     "test:db:down": "bash scripts/test-db-down.sh",
     "test:db": "TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5455/pacee_test node --test src/services/bookings.service.test.js src/services/chat.service.test.js src/services/matches.service.test.js src/services/matchesPlayedCount.service.test.js src/services/matchesPreview.service.test.js src/services/matchAttendance.service.test.js src/services/reliabilityScore.service.test.js src/services/profileGallery.service.test.js src/services/profilePlayingAreas.service.test.js src/services/profileTravelRadius.service.test.js src/services/profileAvailability.service.test.js src/services/sportSkills.service.test.js src/services/matchMvp.service.test.js src/services/profile.services.test.js src/services/competitiveRating.service.test.js src/services/playCalls.service.test.js src/services/discover.service.test.js src/services/reports.service.test.js src/services/accountDeletion.service.test.js src/services/venues.service.test.js src/controllers/venues.controller.test.js",

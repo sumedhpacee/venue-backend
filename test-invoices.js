@@ -1,6 +1,14 @@
-import { createInvoice, listInvoices } from "./src/pacee-venue/services/venue-invoices.service.js";
+import { assertVenueIntegrationSafety } from "./src/config/venue-integration-safety.js";
 
 async function run() {
+  assertVenueIntegrationSafety(process.env, {
+    operation: "VenueOS invoice integration verification",
+    requireFirebase: false,
+    requireApi: false,
+  });
+  const { createInvoice, listInvoices } = await import(
+    "./src/pacee-venue/services/venue-invoices.service.js"
+  );
   const venueId = 17; // active venue
   console.log("Testing invoice creation for venue", venueId);
 

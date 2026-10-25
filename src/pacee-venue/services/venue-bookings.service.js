@@ -19,6 +19,27 @@
 import { venueDb } from "../../config/db-venue.js";
 import { writeAuditEvent } from "./venue-audit.service.js";
 
+export const formatVenueBookingRow = (r) => ({
+  id: r.id,
+  bookingDate: r.booking_date,
+  startTime: r.start_time,
+  endTime: r.end_time,
+  price: Number(r.price),
+  status: r.status,
+  paymentStatus: r.payment_status,
+  paidAmount: Number(r.paid_amount ?? 0),
+  createdAt: r.created_at,
+  sportName: r.sport_name,
+  customerName: r.customer_name,
+  customerPhone: r.customer_phone,
+  customerEmail: r.customer_email,
+  facilityId: r.facility_id ?? null,
+  facilityName: r.facility_name ?? null,
+  playerCount: r.player_count ?? null,
+  internalNotes: r.internal_notes ?? null,
+  createdByStaffName: r.created_by_staff_name ?? null,
+});
+
 // ─────────────────────────────────────────────────────────────
 // getVenueBookings
 
@@ -50,14 +71,41 @@ export const getVenueBookings = async (venueId, filters = {}) => {
         b.end_time,
         b.price,
         b.status,
+        b.payment_status,
         b.created_at,
         s.name                AS sport_name,
         u.display_name        AS customer_name,
         u.phone               AS customer_phone,
-        u.email               AS customer_email
+        u.email               AS customer_email,
+        bd.player_count,
+        bd.internal_notes,
+        creator.display_name  AS created_by_staff_name,
+        (
+          SELECT fa.facility_id
+          FROM facility_allocations fa
+          WHERE fa.booking_id = b.id AND fa.kind = 'booking'
+          ORDER BY (fa.status = 'active') DESC, fa.created_at DESC NULLS LAST, fa.id DESC
+          LIMIT 1
+        ) AS facility_id,
+        (
+          SELECT f.name
+          FROM facility_allocations fa
+          JOIN facilities f ON f.id = fa.facility_id
+          WHERE fa.booking_id = b.id AND fa.kind = 'booking'
+          ORDER BY (fa.status = 'active') DESC, fa.created_at DESC NULLS LAST, fa.id DESC
+          LIMIT 1
+        ) AS facility_name,
+        (
+          SELECT COALESCE(SUM(pa.amount), 0)
+          FROM payment_allocations pa
+          JOIN payments p ON p.id = pa.payment_id
+          WHERE pa.booking_id = b.id AND p.status = 'paid'
+        ) AS paid_amount
       FROM bookings b
       JOIN sports   s ON s.id = b.sport_id
       JOIN users    u ON u.id = b.user_id
+      LEFT JOIN booking_details bd ON bd.booking_id = b.id
+      LEFT JOIN staff_accounts creator ON creator.id = bd.created_by_staff_id
       WHERE b.venue_id = ${venueId}
         ${status ? venueDb`AND b.status = ${status}`          : venueDb``}
         ${date   ? venueDb`AND b.booking_date = ${date}::date` : venueDb``}
@@ -79,19 +127,7 @@ export const getVenueBookings = async (venueId, filters = {}) => {
 
   return {
     total: countRows[0]?.total ?? 0,
-    bookings: rows.map((r) => ({
-      id:            r.id,
-      bookingDate:   r.booking_date,
-      startTime:     r.start_time,
-      endTime:       r.end_time,
-      price:         Number(r.price),
-      status:        r.status,
-      createdAt:     r.created_at,
-      sportName:     r.sport_name,
-      customerName:  r.customer_name,
-      customerPhone: r.customer_phone,
-      customerEmail: r.customer_email,
-    })),
+    bookings: rows.map(formatVenueBookingRow),
   };
 };
 
@@ -114,14 +150,41 @@ export const getBookingById = async (bookingId, venueId) => {
       b.end_time,
       b.price,
       b.status,
+      b.payment_status,
       b.created_at,
       s.name         AS sport_name,
       u.display_name AS customer_name,
       u.phone        AS customer_phone,
-      u.email        AS customer_email
+      u.email        AS customer_email,
+      bd.player_count,
+      bd.internal_notes,
+      creator.display_name AS created_by_staff_name,
+      (
+        SELECT fa.facility_id
+        FROM facility_allocations fa
+        WHERE fa.booking_id = b.id AND fa.kind = 'booking'
+        ORDER BY (fa.status = 'active') DESC, fa.created_at DESC NULLS LAST, fa.id DESC
+        LIMIT 1
+      ) AS facility_id,
+      (
+        SELECT f.name
+        FROM facility_allocations fa
+        JOIN facilities f ON f.id = fa.facility_id
+        WHERE fa.booking_id = b.id AND fa.kind = 'booking'
+        ORDER BY (fa.status = 'active') DESC, fa.created_at DESC NULLS LAST, fa.id DESC
+        LIMIT 1
+      ) AS facility_name,
+      (
+        SELECT COALESCE(SUM(pa.amount), 0)
+        FROM payment_allocations pa
+        JOIN payments p ON p.id = pa.payment_id
+        WHERE pa.booking_id = b.id AND p.status = 'paid'
+      ) AS paid_amount
     FROM bookings b
     JOIN sports s ON s.id = b.sport_id
     JOIN users  u ON u.id = b.user_id
+    LEFT JOIN booking_details bd ON bd.booking_id = b.id
+    LEFT JOIN staff_accounts creator ON creator.id = bd.created_by_staff_id
     WHERE b.id = ${bookingId}
       AND b.venue_id = ${venueId}
     LIMIT 1;
@@ -129,20 +192,7 @@ export const getBookingById = async (bookingId, venueId) => {
 
   if (!rows[0]) return null;
 
-  const r = rows[0];
-  return {
-    id:            r.id,
-    bookingDate:   r.booking_date,
-    startTime:     r.start_time,
-    endTime:       r.end_time,
-    price:         Number(r.price),
-    status:        r.status,
-    createdAt:     r.created_at,
-    sportName:     r.sport_name,
-    customerName:  r.customer_name,
-    customerPhone: r.customer_phone,
-    customerEmail: r.customer_email,
-  };
+  return formatVenueBookingRow(rows[0]);
 };
 
 // ─────────────────────────────────────────────────────────────

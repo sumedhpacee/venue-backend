@@ -9,18 +9,19 @@ import { writeAuditEvent } from "./venue-audit.service.js";
 const STATUS_ACTIVE = "active";
 const STATUS_ARCHIVED = "archived";
 
-const formatAcademy = (r) => ({
+export const formatAcademyRow = (r) => ({
   id: r.id,
   venueId: r.venue_id,
   name: r.name,
   sportId: r.sport_id,
+  sportName: r.sport_name ?? null,
   description: r.description,
   status: r.status,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
 
-const formatBatch = (r) => ({
+export const formatAcademyBatchRow = (r) => ({
   id: r.id,
   academyId: r.academy_id,
   name: r.name,
@@ -30,6 +31,7 @@ const formatBatch = (r) => ({
   endTime: r.end_time,
   capacity: r.capacity != null ? Number(r.capacity) : null,
   fee: r.fee != null ? Number(r.fee) : null,
+  rosterCount: Number(r.roster_count ?? 0),
   status: r.status,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -74,8 +76,10 @@ const assertCoachStaff = async (coachStaffId) => {
 
 const getAcademyRow = async (academyId, venueId) => {
   const rows = await venueDb`
-    SELECT * FROM academies
-    WHERE id = ${academyId} AND venue_id = ${venueId}
+    SELECT a.*, s.name AS sport_name
+    FROM academies a
+    LEFT JOIN sports s ON s.id = a.sport_id
+    WHERE a.id = ${academyId} AND a.venue_id = ${venueId}
     LIMIT 1;
   `;
   return rows[0] || null;
@@ -94,17 +98,19 @@ export const getBatchInVenue = async (batchId, venueId) => {
 
 export const listAcademies = async (venueId, { includeArchived = false } = {}) => {
   const rows = await venueDb`
-    SELECT * FROM academies
-    WHERE venue_id = ${venueId}
-      ${includeArchived ? venueDb`` : venueDb`AND (status IS DISTINCT FROM ${STATUS_ARCHIVED})`}
-    ORDER BY created_at DESC NULLS LAST;
+    SELECT a.*, s.name AS sport_name
+    FROM academies a
+    LEFT JOIN sports s ON s.id = a.sport_id
+    WHERE a.venue_id = ${venueId}
+      ${includeArchived ? venueDb`` : venueDb`AND (a.status IS DISTINCT FROM ${STATUS_ARCHIVED})`}
+    ORDER BY a.created_at DESC NULLS LAST;
   `;
-  return rows.map(formatAcademy);
+  return rows.map(formatAcademyRow);
 };
 
 export const getAcademy = async (academyId, venueId) => {
   const row = await getAcademyRow(academyId, venueId);
-  return row ? formatAcademy(row) : null;
+  return row ? formatAcademyRow(row) : null;
 };
 
 export const createAcademy = async (venueId, access, { name, sportId, description }) => {
@@ -127,7 +133,7 @@ export const createAcademy = async (venueId, access, { name, sportId, descriptio
     )
     RETURNING *;
   `;
-  const academy = formatAcademy(rows[0]);
+  const academy = formatAcademyRow(rows[0]);
   await writeAuditEvent({
     staffAccountId: access.staffAccountId,
     organisationId: access.organisationId,
@@ -164,7 +170,7 @@ export const updateAcademy = async (academyId, venueId, { name, sportId, descrip
     WHERE id = ${academyId} AND venue_id = ${venueId}
     RETURNING *;
   `;
-  return formatAcademy(rows[0]);
+  return formatAcademyRow(rows[0]);
 };
 
 export const archiveAcademy = async (academyId, venueId, access) => {
@@ -183,7 +189,7 @@ export const archiveAcademy = async (academyId, venueId, access) => {
     targetType: "academy",
     targetId: academyId,
   });
-  return formatAcademy(rows[0]);
+  return formatAcademyRow(rows[0]);
 };
 
 export const listBatchesForAcademy = async (academyId, venueId) => {
@@ -191,11 +197,16 @@ export const listBatchesForAcademy = async (academyId, venueId) => {
   if (!academy) throw Object.assign(new Error("Academy not found"), { status: 404 });
 
   const rows = await venueDb`
-    SELECT * FROM academy_batches
-    WHERE academy_id = ${academyId}
-    ORDER BY created_at DESC NULLS LAST;
+    SELECT
+      b.*,
+      COUNT(ar.id) FILTER (WHERE ar.left_at IS NULL)::int AS roster_count
+    FROM academy_batches b
+    LEFT JOIN academy_roster ar ON ar.batch_id = b.id
+    WHERE b.academy_id = ${academyId}
+    GROUP BY b.id
+    ORDER BY b.created_at DESC NULLS LAST;
   `;
-  return rows.map(formatBatch);
+  return rows.map(formatAcademyBatchRow);
 };
 
 export const createBatch = async (academyId, venueId, access, body) => {
@@ -245,7 +256,7 @@ export const createBatch = async (academyId, venueId, access, body) => {
     )
     RETURNING *;
   `;
-  const batch = formatBatch(rows[0]);
+  const batch = formatAcademyBatchRow(rows[0]);
   await writeAuditEvent({
     staffAccountId: access.staffAccountId,
     organisationId: access.organisationId,
@@ -300,7 +311,7 @@ export const updateBatch = async (batchId, venueId, body) => {
     WHERE id = ${batchId}
     RETURNING *;
   `;
-  return formatBatch(rows[0]);
+  return formatAcademyBatchRow(rows[0]);
 };
 
 export const archiveBatch = async (batchId, venueId, access) => {
@@ -321,7 +332,7 @@ export const archiveBatch = async (batchId, venueId, access) => {
     targetType: "academy_batch",
     targetId: batchId,
   });
-  return formatBatch(rows[0]);
+  return formatAcademyBatchRow(rows[0]);
 };
 
 export const listRoster = async (batchId, venueId) => {

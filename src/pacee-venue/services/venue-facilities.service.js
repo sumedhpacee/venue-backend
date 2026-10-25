@@ -219,8 +219,8 @@ export const deleteFacility = async (facilityId, venueId) => {
 };
 
 /** Venue-scoped allocations list (prevents IDOR). */
-export const getFacilityAllocations = async (facilityId, venueId, date) => {
-  const owned = await venueDb`
+export const getFacilityAllocations = async (facilityId, venueId, date, db = venueDb) => {
+  const owned = await db`
     SELECT id FROM facilities
     WHERE id = ${facilityId} AND venue_id = ${venueId}
     LIMIT 1;
@@ -229,13 +229,25 @@ export const getFacilityAllocations = async (facilityId, venueId, date) => {
     throw Object.assign(new Error("Facility not found"), { status: 404 });
   }
 
-  const rows = await venueDb`
+  const rows = await db`
     SELECT
       fa.id, fa.kind, fa.status, fa.booking_id,
-      fa.starts_at, fa.ends_at
+      fa.starts_at, fa.ends_at,
+      closure.title       AS closure_title,
+      closure.reason      AS closure_reason,
+      closure.public_note AS closure_public_note
     FROM   facility_allocations fa
+    LEFT JOIN LATERAL (
+      SELECT c.title, c.reason, c.public_note
+      FROM closures c
+      WHERE c.allocation_id = fa.id
+        AND c.venue_id = ${venueId}
+      ORDER BY c.created_at DESC NULLS LAST, c.id DESC
+      LIMIT 1
+    ) closure ON true
     WHERE  fa.facility_id = ${facilityId}
-      AND  DATE(fa.starts_at) = ${date}::date
+      AND  fa.starts_at < (${date}::date + INTERVAL '1 day')
+      AND  fa.ends_at > ${date}::date
       AND  fa.status = 'active'
     ORDER  BY fa.starts_at ASC;
   `;
@@ -246,6 +258,9 @@ export const getFacilityAllocations = async (facilityId, venueId, date) => {
     bookingId: r.booking_id,
     startsAt: r.starts_at,
     endsAt: r.ends_at,
+    closureTitle: r.closure_title ?? null,
+    closureReason: r.closure_reason ?? null,
+    closurePublicNote: r.closure_public_note ?? null,
   }));
 };
 

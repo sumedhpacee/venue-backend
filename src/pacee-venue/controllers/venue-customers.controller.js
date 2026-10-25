@@ -14,6 +14,7 @@ import {
   updateGuestStatus,
   getCustomerBookingHistory,
 } from "../services/venue-customers.service.js";
+import { INDIAN_MOBILE_ERROR } from "../../utils/indianMobile.js";
 
 const resolve = (req, res) => {
   if (!req.venueAccess) {
@@ -39,9 +40,13 @@ export const walkIn = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
     const { name, phone } = req.body;
-    if (!name?.trim()) return res.status(400).json({ error: "name is required" });
-    if (!phone?.trim()) return res.status(400).json({ error: "phone is required" });
-    const result = await registerWalkIn(access.venueId, { name: name.trim(), phone: phone.trim() });
+    if (typeof name !== "string" || !name.trim()) {
+      return res.status(400).json({ error: "name is required" });
+    }
+    if (typeof phone !== "string" || !phone.trim()) {
+      return res.status(400).json({ error: INDIAN_MOBILE_ERROR });
+    }
+    const result = await registerWalkIn(access.venueId, { name: name.trim(), phone });
     return res.status(201).json(result);
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });

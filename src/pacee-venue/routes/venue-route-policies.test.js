@@ -56,6 +56,12 @@ describe("list vs detail requirePermission contracts", () => {
     assert.match(src, /router\.get\("\/", requirePermission\("customers\.read"\)/);
     assert.match(src, /router\.get\("\/:id\/history", requirePermission\("customers\.read"\)/);
   });
+
+  it("invoice list and detail retain invoices.read authorization", () => {
+    const src = read("venue-invoices.routes.js");
+    assert.match(src, /router\.get\("\/", requirePermission\("invoices\.read"\)/);
+    assert.match(src, /router\.get\("\/:id", requirePermission\("invoices\.read"\)/);
+  });
 });
 
 describe("documented multi-permission OR contracts", () => {

@@ -28,8 +28,8 @@ export const getInvoices = async (req, res) => {
     const access = await resolve(req, res); if (!access) return;
     const limit  = Math.min(parseInt(req.query.limit  ?? 50, 10), 200);
     const offset = Math.max(parseInt(req.query.offset ?? 0,  10), 0);
-    const invoices = await listInvoices(access.venueId, { limit, offset });
-    return res.json({ invoices });
+    const result = await listInvoices(access.venueId, { limit, offset });
+    return res.json(result);
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
