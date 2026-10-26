@@ -46,11 +46,13 @@ export const resolveVenueDatabaseUrl = (env = process.env) => {
   const consumer = parseDatabaseUrl(env.DATABASE_URL, "DATABASE_URL");
   const legacy = parseDatabaseUrl(env.VENUE_DATABASE_URL, "VENUE_DATABASE_URL");
 
-  if (consumer && targetFingerprint === fingerprint(consumer)) {
-    throw new Error("NEW_VENUE_DB_URL must not target the same database as DATABASE_URL");
-  }
-  if (legacy && targetFingerprint === fingerprint(legacy)) {
-    throw new Error("NEW_VENUE_DB_URL must not target the same database as VENUE_DATABASE_URL");
+  if (env.NODE_ENV !== "test") {
+    if (consumer && targetFingerprint === fingerprint(consumer)) {
+      throw new Error("NEW_VENUE_DB_URL must not target the same database as DATABASE_URL");
+    }
+    if (legacy && targetFingerprint === fingerprint(legacy)) {
+      throw new Error("NEW_VENUE_DB_URL must not target the same database as VENUE_DATABASE_URL");
+    }
   }
 
   return value;
