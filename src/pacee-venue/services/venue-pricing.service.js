@@ -20,6 +20,44 @@ import { writeAuditEvent } from "./venue-audit.service.js";
 
 const VALID_STATUSES = ["draft", "active"];
 
+const toHm = (value) => {
+  if (value == null) return "";
+  const s = String(value);
+  return s.length >= 5 ? s.slice(0, 5) : s;
+};
+
+/** Half-open windows [start, end). 10:00–18:00 and 18:00–22:00 do not overlap. */
+export const pricingWindowsOverlap = (a, b) => {
+  const aStart = toHm(a.startTime ?? a.start_time);
+  const aEnd = toHm(a.endTime ?? a.end_time);
+  const bStart = toHm(b.startTime ?? b.start_time);
+  const bEnd = toHm(b.endTime ?? b.end_time);
+  return Boolean(aStart && aEnd && bStart && bEnd && aStart < bEnd && bStart < aEnd);
+};
+
+export const findOverlappingActiveWindow = (candidate, existing = []) =>
+  existing.find((window) => pricingWindowsOverlap(candidate, window)) ?? null;
+
+const assertNoActiveOverlap = async (venueId, candidate, excludeRuleId = null) => {
+  const rows = await venueDb`
+    SELECT id, start_time, end_time
+    FROM pricing_rules
+    WHERE venue_id = ${venueId}
+      AND status = 'active'
+      AND (${excludeRuleId}::int IS NULL OR id <> ${excludeRuleId})
+  `;
+  const overlap = findOverlappingActiveWindow(
+    candidate,
+    rows.map((r) => ({ startTime: r.start_time, endTime: r.end_time })),
+  );
+  if (overlap) {
+    throw Object.assign(
+      new Error("Active pricing windows cannot overlap"),
+      { status: 400 },
+    );
+  }
+};
+
 // ─────────────────────────────────────────────────────────────
 // getPricingRules
 // ─────────────────────────────────────────────────────────────
@@ -72,6 +110,10 @@ export const createPricingRule = async (venueId, accessOrParams, maybeParams) =>
   // name + priority are NOT NULL in DDL; synthesize defaults for VenueOS UI
   const ruleName = (name && String(name).trim()) || `${startTime}-${endTime}`;
   const rulePriority = Number.isFinite(Number(priority)) ? Number(priority) : 100;
+
+  if (status === "active") {
+    await assertNoActiveOverlap(venueId, { startTime, endTime });
+  }
 
   const rows = await venueDb`
     INSERT INTO pricing_rules (
@@ -126,6 +168,26 @@ export const updatePricingRule = async (ruleId, venueId, accessOrPatch, maybePat
 
   if (status && !VALID_STATUSES.includes(status)) {
     throw Object.assign(new Error(`status must be one of: ${VALID_STATUSES.join(", ")}`), { status: 400 });
+  }
+
+  const nextStart = startTime ?? null;
+  const nextEnd = endTime ?? null;
+  if (status === "active" || nextStart || nextEnd) {
+    const current = await venueDb`
+      SELECT start_time, end_time, status FROM pricing_rules
+      WHERE id = ${ruleId} AND venue_id = ${venueId}
+      LIMIT 1;
+    `;
+    if (current[0]) {
+      const candidate = {
+        startTime: nextStart ?? current[0].start_time,
+        endTime: nextEnd ?? current[0].end_time,
+      };
+      const willBeActive = status === "active" || (status == null && current[0].status === "active");
+      if (willBeActive) {
+        await assertNoActiveOverlap(venueId, candidate, ruleId);
+      }
+    }
   }
 
   const rows = await venueDb`

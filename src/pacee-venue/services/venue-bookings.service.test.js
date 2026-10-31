@@ -69,6 +69,23 @@ describe("getBookingById and cancelVenueBooking validation", () => {
   });
 });
 
+describe("resolveDeskBookingPrice", () => {
+  it("uses the evening window for an 18:00 booking, not the morning window or ₹500", () => {
+    const windows = [
+      { startTime: "10:00", endTime: "18:00", price: 500 },
+      { startTime: "18:00", endTime: "22:00", price: 800 },
+    ];
+    assert.equal(bookingService.resolveDeskBookingPrice("10:00", windows, 400), 500);
+    assert.equal(bookingService.resolveDeskBookingPrice("18:00", windows, 400), 800);
+    assert.equal(bookingService.resolveDeskBookingPrice("17:00", windows), 500);
+  });
+
+  it("falls back to facility base then ₹500 when no window matches", () => {
+    assert.equal(bookingService.resolveDeskBookingPrice("09:00", [], 400), 400);
+    assert.equal(bookingService.resolveDeskBookingPrice("09:00", []), 500);
+  });
+});
+
 describe("createDeskBooking input validation", () => {
   it("rejects missing bookingDate, startTime, or endTime with 400", async () => {
     await assert.rejects(
