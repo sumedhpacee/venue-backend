@@ -48,18 +48,17 @@ describe("evaluateVenueReadiness", () => {
     assert.equal(result.operationalSetupComplete, false);
   });
 
-  it("marks setup_complete when identity, sports, and an active facility exist", () => {
+  it("is setup_incomplete when facility and sports exist but windows do not cover hours", () => {
     const result = evaluateVenueReadiness({
       ...completeSetup,
       pricingWindows: [],
       hasBankAccount: false,
     });
-    assert.equal(result.setupStatus, "setup_complete");
-    assert.equal(result.operationalSetupComplete, true);
-    assert.equal(result.goLiveStatus, "go_live_incomplete");
+    assert.equal(result.setupStatus, "setup_incomplete");
+    assert.equal(result.operationalSetupComplete, false);
     assert.equal(result.goLiveReady, false);
-    assert.ok(result.missingGoLive.includes("pricing"));
-    assert.ok(result.missingGoLive.includes("bank"));
+    assert.ok(result.missingSetup.includes("pricing"));
+    assert.equal(result.missingGoLive.includes("pricing"), false);
   });
 
   it("does not treat the ₹500 booking fallback as configured pricing", () => {
@@ -68,8 +67,28 @@ describe("evaluateVenueReadiness", () => {
       pricingWindows: [],
       hasBankAccount: true,
     });
+    assert.equal(result.setupStatus, "setup_incomplete");
+    assert.equal(result.operationalSetupComplete, false);
     assert.equal(result.goLiveReady, false);
-    assert.ok(result.missingGoLive.includes("pricing"));
+    assert.ok(result.missingSetup.includes("pricing"));
+    assert.equal(result.missingGoLive.includes("pricing"), false);
+  });
+
+  it("is setup_complete and go_live_incomplete when windows cover hours but bank is missing", () => {
+    const result = evaluateVenueReadiness({
+      ...completeSetup,
+      pricingWindows: [
+        { startTime: "06:00", endTime: "18:00", price: 500 },
+        { startTime: "18:00", endTime: "22:00", price: 800 },
+      ],
+      hasBankAccount: false,
+    });
+    assert.equal(result.setupStatus, "setup_complete");
+    assert.equal(result.operationalSetupComplete, true);
+    assert.equal(result.goLiveStatus, "go_live_incomplete");
+    assert.equal(result.goLiveReady, false);
+    assert.deepEqual(result.missingGoLive, ["bank"]);
+    assert.equal(result.missingSetup.includes("pricing"), false);
   });
 
   it("is go_live_ready when time windows cover operating hours and a bank row exists", () => {

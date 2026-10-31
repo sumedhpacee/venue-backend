@@ -102,6 +102,10 @@ export const evaluateVenueReadiness = (input = {}) => {
   if (!toHm(input.openTime) || !toHm(input.closeTime)) missingSetup.push("hours");
   if (!Number(input.sportCount)) missingSetup.push("sports");
   if (!Number(input.activeFacilityCount)) missingSetup.push("facility");
+  const windows = Array.isArray(input.pricingWindows) ? input.pricingWindows : [];
+  if (!pricingWindowsCoverHours(input.openTime, input.closeTime, windows)) {
+    missingSetup.push("pricing");
+  }
 
   if (missingSetup.length > 0) {
     return {
@@ -116,10 +120,6 @@ export const evaluateVenueReadiness = (input = {}) => {
   }
 
   const missingGoLive = [];
-  const windows = Array.isArray(input.pricingWindows) ? input.pricingWindows : [];
-  if (!pricingWindowsCoverHours(input.openTime, input.closeTime, windows)) {
-    missingGoLive.push("pricing");
-  }
   if (!input.hasBankAccount) {
     missingGoLive.push("bank");
   }
