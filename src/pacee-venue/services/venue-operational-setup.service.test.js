@@ -6,6 +6,9 @@ process.env.NODE_ENV = "test";
 const {
   evaluateVenueReadiness,
   pricingWindowsCoverHours,
+  throwIfPendingInviteBlocksSetup,
+  resolveOrganisationName,
+  assertOperationalSetupComplete,
 } = await import("./venue-operational-setup.service.js");
 
 const completeSetup = {
@@ -92,6 +95,41 @@ describe("evaluateVenueReadiness", () => {
       hasBankAccount: true,
     });
     assert.equal(result.live, false);
+  });
+});
+
+describe("setup API guards", () => {
+  it("blocks POST /setup for invitees with a pending invite and no assignment", () => {
+    assert.throws(
+      () => throwIfPendingInviteBlocksSetup({
+        hasVenue: false,
+        pendingInvites: [{ id: "inv-1" }],
+      }),
+      (err) => err.status === 409 && err.message === "Pending invite must be accepted first",
+    );
+  });
+
+  it("does not block idempotent setup when the account already has a venue", () => {
+    assert.doesNotThrow(() => throwIfPendingInviteBlocksSetup({
+      hasVenue: true,
+      pendingInvites: [{ id: "inv-1" }],
+    }));
+  });
+
+  it("writes organisationName in preference to the venue name", () => {
+    assert.equal(resolveOrganisationName("SmashZone Sports", "Arena One"), "SmashZone Sports");
+    assert.equal(resolveOrganisationName("  ", "Arena One"), "Arena One");
+  });
+
+  it("rejects setup complete when there is no active facility", () => {
+    const readiness = evaluateVenueReadiness({
+      ...completeSetup,
+      activeFacilityCount: 0,
+    });
+    assert.throws(
+      () => assertOperationalSetupComplete(readiness),
+      (err) => err.status === 400 && err.message.includes("not operationally complete"),
+    );
   });
 });
 

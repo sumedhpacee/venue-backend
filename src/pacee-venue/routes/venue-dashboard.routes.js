@@ -11,6 +11,8 @@ import {
   getMine,
   setupVenue,
   syncStaff,
+  getSetupStatus,
+  completeSetup,
 } from "../controllers/venue-bootstrap.controller.js";
 
 const router = express.Router();
@@ -20,6 +22,8 @@ router.get("/sports", getSports);
 router.use(requireVenueAuth);
 
 router.post("/sync", syncStaff);
+router.get("/setup/status", getSetupStatus);
+router.post("/setup/complete", completeSetup);
 router.post("/setup", setupVenue);
 router.get("/mine", getMine);
 

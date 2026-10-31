@@ -45,6 +45,41 @@ export const isOwnerRoleName = (name) => {
   return n === "owner" || n === "organisation owner";
 };
 
+export const PENDING_INVITE_SETUP_ERROR = "Pending invite must be accepted first";
+
+export const throwIfPendingInviteBlocksSetup = ({ hasVenue = false, pendingInvites = [] } = {}) => {
+  if (!hasVenue && (pendingInvites || []).length > 0) {
+    throw Object.assign(new Error(PENDING_INVITE_SETUP_ERROR), { status: 409 });
+  }
+};
+
+export const resolveOrganisationName = (organisationName, venueName) => {
+  const org = String(organisationName || "").trim();
+  if (org) return org;
+  return String(venueName || "").trim();
+};
+
+export const assertOperationalSetupComplete = (readiness) => {
+  if (!readiness?.operationalSetupComplete) {
+    throw Object.assign(
+      new Error("Venue is not operationally complete"),
+      { status: 400, readiness },
+    );
+  }
+  return readiness;
+};
+
+export const readinessPublicFields = (readiness = {}, { isOwner = false } = {}) => ({
+  setupStatus: readiness.setupStatus ?? "no_venue",
+  goLiveStatus: readiness.goLiveStatus ?? "not_applicable",
+  missingSetup: readiness.missingSetup ?? [],
+  missingGoLive: readiness.missingGoLive ?? [],
+  operationalSetupComplete: Boolean(readiness.operationalSetupComplete),
+  goLiveReady: Boolean(readiness.goLiveReady),
+  live: false,
+  isOwner: Boolean(isOwner),
+});
+
 const emptyResult = (setupStatus, goLiveStatus) => ({
   setupStatus,
   goLiveStatus,
@@ -158,13 +193,7 @@ export const loadVenueReadiness = async (venueId) => {
 };
 
 export const markOperationalSetupComplete = async (venueId) => {
-  const readiness = await loadVenueReadiness(venueId);
-  if (!readiness.operationalSetupComplete) {
-    throw Object.assign(
-      new Error("Venue is not operationally complete"),
-      { status: 400, readiness },
-    );
-  }
+  const readiness = assertOperationalSetupComplete(await loadVenueReadiness(venueId));
   await venueDb`
     UPDATE venues
     SET operational_setup_completed_at = COALESCE(operational_setup_completed_at, NOW()),

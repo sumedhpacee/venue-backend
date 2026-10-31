@@ -9,6 +9,14 @@ import {
   ensureStaffAccount,
 } from "../services/venue-bootstrap.service.js";
 import { getStaffMe } from "../services/venue-invites.service.js";
+import {
+  evaluateVenueReadiness,
+  loadVenueReadiness,
+  markOperationalSetupComplete,
+  throwIfPendingInviteBlocksSetup,
+  readinessPublicFields,
+  isOwnerRoleName,
+} from "../services/venue-operational-setup.service.js";
 
 /** POST /sync — ensure staff_account + report venue status (VenueOS only) */
 export const syncStaff = async (req, res) => {
@@ -31,6 +39,11 @@ export const syncStaff = async (req, res) => {
     const hasPendingInvite = (me.pendingInvites || []).length > 0;
     // Invitees with pending invites must NOT be treated as new owners
     const isNewOwnerCandidate = !hasVenue && !hasPendingInvite && !me.mustChangePassword;
+    const isOwner = isOwnerRoleName(me.role);
+    const readiness = hasVenue
+      ? await loadVenueReadiness(venues[0].id)
+      : evaluateVenueReadiness({ hasVenue: false });
+    const flags = readinessPublicFields(readiness, { isOwner });
 
     return res.json({
       user: {
@@ -41,9 +54,9 @@ export const syncStaff = async (req, res) => {
         displayName: staff.display_name ?? me.displayName ?? null,
         photoURL: null,
         provider: "firebase",
-        onboardingStep: hasVenue ? 9 : 0,
+        onboardingStep: flags.operationalSetupComplete ? 9 : 0,
         emailVerified: true,
-        role: hasVenue ? undefined : undefined,
+        role: me.role ?? undefined,
         hasVenue,
         mustChangePassword: me.mustChangePassword,
       },
@@ -53,6 +66,7 @@ export const syncStaff = async (req, res) => {
       pendingInvites: me.pendingInvites,
       staffAccountId: staff.id,
       venues,
+      ...flags,
     });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
@@ -87,6 +101,76 @@ export const getMine = async (req, res) => {
   }
 };
 
+const resolveStaffAccount = async (req) => {
+  if (req.staffAccountId) return { id: req.staffAccountId };
+  if (!req.firebaseUid) return null;
+  const staff = await ensureStaffAccount({
+    firebaseUid: req.firebaseUid,
+    email: req.firebaseEmail,
+  });
+  req.staffAccountId = staff.id;
+  return staff;
+};
+
+/** GET /setup/status — backend-authoritative setup vs go-live flags */
+export const getSetupStatus = async (req, res) => {
+  try {
+    const staff = await resolveStaffAccount(req);
+    if (!staff) {
+      return res.status(401).json({ error: "Authentication required" });
+    }
+
+    const venues = await listStaffVenues(staff.id);
+    const me = await getStaffMe(staff.id, req.firebaseEmail);
+    const isOwner = isOwnerRoleName(me.role);
+    const venueId = venues[0]?.id ?? null;
+    const readiness = await loadVenueReadiness(venueId);
+    return res.json({
+      ...readinessPublicFields(readiness, { isOwner }),
+      hasVenue: venues.length > 0,
+      venueId,
+      pendingInvites: me.pendingInvites || [],
+    });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+};
+
+/** POST /setup/complete — persist operational_setup_completed_at when predicates hold */
+export const completeSetup = async (req, res) => {
+  try {
+    const staff = await resolveStaffAccount(req);
+    if (!staff) {
+      return res.status(401).json({ error: "Authentication required" });
+    }
+
+    const venues = await listStaffVenues(staff.id);
+    if (!venues[0]) {
+      const readiness = evaluateVenueReadiness({ hasVenue: false });
+      return res.status(400).json({
+        error: "Venue is not operationally complete",
+        ...readinessPublicFields(readiness, { isOwner: false }),
+      });
+    }
+
+    const me = await getStaffMe(staff.id, req.firebaseEmail);
+    if (!isOwnerRoleName(me.role)) {
+      return res.status(403).json({ error: "Only owners can complete setup" });
+    }
+
+    const readiness = await markOperationalSetupComplete(venues[0].id);
+    return res.json({
+      message: "Setup complete",
+      ...readinessPublicFields(readiness, { isOwner: true }),
+    });
+  } catch (err) {
+    return res.status(err.status || 500).json({
+      error: err.message || "Failed to complete setup",
+      ...(err.readiness ? readinessPublicFields(err.readiness) : {}),
+    });
+  }
+};
+
 /** POST /setup — create org + venue + owner assignment on VenueOS DB */
 export const setupVenue = async (req, res) => {
   try {
@@ -94,8 +178,17 @@ export const setupVenue = async (req, res) => {
       return res.status(401).json({ error: "Authentication required" });
     }
 
+    const staff = await resolveStaffAccount(req);
+    const me = await getStaffMe(staff.id, req.firebaseEmail);
+    const existingVenues = await listStaffVenues(staff.id);
+    throwIfPendingInviteBlocksSetup({
+      hasVenue: existingVenues.length > 0,
+      pendingInvites: me.pendingInvites,
+    });
+
     const {
       name,
+      organisationName,
       city,
       state,
       address,
@@ -114,6 +207,7 @@ export const setupVenue = async (req, res) => {
       displayName: displayName ?? null,
       phone:       phone ?? null,
       name,
+      organisationName,
       city,
       state,
       address,

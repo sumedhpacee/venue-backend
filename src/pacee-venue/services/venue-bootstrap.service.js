@@ -14,6 +14,7 @@ import { venueDb } from "../../config/db-venue.js";
 import { grantAllPermissionsToRole, invalidateVenueAccessCache } from "./venue-access.service.js";
 import { setStaffAuthCache } from "../../middleware/venue-auth.middleware.js";
 import { applyDefaultPermissionsToRole } from "./venue-roles.service.js";
+import { resolveOrganisationName } from "./venue-operational-setup.service.js";
 
 const toTime = (value, fallback) => {
   if (!value) return fallback;
@@ -182,6 +183,7 @@ export const bootstrapVenue = async ({
   displayName,
   phone,
   name,
+  organisationName,
   city,
   state,
   address,
@@ -216,9 +218,14 @@ export const bootstrapVenue = async ({
     };
   }
 
+  const orgName = resolveOrganisationName(organisationName, name);
+  if (!orgName) {
+    throw Object.assign(new Error("name, city, and address are required"), { status: 400 });
+  }
+
   const orgRows = await venueDb`
     INSERT INTO organisations (name, status, created_at, updated_at)
-    VALUES (${name.trim()}, 'active', NOW(), NOW())
+    VALUES (${orgName}, 'active', NOW(), NOW())
     RETURNING id, name, status;
   `;
   const org = orgRows[0];
