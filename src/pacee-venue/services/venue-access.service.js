@@ -43,11 +43,22 @@ const isOwnerRoleName = (name) => {
   return n === "owner" || n === "organisation owner";
 };
 
-/** Parse a requested venue id; returns null when missing/empty (caller uses default path). */
+const MOCK_OR_EMPTY_VENUE_IDS = new Set([
+  "arena-45",
+  "apex-sports-pune",
+  "urban-play-mumbai",
+  "null",
+  "undefined",
+  "default",
+  "primary",
+  "[object object]",
+]);
+
+/** Parse a requested venue id; returns absent when missing/empty/mock (caller uses default path). */
 export const parseRequestedVenueId = (requestedVenueId) => {
   if (requestedVenueId == null) return { kind: "absent" };
-  const raw = String(requestedVenueId).trim();
-  if (raw === "") return { kind: "absent" };
+  const raw = String(requestedVenueId).trim().toLowerCase();
+  if (raw === "" || MOCK_OR_EMPTY_VENUE_IDS.has(raw)) return { kind: "absent" };
   const num = Number(raw);
   if (!Number.isFinite(num) || !Number.isInteger(num) || num <= 0) {
     return { kind: "invalid" };
@@ -307,6 +318,23 @@ export const resolveVenueAccess = async (
         LIMIT  1;
       `;
       venueId = venueFromOrg[0]?.venue_id ?? null;
+      if (venueId == null) {
+        try {
+          const directVenue = await db`
+            SELECT id
+            FROM venues
+            WHERE organisation_id = ${organisationId}
+              AND deleted_at IS NULL
+            ORDER BY created_at ASC
+            LIMIT 1;
+          `;
+          if (directVenue[0]?.id) {
+            venueId = directVenue[0].id;
+          }
+        } catch {
+          /* organisation_id column may not exist on older schemas */
+        }
+      }
       if (venueId == null) return null;
     }
   }

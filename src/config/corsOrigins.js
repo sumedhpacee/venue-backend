@@ -24,7 +24,8 @@ export const checkOrigin = (origin, callback) => {
     !origin ||
     ALLOWED_ORIGINS.includes(origin) ||
     configuredOrigins().includes(origin) ||
-    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
+    /^https:\/\/pacee-frontendtest(-[a-z0-9-]+)?\.vercel\.app$/i.test(origin)
   ) {
     return callback(null, true);
   }

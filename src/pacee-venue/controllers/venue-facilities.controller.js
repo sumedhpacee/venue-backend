@@ -119,29 +119,42 @@ export const addFacility = async (req, res) => {
       status,
     });
 
-    const { staffAccountId, organisationId } = await getStaffAndOrg(access, req);
-    if (staffAccountId && organisationId) {
-      await writeAuditEvent({
-        staffAccountId,
-        organisationId,
-        venueId: access.venueId,
-        action: "facility.created",
-        targetType: "facility",
-        targetId: String(facility.id),
-        metadata: {
-          name: facility.name,
-          sportId: facility.sportId,
-          sportName: facility.sportName,
-          facilityType: facility.facilityType,
-          capacity: facility.capacity,
-          basePrice: facility.basePrice,
-        },
-      });
+    try {
+      const { staffAccountId, organisationId } = await getStaffAndOrg(access, req);
+      if (staffAccountId && organisationId) {
+        await writeAuditEvent({
+          staffAccountId,
+          organisationId,
+          venueId: access.venueId,
+          action: "facility.created",
+          targetType: "facility",
+          targetId: String(facility.id),
+          metadata: {
+            name: facility.name,
+            sportId: facility.sportId,
+            sportName: facility.sportName,
+            facilityType: facility.facilityType,
+            capacity: facility.capacity,
+            basePrice: facility.basePrice,
+          },
+        });
+      }
+    } catch (auditErr) {
+      console.warn("Facility creation audit logging non-fatal error:", auditErr);
     }
 
     return res.status(201).json({ facility });
   } catch (err) {
     console.error("addFacility error:", err);
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "A facility with this name already exists at this venue." });
+    }
+    if (err.code === "23503") {
+      return res.status(400).json({ error: "Invalid venue or sport reference." });
+    }
+    if (err.code === "22P02") {
+      return res.status(400).json({ error: "Invalid facility input data format." });
+    }
     return res.status(err.status || 500).json({ error: err.message });
   }
 };
@@ -177,27 +190,40 @@ export const editFacility = async (req, res) => {
     });
     if (!facility) return res.status(404).json({ error: "Facility not found" });
 
-    const { staffAccountId, organisationId } = await getStaffAndOrg(access, req);
-    if (staffAccountId && organisationId) {
-      await writeAuditEvent({
-        staffAccountId,
-        organisationId,
-        venueId: access.venueId,
-        action: "facility.updated",
-        targetType: "facility",
-        targetId: String(facilityId),
-        metadata: {
-          name: facility.name,
-          status: facility.status,
-          sportName: facility.sportName,
-          basePrice: facility.basePrice,
-        },
-      });
+    try {
+      const { staffAccountId, organisationId } = await getStaffAndOrg(access, req);
+      if (staffAccountId && organisationId) {
+        await writeAuditEvent({
+          staffAccountId,
+          organisationId,
+          venueId: access.venueId,
+          action: "facility.updated",
+          targetType: "facility",
+          targetId: String(facilityId),
+          metadata: {
+            name: facility.name,
+            status: facility.status,
+            sportName: facility.sportName,
+            basePrice: facility.basePrice,
+          },
+        });
+      }
+    } catch (auditErr) {
+      console.warn("Facility update audit logging non-fatal error:", auditErr);
     }
 
     return res.json({ facility });
   } catch (err) {
     console.error("editFacility error:", err);
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "A facility with this name already exists at this venue." });
+    }
+    if (err.code === "23503") {
+      return res.status(400).json({ error: "Invalid venue or sport reference." });
+    }
+    if (err.code === "22P02") {
+      return res.status(400).json({ error: "Invalid facility input data format." });
+    }
     return res.status(err.status || 500).json({ error: err.message });
   }
 };
@@ -208,17 +234,21 @@ export const removeFacility = async (req, res) => {
     const facility = await deleteFacility(req.params.id, access.venueId);
     if (!facility) return res.status(404).json({ error: "Facility not found" });
 
-    const { staffAccountId, organisationId } = await getStaffAndOrg(access, req);
-    if (staffAccountId && organisationId) {
-      await writeAuditEvent({
-        staffAccountId,
-        organisationId,
-        venueId: access.venueId,
-        action: "facility.archived",
-        targetType: "facility",
-        targetId: String(req.params.id),
-        metadata: { facilityId: req.params.id },
-      });
+    try {
+      const { staffAccountId, organisationId } = await getStaffAndOrg(access, req);
+      if (staffAccountId && organisationId) {
+        await writeAuditEvent({
+          staffAccountId,
+          organisationId,
+          venueId: access.venueId,
+          action: "facility.archived",
+          targetType: "facility",
+          targetId: String(req.params.id),
+          metadata: { facilityId: req.params.id },
+        });
+      }
+    } catch (auditErr) {
+      console.warn("Facility removal audit logging non-fatal error:", auditErr);
     }
 
     return res.json({ message: "Facility removed", id: req.params.id });
