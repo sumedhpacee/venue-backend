@@ -8,6 +8,8 @@ import {
   getStaffMe,
   listRbacStaffDirectory,
 } from "../services/venue-invites.service.js";
+import { ensureStaffAccount } from "../services/venue-bootstrap.service.js";
+import { resolveStaffIdentity } from "../services/venue-staff-identity.js";
 
 export const getInvites = async (req, res) => {
   try {
@@ -81,6 +83,9 @@ export const postAcceptInvite = async (req, res) => {
 
 export const getMe = async (req, res) => {
   try {
+    if (!req.staffAccountId && req.firebaseUid) {
+      await resolveStaffIdentity(req, ensureStaffAccount);
+    }
     if (!req.staffAccountId) {
       return res.status(403).json({ error: "VenueOS staff account required" });
     }

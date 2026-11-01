@@ -117,7 +117,10 @@ export const getSetupStatus = async (req, res) => {
   try {
     const staff = await resolveStaffAccount(req);
     if (!staff) {
-      return res.status(401).json({ error: "Authentication required" });
+      if (!req.firebaseUid) {
+        return res.status(401).json({ error: "Authentication required" });
+      }
+      return res.status(403).json({ error: "VenueOS staff account required" });
     }
 
     const venues = await listStaffVenues(staff.id);
