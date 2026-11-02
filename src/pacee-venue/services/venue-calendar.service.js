@@ -15,6 +15,7 @@
  */
 
 import { venueDb } from "../../config/db-venue.js";
+import { resolveBookingPrice } from "./venue-booking-price.js";
 
 // ─────────────────────────────────────────────────────────────
 // buildCalendarSlotGrid (Pure helper for slot computation)
@@ -51,11 +52,13 @@ export const buildCalendarSlotGrid = ({
     const start = `${String(h).padStart(2, "0")}:00`;
     const end   = `${String(h + 1).padStart(2, "0")}:00`;
 
-    const pricing = pricingRows.find(
-      (p) =>
-        start >= String(p.start_time).substring(0, 5) &&
-        start <  String(p.end_time).substring(0, 5),
-    );
+    const priced = resolveBookingPrice({
+      startTime: start,
+      endTime: end,
+      pricingWindows: pricingRows,
+      venueOpenTime: openTime,
+      venueCloseTime: closeTime,
+    });
 
     const booking = bookedMap[start] ?? null;
 
@@ -77,7 +80,7 @@ export const buildCalendarSlotGrid = ({
       endTime:   end,
       isBooked,
       isBlocked: Boolean(matchingAllocation),
-      price:     pricing ? Number(pricing.price) : null,
+      price:     priced.ok ? priced.price : null,
       booking:   booking ?? (matchingAllocation ? {
         id:           matchingAllocation.id,
         customerName: `${String(matchingAllocation.kind).toUpperCase()} (${matchingAllocation.facility_name || "Facility"})`,

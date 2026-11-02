@@ -17,45 +17,54 @@
 
 import { venueDb } from "../../config/db-venue.js";
 import { writeAuditEvent } from "./venue-audit.service.js";
+import {
+  findOverlappingActiveWindow,
+  pricingWindowsOverlap,
+  windowsToDeleteOnRuleChange,
+} from "./venue-booking-price.js";
+
+export { findOverlappingActiveWindow, pricingWindowsOverlap };
 
 const VALID_STATUSES = ["draft", "active"];
 
-const toHm = (value) => {
-  if (value == null) return "";
-  const s = String(value);
-  return s.length >= 5 ? s.slice(0, 5) : s;
-};
-
-/** Half-open windows [start, end). 10:00–18:00 and 18:00–22:00 do not overlap. */
-export const pricingWindowsOverlap = (a, b) => {
-  const aStart = toHm(a.startTime ?? a.start_time);
-  const aEnd = toHm(a.endTime ?? a.end_time);
-  const bStart = toHm(b.startTime ?? b.start_time);
-  const bEnd = toHm(b.endTime ?? b.end_time);
-  return Boolean(aStart && aEnd && bStart && bEnd && aStart < bEnd && bStart < aEnd);
-};
-
-export const findOverlappingActiveWindow = (candidate, existing = []) =>
-  existing.find((window) => pricingWindowsOverlap(candidate, window)) ?? null;
-
-const assertNoActiveOverlap = async (venueId, candidate, excludeRuleId = null) => {
-  const rows = await venueDb`
+const assertNoActiveOverlap = async (
+  venueId,
+  candidate,
+  { excludeRuleId = null, excludeSlotId = null } = {},
+) => {
+  const ruleRows = await venueDb`
     SELECT id, start_time, end_time
     FROM pricing_rules
     WHERE venue_id = ${venueId}
       AND status = 'active'
       AND (${excludeRuleId}::int IS NULL OR id <> ${excludeRuleId})
   `;
-  const overlap = findOverlappingActiveWindow(
-    candidate,
-    rows.map((r) => ({ startTime: r.start_time, endTime: r.end_time })),
-  );
+  const slotRows = await venueDb`
+    SELECT id, start_time, end_time
+    FROM venue_pricing
+    WHERE venue_id = ${venueId}
+      AND (${excludeSlotId}::int IS NULL OR id <> ${excludeSlotId})
+  `;
+  const overlap = findOverlappingActiveWindow(candidate, [
+    ...ruleRows.map((r) => ({ startTime: r.start_time, endTime: r.end_time })),
+    ...slotRows.map((r) => ({ startTime: r.start_time, endTime: r.end_time })),
+  ]);
   if (overlap) {
     throw Object.assign(
       new Error("Active pricing windows cannot overlap"),
       { status: 400 },
     );
   }
+};
+
+const deleteVenuePricingWindow = async (venueId, startTime, endTime) => {
+  if (!startTime || !endTime) return;
+  await venueDb`
+    DELETE FROM venue_pricing
+    WHERE venue_id = ${venueId}
+      AND start_time = ${startTime}::time
+      AND end_time = ${endTime}::time
+  `;
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -172,12 +181,12 @@ export const updatePricingRule = async (ruleId, venueId, accessOrPatch, maybePat
 
   const nextStart = startTime ?? null;
   const nextEnd = endTime ?? null;
+  const current = await venueDb`
+    SELECT start_time, end_time, status FROM pricing_rules
+    WHERE id = ${ruleId} AND venue_id = ${venueId}
+    LIMIT 1;
+  `;
   if (status === "active" || nextStart || nextEnd) {
-    const current = await venueDb`
-      SELECT start_time, end_time, status FROM pricing_rules
-      WHERE id = ${ruleId} AND venue_id = ${venueId}
-      LIMIT 1;
-    `;
     if (current[0]) {
       const candidate = {
         startTime: nextStart ?? current[0].start_time,
@@ -185,7 +194,7 @@ export const updatePricingRule = async (ruleId, venueId, accessOrPatch, maybePat
       };
       const willBeActive = status === "active" || (status == null && current[0].status === "active");
       if (willBeActive) {
-        await assertNoActiveOverlap(venueId, candidate, ruleId);
+        await assertNoActiveOverlap(venueId, candidate, { excludeRuleId: ruleId });
       }
     }
   }
@@ -207,6 +216,10 @@ export const updatePricingRule = async (ruleId, venueId, accessOrPatch, maybePat
   if (!rows[0]) return null;
 
   const rule = rows[0];
+  const stale = windowsToDeleteOnRuleChange(current[0], rule);
+  for (const window of stale) {
+    await deleteVenuePricingWindow(venueId, window.startTime, window.endTime);
+  }
   if (rule.status === "active") {
     await syncRuleToVenuePricing(venueId, rule);
   }
@@ -230,6 +243,11 @@ export const updatePricingRule = async (ruleId, venueId, accessOrPatch, maybePat
 // deactivatePricingRule  (soft, not hard delete — Rule 31)
 // ─────────────────────────────────────────────────────────────
 export const deactivatePricingRule = async (ruleId, venueId, access) => {
+  const current = await venueDb`
+    SELECT start_time, end_time, status FROM pricing_rules
+    WHERE id = ${ruleId} AND venue_id = ${venueId}
+    LIMIT 1;
+  `;
   const rows = await venueDb`
     UPDATE pricing_rules
     SET    status = 'draft', active = false, updated_at = NOW()
@@ -237,6 +255,10 @@ export const deactivatePricingRule = async (ruleId, venueId, access) => {
       AND  venue_id = ${venueId}
     RETURNING id;
   `;
+  const stale = windowsToDeleteOnRuleChange(current[0], { status: "draft" });
+  for (const window of stale) {
+    await deleteVenuePricingWindow(venueId, window.startTime, window.endTime);
+  }
   if (rows.length > 0 && access?.staffAccountId) {
     await writeAuditEvent({
       staffAccountId: access.staffAccountId,
@@ -255,6 +277,7 @@ export const deactivatePricingRule = async (ruleId, venueId, access) => {
 // ─────────────────────────────────────────────────────────────
 
 export const createPricingSlot = async (venueId, { startTime, endTime, price }) => {
+  await assertNoActiveOverlap(venueId, { startTime, endTime });
   const rows = await venueDb`
     INSERT INTO venue_pricing (venue_id, start_time, end_time, price)
     VALUES (${venueId}, ${startTime}::time, ${endTime}::time, ${price})
@@ -265,6 +288,23 @@ export const createPricingSlot = async (venueId, { startTime, endTime, price }) 
 };
 
 export const updatePricingSlot = async (slotId, venueId, { startTime, endTime, price }) => {
+  if (startTime != null || endTime != null) {
+    const current = await venueDb`
+      SELECT start_time, end_time FROM venue_pricing
+      WHERE id = ${slotId} AND venue_id = ${venueId}
+      LIMIT 1;
+    `;
+    if (current[0]) {
+      await assertNoActiveOverlap(
+        venueId,
+        {
+          startTime: startTime ?? current[0].start_time,
+          endTime: endTime ?? current[0].end_time,
+        },
+        { excludeSlotId: slotId },
+      );
+    }
+  }
   const rows = await venueDb`
     UPDATE venue_pricing
     SET

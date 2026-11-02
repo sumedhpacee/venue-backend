@@ -18,32 +18,7 @@
 
 import { venueDb } from "../../config/db-venue.js";
 import { writeAuditEvent } from "./venue-audit.service.js";
-
-const toHm = (value) => {
-  if (value == null) return "";
-  const s = String(value);
-  return s.length >= 5 ? s.slice(0, 5) : s;
-};
-
-/**
- * Desk booking amount: matching venue_pricing window, then facility base, then ₹500.
- * Prefer the latest-starting matching window so 18:00 hits an evening rule, not a
- * morning window that accidentally overlaps.
- */
-export const resolveDeskBookingPrice = (startTime, windows = [], facilityBasePrice = null) => {
-  const start = toHm(startTime);
-  const matches = (windows || []).filter((window) => {
-    const windowStart = toHm(window.startTime ?? window.start_time);
-    const windowEnd = toHm(window.endTime ?? window.end_time);
-    return Boolean(windowStart && windowEnd && start >= windowStart && start < windowEnd);
-  });
-  matches.sort((a, b) =>
-    toHm(b.startTime ?? b.start_time).localeCompare(toHm(a.startTime ?? a.start_time)),
-  );
-  if (matches[0]?.price != null) return Number(matches[0].price);
-  if (facilityBasePrice != null && facilityBasePrice !== "") return Number(facilityBasePrice);
-  return 500;
-};
+import { resolveBookingPrice, throwIfPriceRejected } from "./venue-booking-price.js";
 
 export const formatVenueBookingRow = (r) => ({
   id: r.id,
@@ -378,18 +353,26 @@ export const createDeskBooking = async (venueId, staffAccountId, {
     `;
   }
 
-  // 4. Resolve price (venue_pricing window containing start -> facility base_price -> 500)
+  // 4. Resolve price from venue_pricing on this venue only. No ₹500 / base_price fallback.
+  const venueHours = await venueDb`
+    SELECT open_time, close_time FROM venues
+    WHERE id = ${venueId}
+      AND deleted_at IS NULL
+    LIMIT 1;
+  `;
   const priceRows = await venueDb`
     SELECT start_time, end_time, price FROM venue_pricing
     WHERE venue_id = ${venueId}
     ORDER BY start_time ASC;
   `;
-  let facilityBasePrice = null;
-  if (facilityId) {
-    const facPrice = await venueDb`SELECT base_price FROM facilities WHERE id = ${facilityId} LIMIT 1;`;
-    if (facPrice[0]?.base_price != null) facilityBasePrice = facPrice[0].base_price;
-  }
-  const price = resolveDeskBookingPrice(startTime, priceRows, facilityBasePrice);
+  const resolved = resolveBookingPrice({
+    startTime,
+    endTime,
+    pricingWindows: priceRows,
+    venueOpenTime: venueHours[0]?.open_time,
+    venueCloseTime: venueHours[0]?.close_time,
+  });
+  const price = throwIfPriceRejected(resolved).price;
 
   const startsAt = `${bookingDate}T${startTime.length === 5 ? startTime + ":00" : startTime}`;
   const endsAt = `${bookingDate}T${endTime.length === 5 ? endTime + ":00" : endTime}`;

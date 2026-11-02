@@ -166,4 +166,14 @@ describe("pricingWindowsCoverHours", () => {
       true,
     );
   });
+
+  it("treats overlapping windows as incomplete pricing", () => {
+    assert.equal(
+      pricingWindowsCoverHours("06:00", "22:00", [
+        { startTime: "06:00", endTime: "22:00", price: 500 },
+        { startTime: "18:00", endTime: "22:00", price: 800 },
+      ]),
+      false,
+    );
+  });
 });

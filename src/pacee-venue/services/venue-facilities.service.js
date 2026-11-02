@@ -9,6 +9,19 @@
 
 import { venueDb } from "../../config/db-venue.js";
 
+export function mapFacilityWriteError(err) {
+  const message = err?.message || "";
+  const uniqueName =
+    err?.code === "23505" ||
+    /facilities_venue_id_name_key/i.test(message) ||
+    /duplicate key value violates unique constraint/i.test(message);
+  if (!uniqueName) return err;
+  return Object.assign(new Error("A facility with this name already exists for this venue"), {
+    status: 409,
+    code: "FACILITY_NAME_EXISTS",
+  });
+}
+
 export const getVenueFacilities = async (venueId) => {
   const rows = await venueDb`
     SELECT 
@@ -32,7 +45,7 @@ export const getVenueFacilities = async (venueId) => {
     facilityType: r.facility_type || "Court",
     environment: r.environment || "Indoor",
     capacity: r.capacity != null ? Number(r.capacity) : 4,
-    basePrice: r.base_price != null ? Number(r.base_price) : 500,
+    basePrice: r.base_price != null ? Number(r.base_price) : null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   }));
@@ -107,21 +120,28 @@ export const createFacility = async (venueId, {
   const normType = facilityType || "Court";
   const normEnv = environment ? String(environment).toLowerCase() : "indoor";
   const normCap = capacity != null && !isNaN(Number(capacity)) ? Number(capacity) : 4;
-  const normPrice = basePrice != null && !isNaN(Number(basePrice)) ? Number(basePrice) : 500;
+  const normPrice = basePrice != null && basePrice !== "" && !Number.isNaN(Number(basePrice))
+    ? Number(basePrice)
+    : null;
 
-  const rows = await venueDb`
-    INSERT INTO facilities (
-      venue_id, sport_id, name, description, status,
-      facility_type, environment, capacity, base_price,
-      created_at, updated_at
-    )
-    VALUES (
-      ${venueId}, ${finalSportId}, ${name}, ${description ?? null}, ${normStatus},
-      ${normType}, ${normEnv}, ${normCap}, ${normPrice},
-      NOW(), NOW()
-    )
-    RETURNING id, venue_id, sport_id, name, description, status, facility_type, environment, capacity, base_price, created_at, updated_at;
-  `;
+  let rows;
+  try {
+    rows = await venueDb`
+      INSERT INTO facilities (
+        venue_id, sport_id, name, description, status,
+        facility_type, environment, capacity, base_price,
+        created_at, updated_at
+      )
+      VALUES (
+        ${venueId}, ${finalSportId}, ${name}, ${description ?? null}, ${normStatus},
+        ${normType}, ${normEnv}, ${normCap}, ${normPrice},
+        NOW(), NOW()
+      )
+      RETURNING id, venue_id, sport_id, name, description, status, facility_type, environment, capacity, base_price, created_at, updated_at;
+    `;
+  } catch (err) {
+    throw mapFacilityWriteError(err);
+  }
   const r = rows[0];
 
   const sportInfo = await venueDb`SELECT name FROM sports WHERE id = ${finalSportId} LIMIT 1;`;
@@ -137,7 +157,7 @@ export const createFacility = async (venueId, {
     facilityType: r.facility_type,
     environment: r.environment,
     capacity: r.capacity != null ? Number(r.capacity) : 4,
-    basePrice: r.base_price != null ? Number(r.base_price) : 500,
+    basePrice: r.base_price != null ? Number(r.base_price) : null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -170,22 +190,27 @@ export const updateFacility = async (facilityId, venueId, {
   const normPrice = basePrice != null && !isNaN(Number(basePrice)) ? Number(basePrice) : undefined;
   const normEnv = environment ? String(environment).toLowerCase() : undefined;
 
-  const rows = await venueDb`
-    UPDATE facilities
-    SET
-      name          = COALESCE(${name ?? null}, name),
-      description   = COALESCE(${description ?? null}, description),
-      status        = COALESCE(${dbStatus ?? null}, status),
-      sport_id      = COALESCE(${finalSportId ?? null}, sport_id),
-      facility_type = COALESCE(${facilityType ?? null}, facility_type),
-      environment   = COALESCE(${normEnv ?? null}, environment),
-      capacity      = COALESCE(${normCap ?? null}, capacity),
-      base_price    = COALESCE(${normPrice ?? null}, base_price),
-      updated_at    = NOW()
-    WHERE  id       = ${facilityId}
-      AND  venue_id = ${venueId}
-    RETURNING id, venue_id, sport_id, name, description, status, facility_type, environment, capacity, base_price, created_at, updated_at;
-  `;
+  let rows;
+  try {
+    rows = await venueDb`
+      UPDATE facilities
+      SET
+        name          = COALESCE(${name ?? null}, name),
+        description   = COALESCE(${description ?? null}, description),
+        status        = COALESCE(${dbStatus ?? null}, status),
+        sport_id      = COALESCE(${finalSportId ?? null}, sport_id),
+        facility_type = COALESCE(${facilityType ?? null}, facility_type),
+        environment   = COALESCE(${normEnv ?? null}, environment),
+        capacity      = COALESCE(${normCap ?? null}, capacity),
+        base_price    = COALESCE(${normPrice ?? null}, base_price),
+        updated_at    = NOW()
+      WHERE  id       = ${facilityId}
+        AND  venue_id = ${venueId}
+      RETURNING id, venue_id, sport_id, name, description, status, facility_type, environment, capacity, base_price, created_at, updated_at;
+    `;
+  } catch (err) {
+    throw mapFacilityWriteError(err);
+  }
   if (!rows[0]) return null;
   const r = rows[0];
 
@@ -202,7 +227,7 @@ export const updateFacility = async (facilityId, venueId, {
     facilityType: r.facility_type,
     environment: r.environment,
     capacity: r.capacity != null ? Number(r.capacity) : 4,
-    basePrice: r.base_price != null ? Number(r.base_price) : 500,
+    basePrice: r.base_price != null ? Number(r.base_price) : null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };

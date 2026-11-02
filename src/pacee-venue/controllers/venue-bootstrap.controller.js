@@ -15,8 +15,13 @@ import {
   markOperationalSetupComplete,
   throwIfPendingInviteBlocksSetup,
   readinessPublicFields,
-  isOwnerRoleName,
 } from "../services/venue-operational-setup.service.js";
+import {
+  completeSetupGate,
+  requestedVenueFromReq,
+  resolveScoredVenueAccess,
+  setupStatusPayload,
+} from "../services/venue-setup-venue.js";
 
 /** POST /sync — ensure staff_account + report venue status (VenueOS only) */
 export const syncStaff = async (req, res) => {
@@ -33,17 +38,27 @@ export const syncStaff = async (req, res) => {
       phone: phone ?? null,
     });
 
+    const requested = requestedVenueFromReq(req);
+    const { access, error } = await resolveScoredVenueAccess(staff.id, requested);
+    if (error) {
+      return res.status(error.status).json({ error: error.message });
+    }
+
     const venues = await listStaffVenues(staff.id);
-    const me = await getStaffMe(staff.id, req.firebaseEmail);
+    const me = await getStaffMe(staff.id, req.firebaseEmail, requested);
     const hasVenue = venues.length > 0;
     const hasPendingInvite = (me.pendingInvites || []).length > 0;
     // Invitees with pending invites must NOT be treated as new owners
     const isNewOwnerCandidate = !hasVenue && !hasPendingInvite && !me.mustChangePassword;
-    const isOwner = isOwnerRoleName(me.role);
-    const readiness = hasVenue
-      ? await loadVenueReadiness(venues[0].id)
+    const readiness = access?.venueId
+      ? await loadVenueReadiness(access.venueId)
       : evaluateVenueReadiness({ hasVenue: false });
-    const flags = readinessPublicFields(readiness, { isOwner });
+    const flags = setupStatusPayload({
+      access,
+      venues,
+      readiness,
+      pendingInvites: me.pendingInvites || [],
+    });
 
     return res.json({
       user: {
@@ -123,17 +138,23 @@ export const getSetupStatus = async (req, res) => {
       return res.status(403).json({ error: "VenueOS staff account required" });
     }
 
+    const requested = requestedVenueFromReq(req);
+    const { access, error } = await resolveScoredVenueAccess(staff.id, requested);
+    if (error) {
+      return res.status(error.status).json({ error: error.message });
+    }
+
     const venues = await listStaffVenues(staff.id);
-    const me = await getStaffMe(staff.id, req.firebaseEmail);
-    const isOwner = isOwnerRoleName(me.role);
-    const venueId = venues[0]?.id ?? null;
-    const readiness = await loadVenueReadiness(venueId);
-    return res.json({
-      ...readinessPublicFields(readiness, { isOwner }),
-      hasVenue: venues.length > 0,
-      venueId,
+    const me = await getStaffMe(staff.id, req.firebaseEmail, requested);
+    const readiness = access?.venueId
+      ? await loadVenueReadiness(access.venueId)
+      : evaluateVenueReadiness({ hasVenue: false });
+    return res.json(setupStatusPayload({
+      access,
+      venues,
+      readiness,
       pendingInvites: me.pendingInvites || [],
-    });
+    }));
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
@@ -147,24 +168,30 @@ export const completeSetup = async (req, res) => {
       return res.status(401).json({ error: "Authentication required" });
     }
 
-    const venues = await listStaffVenues(staff.id);
-    if (!venues[0]) {
-      const readiness = evaluateVenueReadiness({ hasVenue: false });
-      return res.status(400).json({
-        error: "Venue is not operationally complete",
-        ...readinessPublicFields(readiness, { isOwner: false }),
-      });
+    const requested = requestedVenueFromReq(req);
+    const { access, error } = await resolveScoredVenueAccess(staff.id, requested);
+    if (error) {
+      return res.status(error.status).json({ error: error.message });
     }
 
-    const me = await getStaffMe(staff.id, req.firebaseEmail);
-    if (!isOwnerRoleName(me.role)) {
-      return res.status(403).json({ error: "Only owners can complete setup" });
+    const gate = completeSetupGate(access);
+    if (!gate.ok) {
+      if (gate.status === 400) {
+        const readiness = evaluateVenueReadiness({ hasVenue: false });
+        return res.status(400).json({
+          error: gate.message,
+          ...readinessPublicFields(readiness, { isOwner: false }),
+          venueId: null,
+        });
+      }
+      return res.status(gate.status).json({ error: gate.message });
     }
 
-    const readiness = await markOperationalSetupComplete(venues[0].id);
+    const readiness = await markOperationalSetupComplete(gate.venueId);
     return res.json({
       message: "Setup complete",
       ...readinessPublicFields(readiness, { isOwner: true }),
+      venueId: gate.venueId,
     });
   } catch (err) {
     return res.status(err.status || 500).json({

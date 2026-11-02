@@ -5,39 +5,14 @@
 
 import { venueDb } from "../../config/db-venue.js";
 import { normalizeRoleName } from "./venue-role-defaults.js";
+import { pricingWindowsCoverHours } from "./venue-booking-price.js";
+
+export { pricingWindowsCoverHours };
 
 const toHm = (value) => {
   if (value == null) return "";
   const s = String(value);
   return s.length >= 5 ? s.slice(0, 5) : s;
-};
-
-const hourSlots = (openTime, closeTime) => {
-  const open = toHm(openTime);
-  const close = toHm(closeTime);
-  if (!open || !close) return [];
-  const [openH, openM] = open.split(":").map(Number);
-  const [closeH] = close.split(":").map(Number);
-  if (![openH, openM, closeH].every(Number.isFinite)) return [];
-  const firstSlotH = openM > 0 ? openH + 1 : openH;
-  const lastSlotH = closeH - 1;
-  const slots = [];
-  for (let h = firstSlotH; h <= lastSlotH; h++) {
-    slots.push(`${String(h).padStart(2, "0")}:00`);
-  }
-  return slots;
-};
-
-const windowMatches = (startHm, window) => {
-  const start = toHm(window.startTime ?? window.start_time);
-  const end = toHm(window.endTime ?? window.end_time);
-  return Boolean(start && end && startHm >= start && startHm < end);
-};
-
-export const pricingWindowsCoverHours = (openTime, closeTime, windows = []) => {
-  const slots = hourSlots(openTime, closeTime);
-  if (slots.length === 0) return false;
-  return slots.every((startHm) => windows.some((w) => windowMatches(startHm, w)));
 };
 
 export const isOwnerRoleName = (name) => {

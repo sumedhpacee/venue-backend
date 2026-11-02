@@ -89,7 +89,7 @@ export const getMe = async (req, res) => {
     if (!req.staffAccountId) {
       return res.status(403).json({ error: "VenueOS staff account required" });
     }
-    const me = await getStaffMe(req.staffAccountId, req.firebaseEmail);
+    const me = await getStaffMe(req.staffAccountId, req.firebaseEmail, req.headers["x-venue-id"] || req.query?.venueId);
     return res.json({
       me,
       role: me.role,

@@ -90,6 +90,39 @@ describe("buildCalendarSlotGrid", () => {
     assert.equal(slots[2].isBooked, false); // 10:00 - 11:00
   });
 
+  it("agrees with desk semantics and does not invent a price on a gap or overlap", () => {
+    const adjacent = calendarService.buildCalendarSlotGrid({
+      openTime: "10:00:00",
+      closeTime: "22:00:00",
+      bookings: [],
+      pricingRows: [
+        { start_time: "10:00:00", end_time: "18:00:00", price: 500 },
+        { start_time: "18:00:00", end_time: "22:00:00", price: 800 },
+      ],
+    });
+    assert.equal(adjacent.find((s) => s.startTime === "17:00").price, 500);
+    assert.equal(adjacent.find((s) => s.startTime === "18:00").price, 800);
+
+    const gap = calendarService.buildCalendarSlotGrid({
+      openTime: "06:00:00",
+      closeTime: "22:00:00",
+      bookings: [],
+      pricingRows: [{ start_time: "06:00:00", end_time: "12:00:00", price: 400 }],
+    });
+    assert.equal(gap.find((s) => s.startTime === "17:00").price, null);
+
+    const overlap = calendarService.buildCalendarSlotGrid({
+      openTime: "06:00:00",
+      closeTime: "22:00:00",
+      bookings: [],
+      pricingRows: [
+        { start_time: "06:00:00", end_time: "22:00:00", price: 500 },
+        { start_time: "18:00:00", end_time: "22:00:00", price: 800 },
+      ],
+    });
+    assert.equal(overlap.find((s) => s.startTime === "18:00").price, null);
+  });
+
   it("handles null open/close times gracefully", () => {
     const slots = calendarService.buildCalendarSlotGrid({
       openTime: null,

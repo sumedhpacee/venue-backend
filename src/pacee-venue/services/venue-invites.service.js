@@ -20,7 +20,7 @@ import {
   getInviteCredentialMode,
   getVenueAppUrl,
 } from "./venue-email.service.js";
-import { invalidateVenueAccessCache, resolveVenueAccess } from "./venue-access.service.js";
+import { invalidateVenueAccessCache, parseRequestedVenueId, resolveVenueAccess } from "./venue-access.service.js";
 import { invalidateStaffVenuesCache } from "./venue-bootstrap.service.js";
 import { mapRbacDirectoryRows, resolveAcceptAssignmentAction } from "./venue-rbac-directory.js";
 import { clearStaffPermissionOverrides } from "./venue-staff-permissions.service.js";
@@ -753,7 +753,7 @@ export const clearMustChangePassword = async (staffAccountId) => {
   return { staffAccountId: rows[0].id, mustChangePassword: false };
 };
 
-export const getStaffMe = async (staffAccountId, firebaseEmail) => {
+export const getStaffMe = async (staffAccountId, firebaseEmail, requestedVenueId) => {
   const account = await venueDb`
     SELECT id, email, display_name, phone, status, must_change_password, firebase_uid, created_at
     FROM staff_accounts
@@ -775,12 +775,16 @@ export const getStaffMe = async (staffAccountId, firebaseEmail) => {
     LIMIT 1;
   `;
 
+  const parsed = parseRequestedVenueId(requestedVenueId);
+  const explicitRequest = parsed.kind !== "absent";
+  const venueToResolve = explicitRequest ? requestedVenueId : assignmentRows[0]?.venue_id;
+
   let access = null;
-  if (assignmentRows[0]?.venue_id) {
+  if (venueToResolve != null && venueToResolve !== "") {
     try {
-      access = await resolveVenueAccess(staffAccountId, null, assignmentRows[0].venue_id);
+      access = await resolveVenueAccess(staffAccountId, null, venueToResolve);
     } catch {
-      /* fallback to assignment snapshot */
+      /* fallback to assignment snapshot only when no explicit venue was requested */
     }
   }
 
@@ -806,11 +810,11 @@ export const getStaffMe = async (staffAccountId, firebaseEmail) => {
     phone: account[0].phone,
     status: account[0].status,
     mustChangePassword: Boolean(account[0].must_change_password),
-    role: access?.role || assignmentRows[0]?.role_name || null,
-    roleId: access?.roleId || assignmentRows[0]?.role_id || null,
+    role: access?.role || (!explicitRequest ? assignmentRows[0]?.role_name : null) || null,
+    roleId: access?.roleId || (!explicitRequest ? assignmentRows[0]?.role_id : null) || null,
     permissions: access?.permissions || [],
-    venueId: access?.venueId || assignmentRows[0]?.venue_id || null,
-    organisationId: access?.organisationId || assignmentRows[0]?.organisation_id || null,
+    venueId: access?.venueId || (!explicitRequest ? assignmentRows[0]?.venue_id : null) || null,
+    organisationId: access?.organisationId || (!explicitRequest ? assignmentRows[0]?.organisation_id : null) || null,
     pendingInvites: pendingInvites.map((i) => ({
       id: i.id,
       organisationId: i.organisation_id,

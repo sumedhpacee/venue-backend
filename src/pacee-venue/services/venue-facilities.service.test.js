@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 process.env.NODE_ENV = "test";
 process.env.NEW_VENUE_DB_URL ||= "postgres://postgres:postgres@localhost:5455/venueos_test";
 
-const { getFacilityAllocations } = await import("./venue-facilities.service.js");
+const { getFacilityAllocations, mapFacilityWriteError } = await import("./venue-facilities.service.js");
+const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "venue-facilities.service.js"), "utf8");
 
 describe("calendar allocation hydration", () => {
   it("keeps venue scoping, includes intervals crossing the requested day, and returns closure metadata", async () => {
@@ -43,5 +47,30 @@ describe("calendar allocation hydration", () => {
       () => getFacilityAllocations("other-facility", 19, "2026-10-24", db),
       (error) => error?.status === 404,
     );
+  });
+});
+
+describe("mapFacilityWriteError", () => {
+  it("turns a venue+name unique violation into a 409", () => {
+    const mapped = mapFacilityWriteError({
+      code: "23505",
+      message: 'duplicate key value violates unique constraint "facilities_venue_id_name_key"',
+    });
+    assert.equal(mapped.status, 409);
+    assert.equal(mapped.code, "FACILITY_NAME_EXISTS");
+    assert.match(mapped.message, /already exists/i);
+  });
+
+  it("leaves unrelated errors unchanged", () => {
+    const original = Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
+    assert.equal(mapFacilityWriteError(original), original);
+  });
+});
+
+describe("facility base price is not a booking fallback", () => {
+  it("does not invent ₹500 when basePrice is omitted", () => {
+    assert.doesNotMatch(src, /Number\(r\.base_price\) : 500/);
+    assert.doesNotMatch(src, /Number\(basePrice\) : 500/);
+    assert.match(src, /Number\(r\.base_price\) : null/);
   });
 });

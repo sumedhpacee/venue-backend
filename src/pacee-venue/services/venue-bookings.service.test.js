@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { resolveBookingPrice } from "./venue-booking-price.js";
 
 process.env.NODE_ENV = "test";
 process.env.NEW_VENUE_DB_URL ||= "postgres://postgres:postgres@localhost:5455/venueos_test";
 
 const bookingService = await import("./venue-bookings.service.js");
+const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "venue-bookings.service.js"), "utf8");
 
 describe("formatVenueBookingRow", () => {
   it("returns the facility, booking detail, and allocated payment fields used by VenueOS", () => {
@@ -69,20 +74,29 @@ describe("getBookingById and cancelVenueBooking validation", () => {
   });
 });
 
-describe("resolveDeskBookingPrice", () => {
-  it("uses the evening window for an 18:00 booking, not the morning window or ₹500", () => {
+describe("desk booking price uses the canonical resolver", () => {
+  it("charges the unique window containing start and rejects misses", () => {
     const windows = [
       { startTime: "10:00", endTime: "18:00", price: 500 },
       { startTime: "18:00", endTime: "22:00", price: 800 },
     ];
-    assert.equal(bookingService.resolveDeskBookingPrice("10:00", windows, 400), 500);
-    assert.equal(bookingService.resolveDeskBookingPrice("18:00", windows, 400), 800);
-    assert.equal(bookingService.resolveDeskBookingPrice("17:00", windows), 500);
+    const hours = { venueOpenTime: "06:00", venueCloseTime: "22:00" };
+    assert.equal(resolveBookingPrice({ startTime: "10:00", pricingWindows: windows, ...hours }).price, 500);
+    assert.equal(resolveBookingPrice({ startTime: "18:00", pricingWindows: windows, ...hours }).price, 800);
+    assert.equal(resolveBookingPrice({ startTime: "09:00", pricingWindows: [], ...hours }).code, "NO_WINDOWS");
+    assert.equal(
+      resolveBookingPrice({ startTime: "09:00", pricingWindows: windows, ...hours, facilityBasePrice: 400 }).code,
+      "NO_WINDOW",
+    );
   });
 
-  it("falls back to facility base then ₹500 when no window matches", () => {
-    assert.equal(bookingService.resolveDeskBookingPrice("09:00", [], 400), 400);
-    assert.equal(bookingService.resolveDeskBookingPrice("09:00", []), 500);
+  it("createDeskBooking source never falls back to ₹500 or facility base_price", () => {
+    assert.match(src, /resolveBookingPrice/);
+    assert.match(src, /throwIfPriceRejected/);
+    assert.doesNotMatch(src, /return 500/);
+    assert.doesNotMatch(src, /facilityBasePrice/);
+    assert.doesNotMatch(src, /venues\[0\]/);
+    assert.match(src, /WHERE venue_id = \$\{venueId\}/);
   });
 });
 
