@@ -86,6 +86,10 @@ describe("createNeonLookup", () => {
       resolve4: async () => {
         throw Object.assign(new Error("query refused"), { code: "EREFUSED" });
       },
+      // Must fail IPv6 too — otherwise a live public resolver can still succeed on CI.
+      resolve6: async () => {
+        throw Object.assign(new Error("query refused"), { code: "EREFUSED" });
+      },
     });
 
     await assert.rejects(() => lookupOnce(lookup, neonHost), (err) => {

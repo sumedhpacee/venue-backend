@@ -60,8 +60,9 @@ describe("formatVenueBookingRow", () => {
   });
 
   it("keeps the calendar day when node-pg returns DATE as a local-midnight Date", () => {
-    // IST (+05:30): DATE '2026-11-28' arrives as 2026-11-27T18:30:00.000Z
-    const pgDate = new Date(Date.UTC(2026, 10, 27, 18, 30, 0));
+    // node-pg DATE → Date at local midnight. Use local constructors so CI (UTC)
+    // and IST desks assert the same civil day as asDateKey's local getters.
+    const pgDate = new Date(2026, 10, 28, 0, 0, 0);
     const row = bookingService.formatVenueBookingRow({
       id: "11111111-1111-4111-8111-111111111111",
       booking_date: pgDate,
