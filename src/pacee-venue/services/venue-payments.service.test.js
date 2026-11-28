@@ -57,6 +57,21 @@ describe("formatVenuePayment", () => {
   });
 });
 
+describe("B2 createVenuePayment allocation contract", () => {
+  it("service source allocates and syncs booking payment_status", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { dirname, join } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "venue-payments.service.js"),
+      "utf8",
+    );
+    assert.match(src, /INSERT INTO payment_allocations \(payment_id, booking_id, amount/);
+    assert.match(src, /syncBookingPaymentStatus\(bookingId, venueId\)/);
+    assert.equal(typeof paymentService.syncBookingPaymentStatus, "function");
+  });
+});
+
 describe("createVenuePayment input validation", () => {
   it("rejects non-positive payment amounts with 400", async () => {
     await assert.rejects(

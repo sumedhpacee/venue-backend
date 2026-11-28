@@ -1,4 +1,4 @@
-// PACEE Backend Server Entrypoint
+import "./config/neon-dns-fallback.js";
 import { createServer } from "http";
 import dotenv from "dotenv";
 import fetch from "node-fetch";
@@ -16,19 +16,35 @@ const PORT = process.env.PORT || 5000;
 const httpServer = createServer(app);
 initSocket(httpServer);
 
-httpServer.listen(PORT, "0.0.0.0", () => {
-  console.log(`🚀 Server running on port ${PORT}`);
-  console.log(`📡 API available at http://localhost:${PORT}`);
+const listenWithRetry = (attempt = 0) => {
+  const onError = (err) => {
+    if (err?.code === "EADDRINUSE" && attempt < 15) {
+      console.warn(`Port ${PORT} still in use, retrying listen (${attempt + 1}/15)...`);
+      setTimeout(() => listenWithRetry(attempt + 1), 400);
+      return;
+    }
+    console.error("Failed to bind HTTP server:", err);
+    process.exit(1);
+  };
 
-  const networkInterfaces = os.networkInterfaces();
-  for (const interfaceName in networkInterfaces) {
-    for (const iface of networkInterfaces[interfaceName]) {
-      if (iface.family === "IPv4" && !iface.internal) {
-        console.log(`📡 API available on network at http://${iface.address}:${PORT}`);
+  httpServer.once("error", onError);
+  httpServer.listen(PORT, "0.0.0.0", () => {
+    httpServer.off("error", onError);
+    console.log(`🚀 Server running on port ${PORT}`);
+    console.log(`📡 API available at http://localhost:${PORT}`);
+
+    const networkInterfaces = os.networkInterfaces();
+    for (const interfaceName in networkInterfaces) {
+      for (const iface of networkInterfaces[interfaceName]) {
+        if (iface.family === "IPv4" && !iface.internal) {
+          console.log(`📡 API available on network at http://${iface.address}:${PORT}`);
+        }
       }
     }
-  }
-});
+  });
+};
+
+listenWithRetry();
 
 // ─── Graceful shutdown ──────────────────────────────────────────────────────
 // Neon's serverless driver (src/config/db.js) is a stateless HTTP client with

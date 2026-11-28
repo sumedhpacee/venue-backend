@@ -14,6 +14,8 @@ import {
   listBookingPayments,
   requestRefund,
 } from "../services/venue-payments.service.js";
+import { getBookingById } from "../services/venue-bookings.service.js";
+import { rupeesToPaise } from "../../utils/currency.js";
 import crypto from "crypto";
 import { getRazorpayClient } from "../../config/razorpay.js";
 
@@ -144,20 +146,29 @@ export const createRefund = async (req, res) => {
 
 /**
  * POST /api/v1/venue-dashboard/payments/razorpay/order
- * Body: { amount (INR rupees), currency?, receipt?, bookingId? }
- * Creates a Razorpay order and returns the order ID for the checkout popup.
+ * Body: { bookingId } — amount comes from bookings.price (rupees → paise once).
+ * Client amount is ignored when bookingId is present; bookingId is required.
  */
 export const createRazorpayOrder = async (req, res) => {
   try {
     const access = resolve(req, res); if (!access) return;
-    const { amount, currency = "INR", receipt, bookingId } = req.body || {};
-    if (!amount || Number(amount) <= 0) {
-      return res.status(400).json({ error: "amount (in rupees) is required" });
+    const { currency = "INR", receipt, bookingId } = req.body || {};
+    if (!bookingId) {
+      return res.status(400).json({ error: "bookingId is required" });
+    }
+
+    const booking = await getBookingById(bookingId, access.venueId);
+    if (!booking) {
+      return res.status(404).json({ error: "Booking not found for this venue" });
+    }
+    const priceRupees = Number(booking.price);
+    if (!Number.isFinite(priceRupees) || priceRupees <= 0) {
+      return res.status(400).json({ error: "Booking has no chargeable price" });
     }
 
     const rzp = getRazorpayClient();
-    const amountPaise = Math.round(Number(amount) * 100); // convert ₹ → paise
-    const orderReceipt = receipt || `venue_${access.venueId}_${Date.now()}`;
+    const amountPaise = rupeesToPaise(priceRupees);
+    const orderReceipt = receipt || `venue_${access.venueId}_${bookingId}`;
 
     const order = await rzp.orders.create({
       amount: amountPaise,
@@ -165,7 +176,7 @@ export const createRazorpayOrder = async (req, res) => {
       receipt: orderReceipt,
       notes: {
         venueId:   String(access.venueId),
-        bookingId: bookingId ? String(bookingId) : "",
+        bookingId: String(bookingId),
       },
     });
 
@@ -185,8 +196,8 @@ export const createRazorpayOrder = async (req, res) => {
 
 /**
  * POST /api/v1/venue-dashboard/payments/razorpay/verify
- * Body: { razorpay_order_id, razorpay_payment_id, razorpay_signature, bookingId? }
- * Verifies the Razorpay HMAC signature, then records the payment in the DB.
+ * Body: { razorpay_order_id, razorpay_payment_id, razorpay_signature, bookingId }
+ * Verifies HMAC; persists using Razorpay order amount/100; must match booking.price.
  */
 export const verifyRazorpayPayment = async (req, res) => {
   try {
@@ -195,6 +206,9 @@ export const verifyRazorpayPayment = async (req, res) => {
 
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return res.status(400).json({ error: "razorpay_order_id, razorpay_payment_id and razorpay_signature are required" });
+    }
+    if (!bookingId) {
+      return res.status(400).json({ error: "bookingId is required" });
     }
 
     const keySecret = process.env.RAZORPAY_KEY_SECRET;
@@ -212,18 +226,24 @@ export const verifyRazorpayPayment = async (req, res) => {
       return res.status(400).json({ error: "Payment signature verification failed" });
     }
 
-    // Fetch the order amount from Razorpay to record the correct value
-    let amountRupees = 0;
-    try {
-      const rzp   = getRazorpayClient();
-      const order = await rzp.orders.fetch(razorpay_order_id);
-      amountRupees = Number(order.amount) / 100; // paise → ₹
-    } catch { /* non-fatal — record with 0 amount so it's visible in DB */ }
+    const booking = await getBookingById(bookingId, access.venueId);
+    if (!booking) {
+      return res.status(404).json({ error: "Booking not found for this venue" });
+    }
 
-    // Persist to venue payments table
+    const rzp   = getRazorpayClient();
+    const order = await rzp.orders.fetch(razorpay_order_id);
+    const amountRupees = Number(order.amount) / 100;
+    const bookingPrice = Number(booking.price);
+    if (!Number.isFinite(amountRupees) || Math.abs(amountRupees - bookingPrice) > 0.009) {
+      return res.status(400).json({
+        error: `Razorpay order amount (${amountRupees}) does not match booking price (${bookingPrice})`,
+      });
+    }
+
     const payment = await createVenuePayment(access.venueId, req.staffAccountId, {
-      customerName:  "Razorpay Customer",
-      bookingId:     bookingId || null,
+      customerName:  booking.customerName || "Razorpay Customer",
+      bookingId,
       amount:        amountRupees,
       paymentMethod: "UPI",
       reference:     razorpay_payment_id,

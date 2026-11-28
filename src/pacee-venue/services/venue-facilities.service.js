@@ -289,7 +289,11 @@ export const getFacilityAllocations = async (facilityId, venueId, date, db = ven
   }));
 };
 
-export const createFacilityAllocation = async (facilityId, venueId, { kind, bookingId, startsAt, endsAt }) => {
+export const createFacilityAllocation = async (
+  facilityId,
+  venueId,
+  { kind, bookingId, startsAt, endsAt, title, reason, publicNote },
+) => {
   const VALID_KINDS = ["booking", "block", "maintenance", "holiday"];
   if (!VALID_KINDS.includes(kind)) {
     throw Object.assign(new Error(`kind must be one of: ${VALID_KINDS.join(", ")}`), { status: 400 });
@@ -330,6 +334,24 @@ export const createFacilityAllocation = async (facilityId, venueId, { kind, book
       RETURNING id, kind, status, booking_id, starts_at, ends_at;
     `;
     const r = rows[0];
+
+    const closureTitle = typeof title === "string" ? title.trim() : "";
+    const closureReason = typeof reason === "string" ? reason.trim() : "";
+    const closurePublicNote = typeof publicNote === "string" ? publicNote.trim() : "";
+    if (kind !== "booking" && (closureTitle || closureReason || closurePublicNote)) {
+      await venueDb`
+        INSERT INTO closures (venue_id, allocation_id, title, reason, public_note, created_at)
+        VALUES (
+          ${venueId},
+          ${r.id},
+          ${closureTitle || null},
+          ${closureReason || null},
+          ${closurePublicNote || null},
+          NOW()
+        );
+      `;
+    }
+
     return {
       id: r.id,
       kind: r.kind,
@@ -337,6 +359,9 @@ export const createFacilityAllocation = async (facilityId, venueId, { kind, book
       bookingId: r.booking_id,
       startsAt: r.starts_at,
       endsAt: r.ends_at,
+      closureTitle: closureTitle || null,
+      closureReason: closureReason || null,
+      closurePublicNote: closurePublicNote || null,
     };
   } catch (err) {
     if (err.code === "23P01" || (err.message && err.message.includes("exclusion"))) {

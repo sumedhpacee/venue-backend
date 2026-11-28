@@ -33,6 +33,8 @@ describe("venue customer discovery", () => {
     assert.match(calls[0].sql, /venue_customers/);
     assert.match(calls[0].sql, /UNION/);
     assert.match(calls[0].sql, /LEFT JOIN\s+bookings/);
+    assert.match(calls[0].sql, /directory_users/);
+    assert.match(calls[0].sql, /FROM users u/);
     assert.ok(calls.every((call) => call.values.includes(19)));
   });
 

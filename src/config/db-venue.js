@@ -18,6 +18,7 @@
  * ============================================================
  */
 
+import "./neon-dns-fallback.js";
 import { neon } from "@neondatabase/serverless";
 import dotenv from "dotenv";
 import { resolveVenueDatabaseUrl } from "./venue-db-safety.js";

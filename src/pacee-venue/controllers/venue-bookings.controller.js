@@ -106,12 +106,25 @@ export const createBooking = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
     const {
-      userId, sportId, bookingDate, startTime, endTime,
+      userId, guestCustomerId, sportId, bookingDate, startTime, endTime,
       facilityId, pricingRuleId, internalNotes, playerCount,
     } = req.body || {};
 
+    if ((!userId && !guestCustomerId) || (userId && guestCustomerId)) {
+      console.warn("Create booking rejected: missing XOR customer", {
+        hasUserId: Boolean(userId),
+        hasGuestCustomerId: Boolean(guestCustomerId),
+        keys: Object.keys(req.body || {}),
+      });
+      return res.status(400).json({
+        error: "Exactly one of userId or guestCustomerId is required",
+        code: "CUSTOMER_REQUIRED",
+      });
+    }
+
     const booking = await createDeskBooking(access.venueId, access.staffAccountId, {
-      userId,
+      userId: userId || null,
+      guestCustomerId: guestCustomerId || null,
       sportId: sportId != null ? Number(sportId) : null,
       bookingDate,
       startTime,
@@ -125,6 +138,10 @@ export const createBooking = async (req, res) => {
     return res.status(201).json({ booking });
   } catch (err) {
     console.error("Create booking error:", err);
-    return res.status(err.status || 500).json({ error: err.message || "Failed to create booking" });
+    const detail =
+      (err.cause && typeof err.cause.message === "string" && err.cause.message) ||
+      err.message ||
+      "Failed to create booking";
+    return res.status(err.status || 500).json({ error: detail });
   }
 };

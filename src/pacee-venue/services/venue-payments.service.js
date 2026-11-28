@@ -4,10 +4,44 @@
  * ============================================================
  *
  * refunds.booking_id is NOT NULL (migration 024).
- * Does NOT change bookings.payment_status.
+ * createVenuePayment writes payment_allocations and syncs bookings.payment_status.
  */
 
 import { venueDb } from "../../config/db-venue.js";
+
+/**
+ * Derive booking payment_status from SUM(paid allocations) vs bookings.price.
+ * Uses pending | partial | paid (VARCHAR(20); UI maps partial via paidAmount too).
+ */
+export const syncBookingPaymentStatus = async (bookingId, venueId) => {
+  const rows = await venueDb`
+    SELECT
+      b.price::numeric AS price,
+      COALESCE((
+        SELECT SUM(pa.amount)::numeric
+        FROM payment_allocations pa
+        JOIN payments p ON p.id = pa.payment_id
+        WHERE pa.booking_id = b.id
+          AND p.status = 'paid'
+      ), 0) AS paid_amount
+    FROM bookings b
+    WHERE b.id = ${bookingId} AND b.venue_id = ${venueId}
+    LIMIT 1;
+  `;
+  if (!rows[0]) return null;
+  const price = Number(rows[0].price);
+  const paid = Number(rows[0].paid_amount);
+  let paymentStatus = "pending";
+  if (price > 0 && paid >= price) paymentStatus = "paid";
+  else if (paid > 0) paymentStatus = "partial";
+
+  await venueDb`
+    UPDATE bookings
+    SET payment_status = ${paymentStatus}
+    WHERE id = ${bookingId} AND venue_id = ${venueId};
+  `;
+  return { price, paidAmount: paid, paymentStatus };
+};
 
 export const formatVenuePayment = (r) => {
   let paymentMethod = null;
@@ -81,12 +115,30 @@ export const createVenuePayment = async (
   }
 
   const bookingRows = await venueDb`
-    SELECT id, venue_id, user_id FROM bookings
-    WHERE id = ${bookingId} AND venue_id = ${venueId}
+    SELECT
+      b.id, b.venue_id, b.user_id, b.price::numeric AS price,
+      COALESCE((
+        SELECT SUM(pa.amount)::numeric
+        FROM payment_allocations pa
+        JOIN payments p ON p.id = pa.payment_id
+        WHERE pa.booking_id = b.id AND p.status = 'paid'
+      ), 0) AS paid_amount
+    FROM bookings b
+    WHERE b.id = ${bookingId} AND b.venue_id = ${venueId}
     LIMIT 1;
   `;
   if (!bookingRows[0]) {
     throw Object.assign(new Error("Booking not found for this venue"), { status: 404 });
+  }
+
+  const bookingPrice = Number(bookingRows[0].price);
+  const alreadyPaid = Number(bookingRows[0].paid_amount);
+  const remaining = Math.max(0, bookingPrice - alreadyPaid);
+  if (amt > remaining + 1e-9) {
+    throw Object.assign(
+      new Error(`Payment amount (${amt}) exceeds remaining balance (${remaining}) for this booking`),
+      { status: 400 },
+    );
   }
 
   const orderId = `desk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -100,81 +152,56 @@ export const createVenuePayment = async (
     combinedNotes = notes ? `[${metaNotes.join(" | ")}] ${notes}` : `[${metaNotes.join(" | ")}]`;
   }
 
+  const insertPayment = venueDb`
+    INSERT INTO payments (
+      booking_id, razorpay_order_id, razorpay_payment_id,
+      amount, currency, status, created_at, updated_at
+    )
+    VALUES (
+      ${bookingId},
+      ${orderId},
+      ${ref},
+      ${amt},
+      'INR',
+      'paid',
+      NOW(), NOW()
+    )
+    RETURNING id, booking_id, amount, status, created_at;
+  `;
+
   let payment;
   if (typeof venueDb.transaction === "function") {
-    const insertPayment = venueDb`
-      INSERT INTO payments (
-        booking_id, razorpay_order_id, razorpay_payment_id,
-        amount, currency, status, created_at, updated_at
-      )
-      VALUES (
-        ${bookingId},
-        ${orderId},
-        ${ref},
-        ${amt},
-        'INR',
-        'paid',
-        NOW(), NOW()
-      )
-      RETURNING id, booking_id, amount, status, created_at;
-    `;
     const paymentResults = await insertPayment;
     payment = paymentResults[0];
-
-    await venueDb`
-      INSERT INTO payment_details (
-        payment_id, collected_by_staff_id, reconciliation_status,
-        proof_reference, notes, reconciled_at
-      )
-      VALUES (
-        ${payment.id},
-        ${staffAccountId || null},
-        'Pending review',
-        ${ref},
-        ${combinedNotes},
-        NOW()
-      )
-      ON CONFLICT (payment_id) DO UPDATE SET
-        proof_reference = EXCLUDED.proof_reference,
-        notes           = EXCLUDED.notes;
-    `;
   } else {
-    const rows = await venueDb`
-      INSERT INTO payments (
-        booking_id, razorpay_order_id, razorpay_payment_id,
-        amount, currency, status, created_at, updated_at
-      )
-      VALUES (
-        ${bookingId},
-        ${orderId},
-        ${ref},
-        ${amt},
-        'INR',
-        'paid',
-        NOW(), NOW()
-      )
-      RETURNING id, booking_id, amount, status, created_at;
-    `;
+    const rows = await insertPayment;
     payment = rows[0];
-
-    await venueDb`
-      INSERT INTO payment_details (
-        payment_id, collected_by_staff_id, reconciliation_status,
-        proof_reference, notes, reconciled_at
-      )
-      VALUES (
-        ${payment.id},
-        ${staffAccountId || null},
-        'Pending review',
-        ${ref},
-        ${combinedNotes},
-        NOW()
-      )
-      ON CONFLICT (payment_id) DO UPDATE SET
-        proof_reference = EXCLUDED.proof_reference,
-        notes           = EXCLUDED.notes;
-    `;
   }
+
+  await venueDb`
+    INSERT INTO payment_details (
+      payment_id, collected_by_staff_id, reconciliation_status,
+      proof_reference, notes, reconciled_at
+    )
+    VALUES (
+      ${payment.id},
+      ${staffAccountId || null},
+      'Pending review',
+      ${ref},
+      ${combinedNotes},
+      NOW()
+    )
+    ON CONFLICT (payment_id) DO UPDATE SET
+      proof_reference = EXCLUDED.proof_reference,
+      notes           = EXCLUDED.notes;
+  `;
+
+  await venueDb`
+    INSERT INTO payment_allocations (payment_id, booking_id, amount, created_at)
+    VALUES (${payment.id}, ${bookingId}, ${amt}, NOW());
+  `;
+
+  await syncBookingPaymentStatus(bookingId, venueId);
 
   return {
     id: payment.id,
@@ -307,6 +334,8 @@ export const allocatePayment = async (paymentId, venueId, { bookingId, amount })
     const rows = await insertQuery;
     inserted = rows[0];
   }
+
+  await syncBookingPaymentStatus(bookingId, venueId);
 
   return {
     id:        inserted.id,

@@ -30,20 +30,40 @@ const VALID_STATUSES = ["draft", "active"];
 const assertNoActiveOverlap = async (
   venueId,
   candidate,
-  { excludeRuleId = null, excludeSlotId = null } = {},
+  {
+    excludeRuleId = null,
+    excludeSlotId = null,
+    excludeSlotStart = null,
+    excludeSlotEnd = null,
+    facilityId = null,
+  } = {},
 ) => {
+  // Overlap is scoped per facility (or venue-wide when facilityId is null).
+  // pricing_rules.id is UUID — never cast excludeRuleId to ::int.
   const ruleRows = await venueDb`
     SELECT id, start_time, end_time
     FROM pricing_rules
     WHERE venue_id = ${venueId}
       AND status = 'active'
-      AND (${excludeRuleId}::int IS NULL OR id <> ${excludeRuleId})
+      AND (${excludeRuleId}::uuid IS NULL OR id <> ${excludeRuleId}::uuid)
+      AND (
+        (${facilityId}::uuid IS NULL AND facility_id IS NULL)
+        OR (${facilityId}::uuid IS NOT NULL AND facility_id = ${facilityId}::uuid)
+      )
   `;
-  const slotRows = await venueDb`
+  // venue_pricing is venue-wide only — check it for venue-wide rules, not facility rules.
+  const slotRows = facilityId
+    ? []
+    : await venueDb`
     SELECT id, start_time, end_time
     FROM venue_pricing
     WHERE venue_id = ${venueId}
       AND (${excludeSlotId}::int IS NULL OR id <> ${excludeSlotId})
+      AND (
+        ${excludeSlotStart}::time IS NULL
+        OR ${excludeSlotEnd}::time IS NULL
+        OR NOT (start_time = ${excludeSlotStart}::time AND end_time = ${excludeSlotEnd}::time)
+      )
   `;
   const overlap = findOverlappingActiveWindow(candidate, [
     ...ruleRows.map((r) => ({ startTime: r.start_time, endTime: r.end_time })),
@@ -51,7 +71,7 @@ const assertNoActiveOverlap = async (
   ]);
   if (overlap) {
     throw Object.assign(
-      new Error("Active pricing windows cannot overlap"),
+      new Error("Active pricing windows cannot overlap for this facility"),
       { status: 400 },
     );
   }
@@ -73,10 +93,14 @@ const deleteVenuePricingWindow = async (venueId, startTime, endTime) => {
 /** Returns all pricing rules for a venue (draft + active). */
 export const getPricingRules = async (venueId) => {
   const rows = await venueDb`
-    SELECT id, venue_id, name, priority, start_time, end_time, price, status, active, created_at, updated_at
-    FROM   pricing_rules
-    WHERE  venue_id = ${venueId}
-    ORDER  BY start_time ASC;
+    SELECT
+      pr.id, pr.venue_id, pr.name, pr.priority, pr.start_time, pr.end_time,
+      pr.price, pr.status, pr.active, pr.created_at, pr.updated_at,
+      pr.facility_id, f.name AS facility_name
+    FROM   pricing_rules pr
+    LEFT JOIN facilities f ON f.id = pr.facility_id
+    WHERE  pr.venue_id = ${venueId}
+    ORDER  BY pr.start_time ASC, pr.name ASC;
   `;
   return rows.map(formatRule);
 };
@@ -110,10 +134,32 @@ export const getVenuePricing = async (venueId) => {
 export const createPricingRule = async (venueId, accessOrParams, maybeParams) => {
   const isAccess = accessOrParams && (accessOrParams.staffAccountId || accessOrParams.organisationId);
   const access = isAccess ? accessOrParams : null;
-  const { startTime, endTime, price, status = "draft", name, priority } = (isAccess ? maybeParams : accessOrParams) || {};
+  const {
+    startTime,
+    endTime,
+    price,
+    status = "draft",
+    name,
+    priority,
+    facilityId = null,
+  } = (isAccess ? maybeParams : accessOrParams) || {};
 
   if (!VALID_STATUSES.includes(status)) {
     throw Object.assign(new Error(`status must be one of: ${VALID_STATUSES.join(", ")}`), { status: 400 });
+  }
+
+  let resolvedFacilityId = facilityId ? String(facilityId).trim() : null;
+  if (resolvedFacilityId) {
+    const fac = await venueDb`
+      SELECT id FROM facilities
+      WHERE id = ${resolvedFacilityId} AND venue_id = ${venueId}
+      LIMIT 1;
+    `;
+    if (!fac[0]) {
+      throw Object.assign(new Error("Facility not found for this venue"), { status: 404 });
+    }
+  } else {
+    resolvedFacilityId = null;
   }
 
   // name + priority are NOT NULL in DDL; synthesize defaults for VenueOS UI
@@ -121,15 +167,16 @@ export const createPricingRule = async (venueId, accessOrParams, maybeParams) =>
   const rulePriority = Number.isFinite(Number(priority)) ? Number(priority) : 100;
 
   if (status === "active") {
-    await assertNoActiveOverlap(venueId, { startTime, endTime });
+    await assertNoActiveOverlap(venueId, { startTime, endTime }, { facilityId: resolvedFacilityId });
   }
 
   const rows = await venueDb`
     INSERT INTO pricing_rules (
-      venue_id, name, priority, start_time, end_time, price, status, active, created_at, updated_at
+      venue_id, facility_id, name, priority, start_time, end_time, price, status, active, created_at, updated_at
     )
     VALUES (
       ${venueId},
+      ${resolvedFacilityId},
       ${ruleName},
       ${rulePriority},
       ${startTime}::time,
@@ -140,11 +187,12 @@ export const createPricingRule = async (venueId, accessOrParams, maybeParams) =>
       NOW(),
       NOW()
     )
-    RETURNING id, venue_id, name, start_time, end_time, price, status, active, created_at, updated_at;
+    RETURNING id, venue_id, facility_id, name, start_time, end_time, price, status, active, created_at, updated_at;
   `;
   const rule = rows[0];
 
-  if (status === "active") {
+  // Only venue-wide rules sync into PACEE venue_pricing (no facility column there).
+  if (status === "active" && !resolvedFacilityId) {
     await syncRuleToVenuePricing(venueId, rule);
   }
 
@@ -156,11 +204,16 @@ export const createPricingRule = async (venueId, accessOrParams, maybeParams) =>
       action: "pricing_rule.created",
       targetType: "pricing_rule",
       targetId: rule.id,
-      metadata: { name: rule.name, price: rule.price, status: rule.status },
+      metadata: {
+        name: rule.name,
+        price: rule.price,
+        status: rule.status,
+        facilityId: resolvedFacilityId,
+      },
     });
   }
 
-  return formatRule(rule);
+  return fetchFormattedRule(rule.id, venueId);
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -173,7 +226,7 @@ export const createPricingRule = async (venueId, accessOrParams, maybeParams) =>
 export const updatePricingRule = async (ruleId, venueId, accessOrPatch, maybePatch) => {
   const isAccess = accessOrPatch && (accessOrPatch.staffAccountId || accessOrPatch.organisationId);
   const access = isAccess ? accessOrPatch : null;
-  const { startTime, endTime, price, status, name } = (isAccess ? maybePatch : accessOrPatch) || {};
+  const { startTime, endTime, price, status, name, facilityId } = (isAccess ? maybePatch : accessOrPatch) || {};
 
   if (status && !VALID_STATUSES.includes(status)) {
     throw Object.assign(new Error(`status must be one of: ${VALID_STATUSES.join(", ")}`), { status: 400 });
@@ -182,45 +235,70 @@ export const updatePricingRule = async (ruleId, venueId, accessOrPatch, maybePat
   const nextStart = startTime ?? null;
   const nextEnd = endTime ?? null;
   const current = await venueDb`
-    SELECT start_time, end_time, status FROM pricing_rules
+    SELECT start_time, end_time, status, facility_id FROM pricing_rules
     WHERE id = ${ruleId} AND venue_id = ${venueId}
     LIMIT 1;
   `;
-  if (status === "active" || nextStart || nextEnd) {
-    if (current[0]) {
-      const candidate = {
-        startTime: nextStart ?? current[0].start_time,
-        endTime: nextEnd ?? current[0].end_time,
-      };
-      const willBeActive = status === "active" || (status == null && current[0].status === "active");
-      if (willBeActive) {
-        await assertNoActiveOverlap(venueId, candidate, { excludeRuleId: ruleId });
+  if (!current[0]) return null;
+
+  let nextFacilityId = current[0].facility_id != null ? String(current[0].facility_id) : null;
+  if (facilityId !== undefined) {
+    nextFacilityId = facilityId ? String(facilityId).trim() : null;
+    if (nextFacilityId) {
+      const fac = await venueDb`
+        SELECT id FROM facilities
+        WHERE id = ${nextFacilityId} AND venue_id = ${venueId}
+        LIMIT 1;
+      `;
+      if (!fac[0]) {
+        throw Object.assign(new Error("Facility not found for this venue"), { status: 404 });
       }
+    }
+  }
+
+  if (status === "active" || nextStart || nextEnd || facilityId !== undefined) {
+    const candidate = {
+      startTime: nextStart ?? current[0].start_time,
+      endTime: nextEnd ?? current[0].end_time,
+    };
+    const willBeActive = status === "active" || (status == null && current[0].status === "active");
+    if (willBeActive) {
+      await assertNoActiveOverlap(venueId, candidate, {
+        excludeRuleId: ruleId,
+        excludeSlotStart: current[0].facility_id ? null : current[0].start_time,
+        excludeSlotEnd: current[0].facility_id ? null : current[0].end_time,
+        facilityId: nextFacilityId,
+      });
     }
   }
 
   const rows = await venueDb`
     UPDATE pricing_rules
     SET
-      name       = COALESCE(${name != null ? String(name).trim() : null}, name),
-      start_time = COALESCE(${startTime ?? null}::time, start_time),
-      end_time   = COALESCE(${endTime   ?? null}::time, end_time),
-      price      = COALESCE(${price     ?? null},        price),
-      status     = COALESCE(${status    ?? null},        status),
-      active     = CASE WHEN ${status !== undefined} THEN (${status === "active"}) ELSE active END,
-      updated_at = NOW()
+      name        = COALESCE(${name != null ? String(name).trim() : null}, name),
+      facility_id = ${facilityId !== undefined ? nextFacilityId : current[0].facility_id},
+      start_time  = COALESCE(${startTime ?? null}::time, start_time),
+      end_time    = COALESCE(${endTime   ?? null}::time, end_time),
+      price       = COALESCE(${price     ?? null},        price),
+      status      = COALESCE(${status    ?? null},        status),
+      active      = CASE WHEN ${status !== undefined} THEN (${status === "active"}) ELSE active END,
+      updated_at  = NOW()
     WHERE  id       = ${ruleId}
       AND  venue_id = ${venueId}
-    RETURNING id, venue_id, name, start_time, end_time, price, status, active, created_at, updated_at;
+    RETURNING id, venue_id, facility_id, name, start_time, end_time, price, status, active, created_at, updated_at;
   `;
   if (!rows[0]) return null;
 
   const rule = rows[0];
-  const stale = windowsToDeleteOnRuleChange(current[0], rule);
-  for (const window of stale) {
-    await deleteVenuePricingWindow(venueId, window.startTime, window.endTime);
+  const wasVenueWide = !current[0].facility_id;
+  const isVenueWide = !rule.facility_id;
+  if (wasVenueWide) {
+    const stale = windowsToDeleteOnRuleChange(current[0], isVenueWide ? rule : { status: "draft" });
+    for (const window of stale) {
+      await deleteVenuePricingWindow(venueId, window.startTime, window.endTime);
+    }
   }
-  if (rule.status === "active") {
+  if (rule.status === "active" && isVenueWide) {
     await syncRuleToVenuePricing(venueId, rule);
   }
 
@@ -232,11 +310,11 @@ export const updatePricingRule = async (ruleId, venueId, accessOrPatch, maybePat
       action: "pricing_rule.updated",
       targetType: "pricing_rule",
       targetId: ruleId,
-      metadata: { status: rule.status, price: rule.price },
+      metadata: { status: rule.status, price: rule.price, facilityId: nextFacilityId },
     });
   }
 
-  return formatRule(rule);
+  return fetchFormattedRule(ruleId, venueId);
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -365,14 +443,30 @@ const syncRuleToVenuePricing = async (venueId, rule) => {
 };
 
 const formatRule = (r) => ({
-  id:        r.id,
-  venueId:   r.venue_id,
-  name:      r.name || `${r.start_time}–${r.end_time}`,
-  startTime: r.start_time,
-  endTime:   r.end_time,
-  price:     Number(r.price),
-  status:    r.status,
-  active:    r.active ?? (r.status === "active"),
-  createdAt: r.created_at,
-  updatedAt: r.updated_at,
+  id:           r.id,
+  venueId:      r.venue_id,
+  facilityId:   r.facility_id != null ? String(r.facility_id) : null,
+  facilityName: r.facility_name ?? null,
+  name:         r.name || `${r.start_time}–${r.end_time}`,
+  startTime:    r.start_time,
+  endTime:      r.end_time,
+  price:        Number(r.price),
+  status:       r.status,
+  active:       r.active ?? (r.status === "active"),
+  createdAt:    r.created_at,
+  updatedAt:    r.updated_at,
 });
+
+const fetchFormattedRule = async (ruleId, venueId) => {
+  const rows = await venueDb`
+    SELECT
+      pr.id, pr.venue_id, pr.name, pr.priority, pr.start_time, pr.end_time,
+      pr.price, pr.status, pr.active, pr.created_at, pr.updated_at,
+      pr.facility_id, f.name AS facility_name
+    FROM pricing_rules pr
+    LEFT JOIN facilities f ON f.id = pr.facility_id
+    WHERE pr.id = ${ruleId} AND pr.venue_id = ${venueId}
+    LIMIT 1;
+  `;
+  return rows[0] ? formatRule(rows[0]) : null;
+};

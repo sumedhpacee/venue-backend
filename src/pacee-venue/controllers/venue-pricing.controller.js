@@ -52,9 +52,11 @@ export const listRules = async (req, res) => {
 export const addRule = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
-    const { startTime, endTime, price, status } = req.body;
+    const { startTime, endTime, price, status, name, facilityId } = req.body;
     if (!startTime || !endTime || price == null)
       return res.status(400).json({ error: "startTime, endTime, and price are required" });
+    if (!facilityId)
+      return res.status(400).json({ error: "facilityId is required — pricing is set per facility" });
     if (!timeRe.test(startTime) || !timeRe.test(endTime))
       return res.status(400).json({ error: "startTime and endTime must be HH:MM" });
     if (startTime >= endTime)
@@ -62,7 +64,14 @@ export const addRule = async (req, res) => {
     const parsedPrice = Number(price);
     if (!Number.isFinite(parsedPrice) || parsedPrice < 0)
       return res.status(400).json({ error: "price must be a non-negative number" });
-    const rule = await createPricingRule(access.venueId, access, { startTime, endTime, price: parsedPrice, status });
+    const rule = await createPricingRule(access.venueId, access, {
+      startTime,
+      endTime,
+      price: parsedPrice,
+      status,
+      name,
+      facilityId,
+    });
     return res.status(201).json({ rule });
   } catch (err) { return res.status(err.status || 500).json({ error: err.message }); }
 };
@@ -70,8 +79,15 @@ export const addRule = async (req, res) => {
 export const editRule = async (req, res) => {
   try {
     const access = await resolve(req, res); if (!access) return;
-    const { startTime, endTime, price, status, name } = req.body;
-    const rule = await updatePricingRule(req.params.id, access.venueId, access, { startTime, endTime, price, status, name });
+    const { startTime, endTime, price, status, name, facilityId } = req.body;
+    const rule = await updatePricingRule(req.params.id, access.venueId, access, {
+      startTime,
+      endTime,
+      price,
+      status,
+      name,
+      facilityId,
+    });
     if (!rule) return res.status(404).json({ error: "Pricing rule not found" });
     return res.json({ rule });
   } catch (err) { return res.status(err.status || 500).json({ error: err.message }); }

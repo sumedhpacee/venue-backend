@@ -19,12 +19,147 @@
 import { venueDb } from "../../config/db-venue.js";
 import { writeAuditEvent } from "./venue-audit.service.js";
 import { resolveBookingPrice, throwIfPriceRejected } from "./venue-booking-price.js";
+import { assertExactlyOneCustomer } from "./venue-customer-scope.js";
+
+const DESK_FIREBASE_PREFIX = "venueos-desk:";
+
+async function ensureVenueCustomerLink(venueId, userId) {
+  await venueDb`
+    INSERT INTO venue_customers (venue_id, user_id, created_at)
+    VALUES (${venueId}, ${userId}, NOW())
+    ON CONFLICT (venue_id, user_id) DO NOTHING;
+  `;
+}
+
+/**
+ * Resolve bookings.user_id from explicit desk customer XOR.
+ * Guests map to a VenueOS users row (Option A: firebase_uid = venueos-desk:{guestId}).
+ * Never falls back to LIMIT 1.
+ */
+export const resolveDeskBookingUserId = async (venueId, { userId, guestCustomerId }) => {
+  try {
+    assertExactlyOneCustomer(userId, guestCustomerId);
+  } catch (err) {
+    throw Object.assign(new Error("CUSTOMER_REQUIRED"), { status: 400, cause: err });
+  }
+
+  if (userId) {
+    // Desk customer search includes PACEE directory users who are not yet in
+    // venue_customers. Accept a real users row and link on first booking —
+    // do not require a prior venue_customers / bookings row.
+    const userRows = await venueDb`
+      SELECT id FROM users
+      WHERE id = ${userId}
+        AND deleted_at IS NULL
+      LIMIT 1;
+    `;
+    if (!userRows[0]) {
+      throw Object.assign(new Error("CUSTOMER_NOT_IN_VENUE"), { status: 404 });
+    }
+    await ensureVenueCustomerLink(venueId, userId);
+    return userId;
+  }
+
+  const guestRows = await venueDb`
+    SELECT id, venue_id, name, phone, converted_user_id
+    FROM guest_customers
+    WHERE id = ${guestCustomerId} AND venue_id = ${venueId}
+    LIMIT 1;
+  `;
+  if (!guestRows[0]) {
+    throw Object.assign(new Error("CUSTOMER_NOT_IN_VENUE"), { status: 404 });
+  }
+  const guest = guestRows[0];
+
+  if (guest.converted_user_id) {
+    await ensureVenueCustomerLink(venueId, guest.converted_user_id);
+    return guest.converted_user_id;
+  }
+
+  let matchedUserId = null;
+  if (guest.phone) {
+    const byPhone = await venueDb`
+      SELECT id FROM users WHERE phone = ${guest.phone} LIMIT 1;
+    `;
+    if (byPhone[0]) matchedUserId = byPhone[0].id;
+  }
+
+  if (!matchedUserId) {
+    const firebaseUid = `${DESK_FIREBASE_PREFIX}${guest.id}`;
+    try {
+      const inserted = await venueDb`
+        INSERT INTO users (firebase_uid, display_name, phone, provider)
+        VALUES (
+          ${firebaseUid},
+          ${guest.name || "Walk-in"},
+          ${guest.phone || null},
+          'venueos_desk'
+        )
+        RETURNING id;
+      `;
+      matchedUserId = inserted[0].id;
+    } catch (err) {
+      if (err.code === "23505") {
+        const again = await venueDb`
+          SELECT id FROM users
+          WHERE firebase_uid = ${firebaseUid}
+             OR (${guest.phone}::text IS NOT NULL AND phone = ${guest.phone})
+          LIMIT 1;
+        `;
+        if (again[0]) matchedUserId = again[0].id;
+        else throw err;
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  await venueDb`
+    UPDATE guest_customers
+    SET converted_user_id = ${matchedUserId},
+        converted_at = COALESCE(converted_at, NOW()),
+        updated_at = NOW()
+    WHERE id = ${guest.id}
+      AND converted_user_id IS NULL;
+  `;
+  await ensureVenueCustomerLink(venueId, matchedUserId);
+  return matchedUserId;
+};
+
+/** Normalize PG date/time drivers to stable VenueOS strings. */
+const asDateKey = (value) => {
+  if (value == null) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    // node-pg maps DATE to a Date at local midnight. UTC getters shift the
+    // calendar day behind for positive offsets (e.g. IST → previous day).
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, "0");
+    const d = String(value.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+  const text = String(value).trim();
+  const m = text.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : text.slice(0, 10);
+};
+
+const asTimeHm = (value) => {
+  if (value == null) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const hh = String(value.getUTCHours()).padStart(2, "0");
+    const mm = String(value.getUTCMinutes()).padStart(2, "0");
+    return `${hh}:${mm}`;
+  }
+  const text = String(value).trim();
+  const m = text.match(/(\d{1,2}):(\d{2})/);
+  if (!m) return text.slice(0, 5);
+  return `${String(m[1]).padStart(2, "0")}:${m[2]}`;
+};
 
 export const formatVenueBookingRow = (r) => ({
   id: r.id,
-  bookingDate: r.booking_date,
-  startTime: r.start_time,
-  endTime: r.end_time,
+  bookingDate: asDateKey(r.booking_date),
+  startTime: asTimeHm(r.start_time),
+  endTime: asTimeHm(r.end_time),
   price: Number(r.price),
   status: r.status,
   paymentStatus: r.payment_status,
@@ -34,7 +169,7 @@ export const formatVenueBookingRow = (r) => ({
   customerName: r.customer_name,
   customerPhone: r.customer_phone,
   customerEmail: r.customer_email,
-  facilityId: r.facility_id ?? null,
+  facilityId: r.facility_id != null ? String(r.facility_id) : null,
   facilityName: r.facility_name ?? null,
   playerCount: r.player_count ?? null,
   internalNotes: r.internal_notes ?? null,
@@ -67,7 +202,7 @@ export const getVenueBookings = async (venueId, filters = {}) => {
     venueDb`
       SELECT
         b.id,
-        b.booking_date,
+        to_char(b.booking_date, 'YYYY-MM-DD') AS booking_date,
         b.start_time,
         b.end_time,
         b.price,
@@ -152,7 +287,7 @@ export const getBookingById = async (bookingId, venueId) => {
   const rows = await venueDb`
     SELECT
       b.id,
-      b.booking_date,
+      to_char(b.booking_date, 'YYYY-MM-DD') AS booking_date,
       b.start_time,
       b.end_time,
       b.price,
@@ -220,6 +355,24 @@ export const cancelVenueBooking = async (bookingId, venueId, auditContext = {}) 
     return false;
   }
 
+  const existing = await venueDb`
+    SELECT id, status FROM bookings
+    WHERE id = ${bookingId} AND venue_id = ${venueId}
+    LIMIT 1;
+  `;
+  if (!existing[0]) return false;
+  // Idempotent: already cancelled is success (avoids 404 on double-click / retry).
+  if (existing[0].status === "cancelled") {
+    await venueDb`
+      UPDATE facility_allocations
+      SET    status = 'cancelled'
+      WHERE  booking_id = ${bookingId}
+        AND  status = 'active';
+    `;
+    return true;
+  }
+  if (existing[0].status === "completed") return false;
+
   const rows = await venueDb`
     UPDATE bookings
     SET    status     = 'cancelled',
@@ -255,11 +408,12 @@ export const cancelVenueBooking = async (bookingId, venueId, auditContext = {}) 
 
 /**
  * Desk booking create (VenueOS standalone).
- * Auto-resolves userId, sportId, price if not explicitly provided.
+ * Requires explicit userId XOR guestCustomerId. Price from resolveBookingPrice (B1).
  * Transaction: bookings + booking_details + optional facility_allocations.
  */
 export const createDeskBooking = async (venueId, staffAccountId, {
-  userId,
+  userId = null,
+  guestCustomerId = null,
   sportId,
   bookingDate,
   startTime,
@@ -329,42 +483,46 @@ export const createDeskBooking = async (venueId, staffAccountId, {
     `;
   }
 
-  // 3. Resolve user (if not provided, auto-link to existing customer or active user)
-  let effectiveUserId = userId;
-  if (!effectiveUserId) {
-    const custRow = await venueDb`
-      SELECT user_id FROM venue_customers
-      WHERE venue_id = ${venueId}
-      LIMIT 1;
-    `;
-    if (custRow[0]?.user_id) {
-      effectiveUserId = custRow[0].user_id;
-    } else {
-      const anyUser = await venueDb`SELECT id FROM users LIMIT 1;`;
-      effectiveUserId = anyUser[0]?.id;
-    }
-  }
+  // 3. Resolve user from explicit XOR customer — never LIMIT 1 fallback
+  const effectiveUserId = await resolveDeskBookingUserId(venueId, {
+    userId,
+    guestCustomerId,
+  });
 
-  if (effectiveUserId) {
-    await venueDb`
-      INSERT INTO venue_customers (venue_id, user_id, created_at)
-      VALUES (${venueId}, ${effectiveUserId}, NOW())
-      ON CONFLICT (venue_id, user_id) DO NOTHING;
-    `;
-  }
-
-  // 4. Resolve price from venue_pricing on this venue only. No ₹500 / base_price fallback.
+  // 4. Resolve price: facility rules first, then venue-wide rules, then venue_pricing.
+  // No ₹500 / base_price fallback.
   const venueHours = await venueDb`
     SELECT open_time, close_time FROM venues
     WHERE id = ${venueId}
       AND deleted_at IS NULL
     LIMIT 1;
   `;
-  const priceRows = await venueDb`
-    SELECT start_time, end_time, price FROM venue_pricing
-    WHERE venue_id = ${venueId}
-    ORDER BY start_time ASC;
-  `;
+  let priceRows = [];
+  if (facilityId) {
+    priceRows = await venueDb`
+      SELECT start_time, end_time, price FROM pricing_rules
+      WHERE venue_id = ${venueId}
+        AND status = 'active'
+        AND facility_id = ${facilityId}
+      ORDER BY start_time ASC;
+    `;
+  }
+  if (priceRows.length === 0) {
+    priceRows = await venueDb`
+      SELECT start_time, end_time, price FROM pricing_rules
+      WHERE venue_id = ${venueId}
+        AND status = 'active'
+        AND facility_id IS NULL
+      ORDER BY start_time ASC;
+    `;
+  }
+  if (priceRows.length === 0) {
+    priceRows = await venueDb`
+      SELECT start_time, end_time, price FROM venue_pricing
+      WHERE venue_id = ${venueId}
+      ORDER BY start_time ASC;
+    `;
+  }
   const resolved = resolveBookingPrice({
     startTime,
     endTime,
@@ -374,8 +532,12 @@ export const createDeskBooking = async (venueId, staffAccountId, {
   });
   const price = throwIfPriceRejected(resolved).price;
 
-  const startsAt = `${bookingDate}T${startTime.length === 5 ? startTime + ":00" : startTime}`;
-  const endsAt = `${bookingDate}T${endTime.length === 5 ? endTime + ":00" : endTime}`;
+  // Persist wall-clock local slot times without shifting the calendar day.
+  // (+05:30 matches VenueOS India ops; allocations are filtered by civil date.)
+  const startHm = startTime.length === 5 ? `${startTime}:00` : startTime;
+  const endHm = endTime.length === 5 ? `${endTime}:00` : endTime;
+  const startsAt = `${bookingDate}T${startHm}+05:30`;
+  const endsAt = `${bookingDate}T${endHm}+05:30`;
 
   try {
     const results = await venueDb.transaction([

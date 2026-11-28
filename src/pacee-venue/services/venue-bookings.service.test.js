@@ -39,8 +39,8 @@ describe("formatVenueBookingRow", () => {
       {
         id: "11111111-1111-4111-8111-111111111111",
         bookingDate: "2026-10-24",
-        startTime: "18:30:00",
-        endTime: "20:00:00",
+        startTime: "18:30",
+        endTime: "20:00",
         price: 1200,
         status: "checked_in",
         paymentStatus: "pending",
@@ -57,6 +57,33 @@ describe("formatVenueBookingRow", () => {
         createdByStaffName: "Test Staff",
       },
     );
+  });
+
+  it("keeps the calendar day when node-pg returns DATE as a local-midnight Date", () => {
+    // IST (+05:30): DATE '2026-11-28' arrives as 2026-11-27T18:30:00.000Z
+    const pgDate = new Date(Date.UTC(2026, 10, 27, 18, 30, 0));
+    const row = bookingService.formatVenueBookingRow({
+      id: "11111111-1111-4111-8111-111111111111",
+      booking_date: pgDate,
+      start_time: "08:00:00",
+      end_time: "09:00:00",
+      price: "2000.00",
+      status: "confirmed",
+      payment_status: "paid",
+      paid_amount: "2000.00",
+      created_at: "2026-11-28T12:00:00.000Z",
+      sport_name: "Basketball",
+      customer_name: "Paid Player",
+      customer_phone: "+910000000001",
+      customer_email: null,
+      facility_id: "22222222-2222-4222-8222-222222222222",
+      facility_name: "court",
+      player_count: 2,
+      internal_notes: null,
+      created_by_staff_name: "Desk",
+    });
+    assert.equal(row.bookingDate, "2026-11-28");
+    assert.equal(row.paymentStatus, "paid");
   });
 });
 
@@ -97,6 +124,37 @@ describe("desk booking price uses the canonical resolver", () => {
     assert.doesNotMatch(src, /facilityBasePrice/);
     assert.doesNotMatch(src, /venues\[0\]/);
     assert.match(src, /WHERE venue_id = \$\{venueId\}/);
+  });
+});
+
+describe("B2 desk customer resolution", () => {
+  it("createDeskBooking source never falls back to LIMIT 1 users or venue_customers", () => {
+    assert.doesNotMatch(src, /SELECT id FROM users LIMIT 1/);
+    assert.doesNotMatch(src, /SELECT user_id FROM venue_customers\s+WHERE venue_id = \$\{venueId\}\s+LIMIT 1/);
+    assert.match(src, /resolveDeskBookingUserId/);
+    assert.match(src, /CUSTOMER_REQUIRED/);
+    assert.match(src, /venueos-desk:/);
+  });
+
+  it("desk userId path links directory PACEE users without requiring prior venue_customers", () => {
+    assert.match(src, /ensureVenueCustomerLink\(venueId, userId\)/);
+    assert.match(src, /deleted_at IS NULL/);
+    // Must not block first booking for directory suggestions.
+    assert.doesNotMatch(
+      src,
+      /if \(userId\) \{[\s\S]*?assertCustomerInVenue\(venueId, \{ userId/,
+    );
+  });
+
+  it("rejects missing both userId and guestCustomerId with CUSTOMER_REQUIRED", async () => {
+    await assert.rejects(
+      () => bookingService.resolveDeskBookingUserId(1, { userId: null, guestCustomerId: null }),
+      (err) => err.status === 400 && err.message === "CUSTOMER_REQUIRED",
+    );
+    await assert.rejects(
+      () => bookingService.resolveDeskBookingUserId(1, { userId: "a", guestCustomerId: "b" }),
+      (err) => err.status === 400 && err.message === "CUSTOMER_REQUIRED",
+    );
   });
 });
 

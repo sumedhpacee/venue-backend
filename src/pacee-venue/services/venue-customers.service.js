@@ -81,10 +81,36 @@ export const listVenueCustomers = async (
         WHERE gc.venue_id = ${venueId}
           AND gc.status != 'archived'
       ),
+      -- Directory: VenueOS users table rows not already linked via bookings/venue_customers
+      -- so desk search can suggest PACEE/local users before their first booking.
+      directory_users AS (
+        SELECT
+          'pacee'::text AS source,
+          u.id::text AS id,
+          COALESCE(NULLIF(trim(u.display_name), ''), NULLIF(trim(u.phone), ''), 'Customer') AS name,
+          u.email,
+          u.phone,
+          'active'::text AS status,
+          0::int AS total_bookings,
+          0::numeric AS total_spent,
+          u.created_at AS last_visit
+        FROM users u
+        WHERE u.deleted_at IS NULL
+          AND (
+            (u.display_name IS NOT NULL AND trim(u.display_name) <> '')
+            OR (u.phone IS NOT NULL AND trim(u.phone) <> '')
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM venue_user_ids vui WHERE vui.user_id = u.id
+          )
+          AND COALESCE(u.firebase_uid, '') NOT LIKE 'venueos-desk:%'
+      ),
       combined AS (
         SELECT * FROM user_customers
         UNION ALL
         SELECT * FROM guest_customers_for_venue
+        UNION ALL
+        SELECT * FROM directory_users
       )
       SELECT * FROM combined
       ORDER BY last_visit DESC NULLS LAST, name ASC
@@ -104,7 +130,17 @@ export const listVenueCustomers = async (
       SELECT (
         (SELECT COUNT(*) FROM venue_user_ids) +
         (SELECT COUNT(*) FROM guest_customers gc
-         WHERE gc.venue_id = ${venueId} AND gc.status != 'archived')
+         WHERE gc.venue_id = ${venueId} AND gc.status != 'archived') +
+        (SELECT COUNT(*) FROM users u
+         WHERE u.deleted_at IS NULL
+           AND (
+             (u.display_name IS NOT NULL AND trim(u.display_name) <> '')
+             OR (u.phone IS NOT NULL AND trim(u.phone) <> '')
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM venue_user_ids vui WHERE vui.user_id = u.id
+           )
+           AND COALESCE(u.firebase_uid, '') NOT LIKE 'venueos-desk:%')
       )::int AS total;
     `,
   ]);

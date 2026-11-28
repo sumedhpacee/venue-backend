@@ -1,3 +1,4 @@
+import "./neon-dns-fallback.js";
 import { neon } from "@neondatabase/serverless";
 import dotenv from "dotenv";
 import { createPgSql } from "./pgSql.js";

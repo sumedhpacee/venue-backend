@@ -33,4 +33,20 @@ describe("pricing window overlap", () => {
     assert.match(src, /DELETE FROM venue_pricing/);
     assert.match(src, /createPricingSlot[\s\S]*assertNoActiveOverlap/);
   });
+
+  it("excludes pricing rule ids as uuid, never as int", () => {
+    assert.doesNotMatch(src, /excludeRuleId\}::int/);
+    assert.match(src, /excludeRuleId\}::uuid IS NULL OR id <> \$\{excludeRuleId\}::uuid/);
+  });
+
+  it("scopes active overlap checks by facility_id", () => {
+    assert.match(src, /facility_id = \$\{facilityId\}::uuid/);
+    assert.match(src, /\$\{facilityId\}::uuid IS NULL AND facility_id IS NULL/);
+  });
+
+  it("excludes the rule's materialised venue_pricing window when updating times", () => {
+    assert.match(src, /excludeSlotStart/);
+    assert.match(src, /excludeSlotEnd/);
+    assert.match(src, /assertNoActiveOverlap\(venueId, candidate,/);
+  });
 });
