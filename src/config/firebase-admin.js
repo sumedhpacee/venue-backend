@@ -3,8 +3,8 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-const projectId = process.env.FIREBASE_PROJECT_ID || "pacee-23c4e";
-const clientEmail = process.env.FIREBASE_CLIENT_EMAIL || "firebase-adminsdk-fbsvc@pacee-23c4e.iam.gserviceaccount.com";
+const projectId = process.env.FIREBASE_PROJECT_ID || "venueos-a2de9";
+const clientEmail = process.env.FIREBASE_CLIENT_EMAIL || "firebase-adminsdk-fbsvc@venueos-a2de9.iam.gserviceaccount.com";
 
 function formatPrivateKey(key) {
   if (!key) return null;
