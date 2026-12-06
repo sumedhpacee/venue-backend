@@ -55,8 +55,9 @@ export const addRule = async (req, res) => {
     const { startTime, endTime, price, status, name, facilityId } = req.body;
     if (!startTime || !endTime || price == null)
       return res.status(400).json({ error: "startTime, endTime, and price are required" });
-    if (!facilityId)
-      return res.status(400).json({ error: "facilityId is required — pricing is set per facility" });
+    // facilityId optional: null/omitted = venue-wide covering window (syncs to venue_pricing for setup readiness)
+    if (facilityId != null && facilityId !== "" && typeof facilityId !== "string" && typeof facilityId !== "number")
+      return res.status(400).json({ error: "facilityId must be a string id when provided" });
     if (!timeRe.test(startTime) || !timeRe.test(endTime))
       return res.status(400).json({ error: "startTime and endTime must be HH:MM" });
     if (startTime >= endTime)
@@ -70,7 +71,7 @@ export const addRule = async (req, res) => {
       price: parsedPrice,
       status,
       name,
-      facilityId,
+      facilityId: facilityId != null && facilityId !== "" ? facilityId : null,
     });
     return res.status(201).json({ rule });
   } catch (err) { return res.status(err.status || 500).json({ error: err.message }); }

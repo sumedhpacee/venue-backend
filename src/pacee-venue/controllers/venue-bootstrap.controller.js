@@ -23,19 +23,23 @@ import {
   setupStatusPayload,
 } from "../services/venue-setup-venue.js";
 
-/** POST /sync — ensure staff_account + report venue status (VenueOS only) */
+/** POST /sync — link existing staff_account (login) or create on register intent */
 export const syncStaff = async (req, res) => {
   try {
     if (!req.firebaseUid) {
       return res.status(401).json({ error: "Authentication required" });
     }
 
-    const { displayName, phone } = req.body || {};
+    const { displayName, phone, intent } = req.body || {};
+    // Only explicit register may create a brand-new staff row. Login/SSO/session
+    // sync must not invent orphan accounts with no venue.
+    const createIfMissing = intent === "register";
     const staff = await ensureStaffAccount({
       firebaseUid: req.firebaseUid,
       email: req.firebaseEmail,
       displayName: displayName ?? null,
       phone: phone ?? null,
+      createIfMissing,
     });
 
     const requested = requestedVenueFromReq(req);
@@ -105,6 +109,7 @@ export const getMine = async (req, res) => {
       const staff = await ensureStaffAccount({
         firebaseUid: req.firebaseUid,
         email: req.firebaseEmail,
+        createIfMissing: false,
       });
       req.staffAccountId = staff.id;
     }
@@ -119,12 +124,18 @@ export const getMine = async (req, res) => {
 const resolveStaffAccount = async (req) => {
   if (req.staffAccountId) return { id: req.staffAccountId };
   if (!req.firebaseUid) return null;
-  const staff = await ensureStaffAccount({
-    firebaseUid: req.firebaseUid,
-    email: req.firebaseEmail,
-  });
-  req.staffAccountId = staff.id;
-  return staff;
+  try {
+    const staff = await ensureStaffAccount({
+      firebaseUid: req.firebaseUid,
+      email: req.firebaseEmail,
+      createIfMissing: false,
+    });
+    req.staffAccountId = staff.id;
+    return staff;
+  } catch (err) {
+    if (err?.status === 403) return null;
+    throw err;
+  }
 };
 
 /** GET /setup/status — backend-authoritative setup vs go-live flags */

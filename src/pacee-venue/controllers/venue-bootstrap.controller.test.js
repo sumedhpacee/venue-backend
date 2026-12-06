@@ -18,6 +18,17 @@ const invitesServiceSrc = readFileSync(
   "utf8",
 );
 
+describe("syncStaff account creation gate", () => {
+  it("only creates a staff row when intent is register", () => {
+    assert.match(src, /const createIfMissing = intent === "register"/);
+    assert.match(src, /createIfMissing/);
+  });
+
+  it("getMine and setup status resolve without inserting orphan staff rows", () => {
+    assert.match(src, /createIfMissing:\s*false/);
+  });
+});
+
 describe("setup routes do not score venues[0]", () => {
   it("getSetupStatus / syncStaff / completeSetup source never uses venues[0]", () => {
     const setupFns = src

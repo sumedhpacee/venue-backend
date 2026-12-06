@@ -21,10 +21,17 @@ const toTime = (value, fallback) => {
   return value.length === 5 ? `${value}:00` : value;
 };
 
+export const STAFF_ACCOUNT_REQUIRED_MESSAGE = "VenueOS staff account required";
+export const STAFF_ACCOUNT_NOT_FOUND_MESSAGE =
+  "No VenueOS account found for this email. Sign up first, or ask your admin for an invite.";
+
 /**
- * Ensure the Firebase user has a staff_accounts row.
+ * Find an existing staff_accounts row by Firebase UID, or link a pre-provisioned
+ * email row (invite). Does not insert.
  */
-export const ensureStaffAccount = async ({ firebaseUid, email, displayName, phone }) => {
+export const findOrLinkStaffAccount = async ({ firebaseUid, email, displayName, phone }) => {
+  if (!firebaseUid) return null;
+
   const existing = await venueDb`
     SELECT id, display_name, email, phone, status, must_change_password
     FROM   staff_accounts
@@ -79,6 +86,31 @@ export const ensureStaffAccount = async ({ firebaseUid, email, displayName, phon
       setStaffAuthCache(firebaseUid, rows[0].id);
       return rows[0];
     }
+  }
+
+  return null;
+};
+
+/**
+ * Ensure the Firebase user has a staff_accounts row.
+ * createIfMissing=false: find/link only (login, /staff/me, session restore).
+ * createIfMissing=true: insert a new row (register, invite provision, bootstrap).
+ */
+export const ensureStaffAccount = async ({
+  firebaseUid,
+  email,
+  displayName,
+  phone,
+  createIfMissing = true,
+}) => {
+  const linked = await findOrLinkStaffAccount({ firebaseUid, email, displayName, phone });
+  if (linked) return linked;
+
+  if (!createIfMissing) {
+    throw Object.assign(new Error(STAFF_ACCOUNT_NOT_FOUND_MESSAGE), {
+      status: 403,
+      code: "STAFF_ACCOUNT_REQUIRED",
+    });
   }
 
   const rows = await venueDb`
