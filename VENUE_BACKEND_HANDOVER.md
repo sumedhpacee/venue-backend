@@ -15,15 +15,17 @@ PORT=5001
 
 # ── Main App Database (PACEE consumer app) ───────────────────
 # Serves: auth, profiles, venues (search), bookings (consumer)
-DATABASE_URL="postgresql://neondb_owner:npg_jqmEe3tlnpw6@ep-late-heart-a480peor-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+# Use your Neon connection string from the dashboard — never commit real passwords.
+DATABASE_URL="postgresql://USER:PASSWORD@HOST/neondb?sslmode=require"
 
 # ── Venue Dashboard Database (PACEE-Venue) ───────────────────
 # Serves: all routes under /api/v1/venue-dashboard/
-VENUE_DATABASE_URL="postgresql://neondb_owner:npg_zs5TB0CWNoAE@ep-lucky-leaf-b583fjzn-pooler.c-7.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+# Prefer NEW_VENUE_DB_URL in current VenueOS env; keep credentials out of git.
+NEW_VENUE_DB_URL="postgresql://USER:PASSWORD@HOST/neondb?sslmode=require"
 
-# Firebase (Same as before)
-FIREBASE_PROJECT_ID="pacee-23c4e"
-FIREBASE_CLIENT_EMAIL="firebase-adminsdk-fbsvc@pacee-23c4e.iam.gserviceaccount.com"
+# Firebase Admin (service account — local/hosting env only, never commit the private key)
+FIREBASE_PROJECT_ID="your-firebase-project-id"
+FIREBASE_CLIENT_EMAIL="firebase-adminsdk@your-firebase-project-id.iam.gserviceaccount.com"
 FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
 ```
 
