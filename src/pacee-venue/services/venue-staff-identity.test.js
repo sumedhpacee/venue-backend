@@ -14,11 +14,12 @@ describe("resolveStaffIdentity", () => {
     assert.equal(called, 0);
   });
 
-  it("provisions only a staff identity when firebase uid exists and staff is missing", async () => {
+  it("links an existing staff identity when firebase uid exists and staff is missing on req", async () => {
     const req = { staffAccountId: null, firebaseUid: "uid-2", firebaseEmail: "a@b.com" };
-    const staff = await resolveStaffIdentity(req, async ({ firebaseUid, email }) => {
+    const staff = await resolveStaffIdentity(req, async ({ firebaseUid, email, createIfMissing }) => {
       assert.equal(firebaseUid, "uid-2");
       assert.equal(email, "a@b.com");
+      assert.equal(createIfMissing, false);
       return { id: "created-1" };
     });
     assert.equal(staff.id, "created-1");
@@ -28,7 +29,8 @@ describe("resolveStaffIdentity", () => {
   it("does not invent a venue, role, or setup flag while provisioning", async () => {
     const req = { firebaseUid: "uid-3" };
     const staff = await resolveStaffIdentity(req, async (args) => {
-      assert.deepEqual(Object.keys(args).sort(), ["email", "firebaseUid"]);
+      assert.deepEqual(Object.keys(args).sort(), ["createIfMissing", "email", "firebaseUid"]);
+      assert.equal(args.createIfMissing, false);
       return { id: "created-2" };
     });
     assert.deepEqual(Object.keys(staff), ["id"]);
